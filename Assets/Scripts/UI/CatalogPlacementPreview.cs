@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using Sandplay.Core;
 using Sandplay.Sand;
 
 namespace Sandplay.UI
@@ -17,6 +18,7 @@ namespace Sandplay.UI
         private RectTransform _labelRect;
         private readonly Vector3[] _points = new Vector3[32];
         private static readonly Color Valid = new Color(.1f, 1f, .75f);
+        private static readonly Color Uneven = new Color(1f, .75f, .32f);
         private static readonly Color Invalid = new Color(1f, .3f, .25f);
 
         public void Initialize()
@@ -69,7 +71,7 @@ namespace Sandplay.UI
             panel.transform.SetParent(canvas.transform, false);
             panel.GetComponent<Image>().color = new Color(.025f, .07f, .08f, .95f);
             panel.GetComponent<Image>().raycastTarget = false;
-            _labelRect = panel.GetComponent<RectTransform>(); _labelRect.sizeDelta = new Vector2(230, 38);
+            _labelRect = panel.GetComponent<RectTransform>(); _labelRect.sizeDelta = new Vector2(280, 38);
             var text = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
             text.transform.SetParent(panel.transform, false);
             var rect = text.GetComponent<RectTransform>(); rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one;
@@ -78,7 +80,7 @@ namespace Sandplay.UI
             _label.fontSize = 18; _label.alignment = TextAlignmentOptions.Center; _label.raycastTarget = false;
         }
 
-        public void ShowFeedback(SandMesh sand, bool valid, Vector2 pointer)
+        public void ShowFeedback(SandMesh sand, bool valid, Vector2 pointer, bool uneven = false, bool levelsSand = false)
         {
             if (_renderers == null || _renderers.Length == 0) return;
             var bounds = _renderers[0].bounds;
@@ -91,14 +93,19 @@ namespace Sandplay.UI
                 point.y = sand.SampleWorldHeight(point) + .025f; _points[i] = point;
             }
             _footprint.SetPositions(_points);
-            _footprint.enabled = valid;
-            _lineMaterial.color = valid ? Valid : Invalid;
-            _label.color = valid ? Valid : Invalid;
-            _label.text = valid ? "Release to place" : "Move onto the sand";
+            _footprint.enabled = valid && !levelsSand;
+            Color feedback = valid ? (uneven ? Uneven : Valid) : Invalid;
+            _lineMaterial.color = feedback;
+            _label.color = feedback;
+            _label.text = !valid ? Localization.Text("Move onto the sand", "移到沙面上") :
+                uneven ? Localization.Text("Uneven sand · base may float", "沙面不平 · 底部可能悬空") :
+                levelsSand ? Localization.Text("Release to level the sand", "松开放置并压平沙面") :
+                Localization.Text("Release to place", "松开放置");
             // Invalid locations have no model/footprint left behind at the last valid spot.
             foreach (var renderer in _renderers) renderer.enabled = valid;
             float scale = _labelCanvas.GetComponent<Canvas>().scaleFactor;
-            _labelRect.position = new Vector3(Mathf.Clamp(pointer.x, 120 * scale, Screen.width - 120 * scale),
+            float labelMargin = _labelRect.sizeDelta.x * .5f * scale;
+            _labelRect.position = new Vector3(Mathf.Clamp(pointer.x, labelMargin, Screen.width - labelMargin),
                 Mathf.Clamp(pointer.y + 55 * scale, 22 * scale, Screen.height - 22 * scale));
         }
 

@@ -34,13 +34,20 @@ namespace Sandplay.Data
         }
         public void Validate(string clientEmail)
         {
-            if (!ValidEmail(clientEmail)) throw new ArgumentException("Enter a valid client email address.");
-            if (ClientSelf) return;
-            if (string.IsNullOrWhiteSpace(Name) || Name.Length > 100) throw new ArgumentException("Enter the report receiver's name.");
-            if (!ValidEmail(Email) || Email.Length > 320) throw new ArgumentException("Enter a valid report receiver email address.");
-            if (string.IsNullOrWhiteSpace(Phone) || Phone.Length > 100) throw new ArgumentException("Enter the report receiver's phone number.");
-            if (Array.IndexOf(Relationships, Relationship) < 0) throw new ArgumentException("Select the report receiver's relationship.");
+            var error = ValidationErrors(clientEmail).FirstOrDefault();
+            if (error != null) throw new ArgumentException(error);
         }
+
+        internal IEnumerable<string> ValidationErrors(string clientEmail)
+        {
+            if (!ValidEmail(clientEmail)) yield return "clients.invalid_email";
+            if (ClientSelf) yield break;
+            if (string.IsNullOrWhiteSpace(Name) || Name.Length > 100) yield return "clients.invalid_receiver_name";
+            if (!ValidEmail(Email) || Email.Length > 320) yield return "clients.invalid_receiver_email";
+            if (string.IsNullOrWhiteSpace(Phone) || Phone.Length > 100) yield return "clients.invalid_receiver_phone";
+            if (Array.IndexOf(Relationships, Relationship) < 0) yield return "clients.invalid_receiver_relationship";
+        }
+
     }
 
     [Serializable]
@@ -60,6 +67,18 @@ namespace Sandplay.Data
         public bool Archived;
         public string CreatedAt;
         public string UpdatedAt;
+
+        internal static bool ValidName(string value)
+        {
+            return !string.IsNullOrWhiteSpace(value) && value.Trim().Length <= 100;
+        }
+
+        internal static bool ValidBirthDate(string value)
+        {
+            value = (value ?? "").Trim();
+            return value.Length == 0 || (DateTime.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var dob) && dob.Date <= DateTime.Today);
+        }
     }
 
     /// <summary>Local client profiles; no login/account is required for a client.</summary>
@@ -232,11 +251,9 @@ namespace Sandplay.Data
             record.Name = (record.Name ?? "").Trim();
             record.Reference = (record.Reference ?? "").Trim();
             record.DateOfBirth = (record.DateOfBirth ?? "").Trim();
-            if (record.Name.Length == 0 || record.Name.Length > 100)
+            if (!ClientRecord.ValidName(record.Name))
                 throw new ArgumentException("clients.invalid_name");
-            if (record.DateOfBirth.Length > 0 &&
-                (!DateTime.TryParseExact(record.DateOfBirth, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                    DateTimeStyles.None, out var dob) || dob.Date > DateTime.Today))
+            if (!ClientRecord.ValidBirthDate(record.DateOfBirth))
                 throw new ArgumentException("clients.invalid_dob");
             var records = GetAll(); // Never overwrite an unreadable file with an empty list.
             if (records.Exists(c => c.Id != record.Id && record.Reference.Length > 0 &&

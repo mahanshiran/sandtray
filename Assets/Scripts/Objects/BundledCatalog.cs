@@ -17,6 +17,7 @@ namespace Sandplay.Objects
     {
         private static NetworkCatalogItem[] _items;
         private static Dictionary<string, string> _hashes;
+        private static HashSet<string> _floatingItems;
 
         public static NetworkCatalogItem[] Items
         {
@@ -32,6 +33,7 @@ namespace Sandplay.Objects
             if (_items != null) return;
             _items = Array.Empty<NetworkCatalogItem>();
             _hashes = new Dictionary<string, string>(StringComparer.Ordinal);
+            _floatingItems = new HashSet<string>(StringComparer.Ordinal);
             var asset = Resources.Load<TextAsset>("BundledCatalog/manifest");
             if (asset == null) return;
             try
@@ -40,7 +42,10 @@ namespace Sandplay.Objects
                     ?? Array.Empty<NetworkCatalogItem>();
                 foreach (var item in _items)
                     if (item != null && !string.IsNullOrEmpty(item.id) && ValidHash(item.model_hash))
+                    {
                         _hashes[item.id] = item.model_hash;
+                        if (item.allowFloat) _floatingItems.Add(item.id);
+                    }
             }
             catch (Exception ex)
             {
@@ -64,6 +69,13 @@ namespace Sandplay.Objects
                 _hashes.TryGetValue(item.id, out var hash) && hash == item.model_hash;
         }
 
+        internal static bool AllowsFloating(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return false;
+            EnsureManifest();
+            return _floatingItems.Contains(id);
+        }
+
         // Exclude only these two official fences, preserving user uploads with
         // similar names. Their cloud records remain available to saved boards.
         public static bool IsPlacementAllowed(NetworkCatalogItem item) => item != null &&
@@ -76,8 +88,11 @@ namespace Sandplay.Objects
         public static IEnumerator ReadGlb(NetworkCatalogItem item, Action<byte[]> onDone)
         {
             if (!Contains(item)) { onDone(null); yield break; }
+            // Unity's Android build pipeline expands StreamingAssets .gz files
+            // and removes the suffix. Other players read the source gzip files.
+            bool expandedByBuild = Application.platform == RuntimePlatform.Android;
             string path = Application.streamingAssetsPath.TrimEnd('/', '\\') +
-                "/BundledCatalog/" + item.model_hash + ".glb.gz";
+                "/BundledCatalog/" + item.model_hash + (expandedByBuild ? ".glb" : ".glb.gz");
             byte[] compressed = null;
             // Android StreamingAssets live inside the APK; WebGL paths are URLs.
             if (path.Contains("://"))
@@ -101,7 +116,11 @@ namespace Sandplay.Objects
             }
 
             byte[] bytes = null;
-            if (compressed != null)
+            if (expandedByBuild)
+            {
+                bytes = compressed;
+            }
+            else if (compressed != null)
             {
                 try
                 {

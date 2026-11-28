@@ -19,7 +19,7 @@ namespace Sandplay.Core
             foreach (var key in new[] { "home", "boards", "clients", "organization", "schedules", "reports", "multiplayer" })
             {
                 if (!_homeNavItems.TryGetValue(key, out var item) || item == null) continue;
-                bool show = BackendClient.Instance.IsClientAccount ? key == "schedules" : key == "clients" ? visible :
+                bool show = BackendClient.Instance.IsClientAccount ? key == "schedules" || key == "reports" : key == "clients" ? visible :
                     key == "reports" ? BackendClient.Instance.IsLoggedIn && (BackendClient.Instance.UserType == "normal" || visible) :
                     key == "schedules" && BackendClient.Instance.IsOrganizationTherapist
                         ? BackendClient.Instance.ManagedCanCreateSchedules :
@@ -33,8 +33,6 @@ namespace Sandplay.Core
             }
             if (BackendClient.Instance.IsClientAccount)
             {
-                foreach (var nav in _homeNavItems)
-                    if (nav.Value != null && nav.Key != "schedules") nav.Value.SetActive(false);
                 if (_activeHomeNav != "schedules" && _activeHomeNav != "settings") ShowHomeSection("schedules");
             }
             if (_friendsSidebar != null)

@@ -302,8 +302,8 @@ namespace Sandplay.Core
                 _nextReportWorkRefresh=0;_reportPendingCount=_reportDoneCount=0;RenderReportWorkCounts();
             }
             if(!IsHomeMenuActive||Time.realtimeSinceStartupAsDouble<_nextReportWorkRefresh)return;
-            _nextReportWorkRefresh=Time.realtimeSinceStartupAsDouble+30;
-            if(_activeHomeNav=="reports")RefreshTherapistReportsPage();else RefreshTherapistReportBadge();
+            _nextReportWorkRefresh=Time.realtimeSinceStartupAsDouble+(_activeHomeNav=="reports"?5:30);
+            RefreshTherapistReportBadge();
         }
         private void RenderReportWorkCounts()
         {
@@ -322,7 +322,14 @@ namespace Sandplay.Core
         private void RefreshTherapistReportBadge()
         {
             if(!CanUsePersonalClientDirectory)return;
-            BackendClient.Instance.Schedules("reports/?state=pending",null,json=>AcceptReportWorkCounts(JsonUtility.FromJson<TherapistReportWorkPage>(json)),_=>{});
+            BackendClient.Instance.Schedules("reports/?state=pending",null,json=>
+            {
+                var page=JsonUtility.FromJson<TherapistReportWorkPage>(json);
+                if(page==null)return;
+                bool changed=page.pending_count!=_reportPendingCount||page.done_count!=_reportDoneCount;
+                AcceptReportWorkCounts(page);
+                if(changed&&_activeHomeNav=="reports")RefreshTherapistReportsPage();
+            },_=>{});
         }
         private void BuildTherapistReportsPage()
         {
@@ -346,6 +353,7 @@ namespace Sandplay.Core
         private void RefreshTherapistReportsPage()
         {
             if(_therapistReportList==null||!CanUsePersonalClientDirectory)return;
+            _nextReportWorkRefresh=Time.realtimeSinceStartupAsDouble+5;
             int request=++_reportWorkRequest;
             StyleContentTab(_reportPendingTab,!_reportWorkDone);StyleContentTab(_reportDoneTab,_reportWorkDone);
             _therapistReportStatus.text=F("Loading…","正在加载…");

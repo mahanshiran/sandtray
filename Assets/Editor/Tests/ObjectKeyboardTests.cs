@@ -19,6 +19,7 @@ namespace Sandplay.Tests
         private UndoManager undo;
         private EventSystem testEvents;
         private bool registeredEvents;
+        private bool initializedPanel;
         [SetUp]
         public void SetUp()
         {
@@ -40,8 +41,11 @@ namespace Sandplay.Tests
             InputHelper.SetInputBlocked(false);
             if (registeredEvents && testEvents != null)
                 typeof(EventSystem).GetMethod("OnDisable", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(testEvents, null);
+            if (initializedPanel)
+                typeof(ObjectActionPanel).GetMethod("OnDestroy", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(panel, null);
             Object.DestroyImmediate(root);
             registeredEvents = false;
+            initializedPanel = false;
         }
 
         [Test]
@@ -104,6 +108,91 @@ namespace Sandplay.Tests
             Assert.AreEqual(5, panel.GetComponentsInChildren<TMP_Text>().Length);
             foreach (var hint in panel.GetComponentsInChildren<TMP_Text>()) Assert.IsFalse(hint.raycastTarget);
             foreach (var button in panel.GetComponentsInChildren<Button>()) Assert.AreEqual(Navigation.Mode.None, button.navigation.mode);
+        }
+
+        [Test]
+        public void FloatingToolbar_RendersAboveEndpointLabels_WithoutCoveringDialogs()
+        {
+            var canvas = new GameObject("Canvas", typeof(RectTransform), typeof(Canvas));
+            canvas.transform.SetParent(root.transform, false);
+            canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+            var sandbox = new GameObject("Sandbox", typeof(RectTransform)).GetComponent<RectTransform>();
+            sandbox.SetParent(canvas.transform, false);
+            panel.transform.SetParent(sandbox, false);
+            var dialog = new GameObject("Dialog", typeof(RectTransform)).transform;
+            dialog.SetParent(canvas.transform, false);
+            var camera = new GameObject("Camera", typeof(UnityEngine.Camera)).GetComponent<UnityEngine.Camera>();
+            camera.transform.SetParent(root.transform, false);
+            camera.transform.position = Vector3.back * 5f;
+            var linear = target.gameObject.AddComponent<SmartLinearObject>();
+            linear.State = new LinearObjectState { DefinitionId = "smart.wall.v1" };
+
+            panel.Initialize(camera);
+            initializedPanel = true;
+            EventBus.Publish(new ObjectSelectedEvent { PlacedObject = target });
+            var overlay = new GameObject("Later sandbox overlay", typeof(RectTransform)).transform;
+            overlay.SetParent(sandbox, false);
+            typeof(ObjectActionPanel).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(panel, null);
+
+            foreach (string name in new[] { "LinearLeftEnd", "LinearRightEnd" })
+            {
+                var marker = sandbox.Find(name);
+                Assert.IsNotNull(marker);
+                Assert.Less(marker.GetSiblingIndex(), panel.transform.GetSiblingIndex());
+                Assert.IsFalse(marker.GetComponent<TMP_Text>().raycastTarget);
+            }
+            Assert.IsNotNull(panel.transform.Find("LinearSectionControls"));
+            Assert.AreEqual(sandbox.childCount - 1, panel.transform.GetSiblingIndex());
+            Assert.Greater(dialog.GetSiblingIndex(), sandbox.GetSiblingIndex());
+        }
+
+        [TestCase("smart.wall.v1", 0, false, false)]
+        [TestCase("smart.wall.v1", 180, false, true)]
+        [TestCase("smart.fence.v1", 35, true, true)]
+        [TestCase("smart.road.v1", 180, true, false)]
+        public void LinearSectionButtons_FollowScreenEndpoints(string definition, float yaw, bool oppositeView, bool reversed)
+        {
+            var canvas = new GameObject("Canvas", typeof(RectTransform), typeof(Canvas));
+            canvas.transform.SetParent(root.transform, false);
+            canvas.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+            panel.transform.SetParent(canvas.transform, false);
+            var camera = new GameObject("Camera", typeof(UnityEngine.Camera)).GetComponent<UnityEngine.Camera>();
+            camera.transform.SetParent(root.transform, false);
+            camera.transform.position = new Vector3(0, 2, -5);
+            camera.transform.LookAt(Vector3.zero);
+            var linear = target.gameObject.AddComponent<SmartLinearObject>();
+            linear.State = new LinearObjectState { DefinitionId = definition, SegmentCount = 2 };
+            panel.Initialize(camera);
+            initializedPanel = true;
+            EventBus.Publish(new ObjectSelectedEvent { PlacedObject = target });
+            var update = typeof(ObjectActionPanel).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
+            update.Invoke(panel, null);
+
+            // Move the camera and object after the initial labels were drawn.
+            target.transform.rotation = Quaternion.Euler(0, yaw, 0);
+            if (oppositeView)
+            {
+                camera.transform.position = new Vector3(0, 2, 5);
+                camera.transform.LookAt(Vector3.zero);
+            }
+            Button SectionButton(int index) =>
+                panel.transform.Find("LinearSectionControls/SectionButton" + index).GetComponent<Button>();
+            SectionButton(3).onClick.Invoke();
+            Assert.AreEqual(3, linear.State.SegmentCount);
+            Assert.AreEqual(reversed ? -1 : 0, linear.State.FirstSegment);
+            var left = (RectTransform)canvas.transform.Find("LinearLeftEnd");
+            var right = (RectTransform)canvas.transform.Find("LinearRightEnd");
+            Assert.Less(left.anchoredPosition.x, right.anchoredPosition.x);
+            SectionButton(2).onClick.Invoke();
+            Assert.AreEqual(2, linear.State.SegmentCount);
+            Assert.AreEqual(0, linear.State.FirstSegment);
+
+            SectionButton(0).onClick.Invoke();
+            Assert.AreEqual(3, linear.State.SegmentCount);
+            Assert.AreEqual(reversed ? 0 : -1, linear.State.FirstSegment);
+            SectionButton(1).onClick.Invoke();
+            Assert.AreEqual(2, linear.State.SegmentCount);
+            Assert.AreEqual(0, linear.State.FirstSegment);
         }
 
         [Test]

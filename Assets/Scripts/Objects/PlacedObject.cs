@@ -7,6 +7,8 @@ namespace Sandplay.Objects
         public SandplayObject ObjectData;
         /// <summary>Set when the object was placed from the network catalog (has no SandplayObject).</summary>
         [System.NonSerialized] public NetworkCatalogItem NetworkItem;
+        public bool AllowsFloating => ObjectData?.allowFloat == true || NetworkItem?.AllowsFloating == true;
+        internal Sand.SandFoundation Foundation;
         public float PlacementTime;
         public uint NetworkId;
         public string InstanceId = System.Guid.NewGuid().ToString("N");
@@ -122,7 +124,8 @@ namespace Sandplay.Objects
                 Position = transform.position,
                 Rotation = transform.rotation.eulerAngles,
                 Scale = relativeScale,
-                PlacementTime = PlacementTime
+                PlacementTime = PlacementTime,
+                Foundation = Foundation
             };
             // Keep a restore-only dependency snapshot with saved network objects.
             // This lets a board reopen even when its catalog is later disabled or
@@ -134,6 +137,7 @@ namespace Sandplay.Objects
                 saved.NetworkModelUrl = NetworkItem.model_url;
                 saved.NetworkModelHash = NetworkItem.model_hash;
                 saved.NetworkThumbnailUrl = NetworkItem.thumbnail_url;
+                saved.NetworkAllowFloat = NetworkItem.AllowsFloating;
             }
             return saved;
         }
@@ -151,6 +155,7 @@ namespace Sandplay.Objects
         public Vector3 Rotation;
         public float Scale;
         public float PlacementTime;
+        public Sand.SandFoundation Foundation;
         // Optional immutable metadata for restoring network catalog objects after
         // their source catalog is hidden/disabled. Older saves leave these null.
         public string NetworkCatalogId;
@@ -158,5 +163,6 @@ namespace Sandplay.Objects
         public string NetworkModelUrl;
         public string NetworkModelHash;
         public string NetworkThumbnailUrl;
+        public bool NetworkAllowFloat;
     }
 }

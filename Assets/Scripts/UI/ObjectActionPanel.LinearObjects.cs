@@ -30,31 +30,64 @@ namespace Sandplay.UI
         }
         private void RefreshLinearMarkers(SmartLinearObject smart)
         {
-            var canvas=GetComponentInParent<Canvas>();
-            if(canvas==null)return;
+            var canvas = GetComponentInParent<Canvas>();
+            if (canvas == null || !(transform.parent is RectTransform markerParent)) return;
             if(_linearLeftMarker==null)
             {
                 TMP_Text Make(string name, Color color)
                 {
-                    var go=new GameObject(name,typeof(RectTransform),typeof(TextMeshProUGUI));go.transform.SetParent(canvas.transform,false);
+                    var go = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI));
+                    go.transform.SetParent(markerParent, false);
+                    // Endpoint labels track the board, but must render behind its toolbar.
+                    go.transform.SetSiblingIndex(transform.GetSiblingIndex());
                     var text=go.GetComponent<TextMeshProUGUI>();text.font=_linearHeading.font;text.fontSize=14;text.color=color;
                     text.alignment=TextAlignmentOptions.Center;text.raycastTarget=false;
-                    var rect=(RectTransform)go.transform;rect.anchorMin=rect.anchorMax=new Vector2(.5f,.5f);rect.pivot=new Vector2(.5f,0);rect.sizeDelta=new Vector2(100,24);
+                    var rect = (RectTransform)go.transform;
+                    rect.anchorMin = rect.anchorMax = markerParent.pivot;
+                    rect.pivot = new Vector2(.5f, 0);
+                    rect.sizeDelta = new Vector2(100, 24);
                     return text;
                 }
                 _linearLeftMarker=Make("LinearLeftEnd",new Color(.35f,.88f,1));
                 _linearRightMarker=Make("LinearRightEnd",new Color(1,.82f,.35f));
             }
-            void Position(TMP_Text label,float x,string text)
+            void Position(TMP_Text label, Vector3 screen, string text)
             {
-                var screen=_cam.WorldToScreenPoint(smart.transform.TransformPoint(new Vector3(x,SmartLinearObject.LocalBounds(smart.State).max.y+.03f,0)));
-                label.gameObject.SetActive(screen.z>0 && !IsActionActive);label.text=text;
-                RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)canvas.transform,screen,
+                label.gameObject.SetActive(screen.z >= _cam.nearClipPlane && !IsActionActive);
+                label.text = text;
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(markerParent,screen,
                     canvas.renderMode==RenderMode.ScreenSpaceOverlay?null:canvas.worldCamera,out var local);
                 ((RectTransform)label.transform).anchoredPosition=local;
             }
-            Position(_linearLeftMarker,smart.State.FirstSegment*SmartLinearObject.SectionLength,Localization.Text("Left end","左端"));
-            Position(_linearRightMarker,(smart.State.FirstSegment+smart.State.SegmentCount)*SmartLinearObject.SectionLength,Localization.Text("Right end","右端"));
+
+            var ends = ProjectLinearEnds(smart);
+            Position(_linearLeftMarker, ends.startIsLeft ? ends.start : ends.end, Localization.Text("Left end", "左端"));
+            Position(_linearRightMarker, ends.startIsLeft ? ends.end : ends.start, Localization.Text("Right end", "右端"));
+        }
+
+        private (Vector3 start, Vector3 end, bool startIsLeft) ProjectLinearEnds(SmartLinearObject smart)
+        {
+            var state = smart.State;
+            float height = SmartLinearObject.LocalBounds(state).max.y + .03f;
+            var startWorld = smart.transform.TransformPoint(new Vector3(state.FirstSegment * SmartLinearObject.SectionLength, height, 0));
+            var endWorld = smart.transform.TransformPoint(new Vector3((state.FirstSegment + state.SegmentCount) * SmartLinearObject.SectionLength, height, 0));
+            var start = _cam.WorldToScreenPoint(startWorld);
+            var end = _cam.WorldToScreenPoint(endWorld);
+            var visibleStart = start;
+            var visibleEnd = end;
+            float near = _cam.nearClipPlane;
+            // Order the visible part of the segment if an endpoint passes behind the camera.
+            if ((start.z < near) != (end.z < near))
+            {
+                float t = (near - start.z) / (end.z - start.z);
+                var clip = _cam.WorldToScreenPoint(Vector3.Lerp(startWorld, endWorld, t));
+                if (start.z < near) visibleStart = clip;
+                else visibleEnd = clip;
+            }
+            float dx = visibleStart.x - visibleEnd.x;
+            // A vertical segment has no distinct screen-left end. Use top-to-bottom order.
+            bool startIsLeft = Mathf.Abs(dx) < .5f ? visibleStart.y >= visibleEnd.y : dx < 0;
+            return (start, end, startIsLeft);
         }
         private RectTransform _linearTools;
         private TMP_InputField _linearCount;
@@ -141,8 +174,10 @@ namespace Sandplay.UI
         private void EditLinearEnd(int index)
         {
             var smart=_target!=null?_target.GetComponent<SmartLinearObject>():null;
-            if(smart==null || IsActionActive || InputHelper.IsInputBlocked)return;
-            bool changed=index==0?smart.Change(1,0):index==1?smart.Change(-1,0):index==2?smart.Change(0,-1):smart.Change(0,1);
+            if(smart==null || _cam==null || IsActionActive || InputHelper.IsInputBlocked)return;
+            bool editsStart = (index < 2) == ProjectLinearEnds(smart).startIsLeft;
+            int delta = index == 0 || index == 3 ? 1 : -1;
+            bool changed = editsStart ? smart.Change(delta, 0) : smart.Change(0, delta);
             if(!changed) ShowLinearLimit();
             RefreshLinearTools();
         }

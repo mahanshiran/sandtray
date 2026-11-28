@@ -17,7 +17,7 @@ namespace Sandplay.Sand
 
         public static readonly string[] PresetNames = { "Sand", "Rock", "Grass", "Snow", "Mud", "Water", "Clay" };
 
-        public static readonly Color DefaultSandColor = new Color(209f / 255f, 178f / 255f, 140f / 255f); // #D1B28C
+        public static readonly Color DefaultSandColor = new Color(223f / 255f, 157f / 255f, 79f / 255f); // #DF9D4F
 
         // -1 = Sand; 0-3 = primary RGBA; 4-5 = extra RG.
         private static readonly int[] SplatChannel = { -1, 0, 1, 2, 3, 4, 5 };
@@ -52,7 +52,7 @@ namespace Sandplay.Sand
         private void Awake() => Instance = this;
 
         /// <summary>Called by SceneBootstrapper after sand material is created.</summary>
-        public void Initialize(Material sandMat)
+        public void Initialize(Material sandMat, Texture2D customNormalMap = null)
         {
             _sandMaterial = sandMat;
 
@@ -62,12 +62,16 @@ namespace Sandplay.Sand
             {
                 // Transfer existing textures to new shader slots before swapping
                 var existingMain = sandMat.mainTexture;
-                var existingBump = sandMat.GetTexture("_BumpMap");
                 var existingDetail = sandMat.GetTexture("_DetailAlbedoMap");
                 sandMat.shader = splatShader;
                 if (existingMain != null) sandMat.SetTexture("_MainTex", existingMain);
-                if (existingBump != null) sandMat.SetTexture("_BumpMap", existingBump);
                 if (existingDetail != null) sandMat.SetTexture("_DetailTex", existingDetail);
+                // Procedural grains use the albedo texture and the sculpted mesh normals.
+                if (customNormalMap != null)
+                {
+                    sandMat.SetTexture("_BumpMap", customNormalMap);
+                    sandMat.EnableKeyword("SAND_CUSTOM_NORMAL");
+                }
             }
             else
             {

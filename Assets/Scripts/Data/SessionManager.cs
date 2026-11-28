@@ -316,7 +316,11 @@ namespace Sandplay.Data
                         loadScale,
                         skipOffset: true, placementFeedback: false
                     );
-                    if (placed != null && !string.IsNullOrEmpty(objData.InstanceId)) placed.InstanceId = objData.InstanceId;
+                    if (placed != null)
+                    {
+                        placed.Foundation = objData.Foundation;
+                        if (!string.IsNullOrEmpty(objData.InstanceId)) placed.InstanceId = objData.InstanceId;
+                    }
                     if (placed == null) _unrestoredObjects.Add(objData);
                     localPlaced++;
                     continue;
@@ -365,7 +369,8 @@ namespace Sandplay.Data
                             ? objData.ObjectId : objData.NetworkDisplayName,
                         model_url = objData.NetworkModelUrl,
                         model_hash = objData.NetworkModelHash,
-                        thumbnail_url = objData.NetworkThumbnailUrl
+                        thumbnail_url = objData.NetworkThumbnailUrl,
+                        allowFloat = objData.NetworkAllowFloat
                     };
                     Debug.Log($"[Session] Using saved catalog dependency metadata for '{objData.ObjectId}'.");
                 }
@@ -425,6 +430,7 @@ namespace Sandplay.Data
                 );
                 if (placed != null)
                 {
+                    placed.Foundation = objData.Foundation;
                     if (!string.IsNullOrEmpty(objData.InstanceId)) placed.InstanceId = objData.InstanceId;
                     _unrestoredObjects.Remove(objData);
                 }

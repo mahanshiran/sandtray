@@ -36,6 +36,7 @@ namespace Sandplay.UI
         }
         public void CancelDrag()
         {
+            if (_dragOwner == this) _sand?.ClearFoundationPreview();
             if (_passingToScroll && _parentScroll != null && _activeEvent != null)
                 _parentScroll.OnEndDrag(_activeEvent);
             if (_ghost != null) Destroy(_ghost);
@@ -55,6 +56,7 @@ namespace Sandplay.UI
 
         private GameObject _ghost;
         private CatalogPlacementPreview _preview;
+        private SandFoundation _foundation;
         private ObjectPlacer _previewPlacer;
         private UnityEngine.Camera _cam;
         private SandMesh _sand;
@@ -210,18 +212,9 @@ namespace Sandplay.UI
             IsDragging = false;
             if (_ghost == null) return;
             UpdateGhostPosition(eventData);
+            _sand?.ClearFoundationPreview();
 
-            if (_canPlace && _cam != null && _sand != null)
-            {
-                Ray ray = _cam.ScreenPointToRay(eventData.position);
-                if (!InputHelper.IsPointerOverUI() && Physics.Raycast(ray, out RaycastHit hit, 100f) &&
-                    hit.collider.gameObject == _sand.gameObject)
-                {
-                    Vector3 pos = hit.point;
-                    pos.y = _sand.SampleWorldHeight(pos);
-                    PlaceAtPosition(pos);
-                }
-            }
+            if (_canPlace) PlaceAtPosition(_ghost.transform.position);
 
             Destroy(_ghost);
             _ghost = null;
@@ -238,6 +231,7 @@ namespace Sandplay.UI
             _passingToScroll = false;
             _objectDragStarted = false;
             _activeEvent = null;
+            _foundation = null;
         }
 
         private bool IsOutsideCatalogPanel(PointerEventData eventData)
@@ -312,16 +306,17 @@ namespace Sandplay.UI
             var placer = FindAnyObjectByType<ObjectPlacer>();
             if (placer == null) return;
 
+            Quaternion rotation = _ghost.transform.rotation;
             PlacedObject placed = null;
             if (NetworkItem?.LoadedPrefab != null)
             {
-                var cmd = new PlaceNetworkObjectCommand(placer, NetworkItem, pos, Quaternion.identity, PlacementScale);
+                var cmd = new PlaceNetworkObjectCommand(placer, NetworkItem, pos, rotation, PlacementScale, skipOffset: true, foundation: _foundation);
                 if (UndoManager.Instance != null) UndoManager.Instance.Execute(cmd); else cmd.Execute();
                 placed = cmd.PlacedObject;
             }
             else if (ObjectData != null)
             {
-                var cmd = new PlaceObjectCommand(placer, ObjectData, pos, Quaternion.identity, PlacementScale);
+                var cmd = new PlaceObjectCommand(placer, ObjectData, pos, rotation, PlacementScale, skipOffset: true, foundation: _foundation);
                 if (UndoManager.Instance != null) UndoManager.Instance.Execute(cmd); else cmd.Execute();
                 placed = cmd.PlacedObject;
             }
@@ -335,35 +330,40 @@ namespace Sandplay.UI
 
         private void UpdateGhostPosition(PointerEventData eventData)
         {
-            if (_cam == null || _sand == null || _ghost == null) return;
+            _canPlace = false;
+            _foundation = null;
+            if (_cam == null || _sand == null || _ghost == null || _previewPlacer == null) return;
 
+            bool uneven = false;
             Ray ray = _cam.ScreenPointToRay(eventData.position);
             if (!InputHelper.IsPointerOverUI() && Physics.Raycast(ray, out RaycastHit hit, 100f) &&
                 hit.collider.gameObject == _sand.gameObject)
             {
                 Vector3 pos = hit.point;
                 pos.y = _sand.SampleWorldHeight(pos);
+                FaceViewer(pos);
 
-                var renderers = _ghost.GetComponentsInChildren<Renderer>();
-                if (renderers.Length > 0)
-                {
-                    Bounds bounds = renderers[0].bounds;
-                    foreach (var r in renderers) bounds.Encapsulate(r.bounds);
-                    pos.y += _ghost.transform.position.y - bounds.min.y;
-                }
-
-                if (_previewPlacer != null) pos = _previewPlacer.ClampPlacementToBounds(pos, _ghost);
-                _ghost.transform.position = pos;
-                _ghost.SetActive(true);
-
+                bool footprint = ObjectPlacer.UsesPlacementFootprint(ObjectData, NetworkItem);
+                bool allowsFloating = NetworkItem?.AllowsFloating == true || ObjectData?.allowFloat == true;
+                _ghost.transform.position = _previewPlacer.ResolveFoundationPlacement(pos, _ghost, _sand,
+                    footprint, footprint && !allowsFloating, out uneven, out _foundation);
                 _canPlace = true;
             }
-            else
-            {
-                _ghost.SetActive(true);
-                _canPlace = false;
-            }
-            _preview?.ShowFeedback(_sand, _canPlace, eventData.position);
+            _sand.ShowFoundationPreview(_foundation);
+            _preview?.ShowFeedback(_sand, _canPlace, eventData.position, uneven, _foundation != null);
+        }
+
+        private void FaceViewer(Vector3 position)
+        {
+            var view = _cam.transform;
+            var viewHeading = Vector3.ProjectOnPlane(-view.forward, Vector3.up);
+            var direction = Vector3.ProjectOnPlane(view.position - position, Vector3.up);
+            // At a straight-down view, use the bottom of the screen as the viewer's side.
+            if (viewHeading.sqrMagnitude < .0001f)
+                direction = Vector3.ProjectOnPlane(-view.up, Vector3.up);
+            else if (_cam.orthographic || direction.sqrMagnitude < .0001f)
+                direction = viewHeading;
+            _ghost.transform.rotation = Quaternion.LookRotation(direction, Vector3.up);
         }
 
     }

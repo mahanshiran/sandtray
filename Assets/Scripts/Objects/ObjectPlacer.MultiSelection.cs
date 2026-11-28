@@ -173,6 +173,13 @@ namespace Sandplay.Objects
         }
         private void CancelSelectionGesture()
         {
+            if (_isDraggingObject)
+            {
+                if (_selectedPlaced != null) _selectedPlaced.transform.position = _moveStartPos;
+                _isDraggingObject = _dragStarted = false;
+                _dragFoundation = null;
+                _sandMesh?.ClearFoundationPreview();
+            }
             if (_movingGroup && _groupStart != null) foreach (var pose in _groupStart) pose.Restore();
             if (_movingGroup) _groupStart = null;
             _boxSelecting = _movingGroup = false;
@@ -282,14 +289,14 @@ namespace Sandplay.Objects
             bool changed = _groupStart.Any(p => p.obj != null && (p.position != p.obj.transform.position || p.rotation != p.obj.transform.rotation || p.scale != p.obj.transform.localScale));
             if (changed && !AllowObjectsInAir && _sandMesh != null)
             {
-                // Settle as a rigid group; don't collapse internal vertical spacing/stacking.
+                // Settle the grounded members together, preserving their vertical spacing.
                 float lift = float.NegativeInfinity;
                 Physics.SyncTransforms();
-                foreach (var pose in _groupStart) if (pose.obj != null)
+                foreach (var pose in _groupStart) if (pose.obj != null && !pose.obj.AllowsFloating)
                 {
                     var pos = pose.obj.transform.position;
                     float bottom = GetObjectBottomOffset(pose.obj);
-                    float landing = _sandMesh.SampleWorldHeight(pos) + bottom;
+                    float landing = GetGroundedPosition(pose.obj).y;
                     foreach (var hit in Physics.RaycastAll(pos + Vector3.up * .1f, Vector3.down, Mathf.Max(1, pos.y + 10f)))
                     {
                         var support = hit.collider.GetComponentInParent<PlacedObject>();
@@ -299,23 +306,40 @@ namespace Sandplay.Objects
                     lift = Mathf.Max(lift, landing - pos.y);
                 }
                 if (preserveBurial) lift = Mathf.Min(0, lift);
-                if (!float.IsInfinity(lift)) foreach (var pose in _groupStart) if (pose.obj != null) pose.obj.transform.position += Vector3.up * lift;
+                if (!float.IsInfinity(lift))
+                    foreach (var pose in _groupStart)
+                        if (pose.obj != null && !pose.obj.AllowsFloating)
+                            pose.obj.transform.position += Vector3.up * lift;
             }
             var commands = new List<ICommand>();
-            if (changed)
-                foreach (var pose in _groupStart) if (pose.obj != null &&
-                    Vector2.Distance(new Vector2(pose.position.x, pose.position.z),
-                        new Vector2(pose.obj.transform.position.x, pose.obj.transform.position.z)) > .02f)
-                {
-                    var impression = Sandplay.Sand.ObjectImpressions.Apply(pose.obj);
-                    if (impression != null) commands.Add(impression);
-                }
             foreach (var pose in _groupStart) if (pose.obj != null)
             {
                 var tr = pose.obj.transform;
                 if (tr.position != pose.position || tr.rotation != pose.rotation || tr.localScale != pose.scale)
                 {
-                    commands.Add(new MoveObjectCommand(pose.obj, pose.position, pose.rotation, pose.scale, tr.position, tr.rotation, tr.localScale));
+                    var oldFoundation = pose.obj.Foundation;
+                    bool footprintChanged = tr.position.x != pose.position.x || tr.position.z != pose.position.z ||
+                        tr.rotation != pose.rotation || tr.localScale != pose.scale;
+                    if (_groupStart.Count == 1 && footprintChanged && !preserveBurial && !pose.obj.AllowsFloating &&
+                        UsesPlacementFootprint(pose.obj.ObjectData, pose.obj.NetworkItem) && _sandMesh != null &&
+                        tr.position.y <= GetGroundedPosition(pose.obj).y + .015f)
+                    {
+                        var position = ResolveFoundationPlacement(tr.position, pose.obj.gameObject, _sandMesh,
+                            true, true, out _, out var foundation, pose.obj);
+                        if (foundation != null) tr.position = position;
+                        SetFoundation(pose.obj, foundation);
+                    }
+                    else if (oldFoundation != null)
+                        SetFoundation(pose.obj, null);
+
+                    if (oldFoundation == null && pose.obj.Foundation == null &&
+                        Vector2.Distance(new Vector2(pose.position.x, pose.position.z), new Vector2(tr.position.x, tr.position.z)) > .02f)
+                    {
+                        var impression = Sandplay.Sand.ObjectImpressions.Apply(pose.obj);
+                        if (impression != null) commands.Add(impression);
+                    }
+                    commands.Add(new MoveObjectCommand(pose.obj, pose.position, pose.rotation, pose.scale,
+                        tr.position, tr.rotation, tr.localScale, this, oldFoundation, pose.obj.Foundation));
                     EventBus.Publish(new ObjectTransformedEvent { PlacedObject = pose.obj });
                 }
             }
@@ -372,7 +396,7 @@ namespace Sandplay.Objects
                 finally { placer._batchMembership = false; }
                 if (membership)
                 {
-                    if (after == null) { if (settle && !AllowObjectsInAir) placer.SettleFloatingObjects(); after=placer._placedObjects.Select(o=>new Pose(o)).ToList(); }
+                    if (after == null) { if (settle) placer.SettleFloatingObjects(); after=placer._placedObjects.Select(o=>new Pose(o)).ToList(); }
                     else foreach(var pose in after) pose.Restore();
                 }
             }

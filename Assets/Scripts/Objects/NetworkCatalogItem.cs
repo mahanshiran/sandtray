@@ -19,6 +19,11 @@ namespace Sandplay.Objects
         public string model_hash;   // SHA-256, used as disk-cache key
         public string description;
         public string[] tags;
+        public bool allowFloat;
+
+        // Custom uploads can opt in using the existing catalog tag field.
+        public bool AllowsFloating => allowFloat || BundledCatalog.AllowsFloating(id) ||
+            (tags != null && Array.IndexOf(tags, "sandtray:allowFloat") >= 0);
         // Optional initial catalog placement multiplier. Never applied on restore.
         [Range(1, 3)] public int objectSize = 1;
         // Cache provenance: recommendations may change; explicit API overrides must not.

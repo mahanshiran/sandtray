@@ -147,6 +147,10 @@ namespace Sandplay.UI
             UpdatePanel();
             RefreshToolbarVisibility();
             RefreshLinearTools();
+            // Stay above annotations and controls in the sandbox, below sibling dialogs.
+            if (gameObject.activeSelf && transform.parent != null &&
+                transform.GetSiblingIndex() != transform.parent.childCount - 1)
+                transform.SetAsLastSibling();
         }
 
         private void UpdatePanel()
@@ -303,9 +307,7 @@ namespace Sandplay.UI
             }
 
             var placer = FindAnyObjectByType<ObjectPlacer>();
-            if (ObjectPlacer.AllowObjectsInAir)
-                CompleteDrop();
-            else if (placer != null)
+            if (placer != null)
                 placer.DropObject(droppedTarget, CompleteDrop);
             else
                 CompleteDrop();
@@ -371,7 +373,7 @@ namespace Sandplay.UI
             if (_target != null)
             {
                 var placer = FindAnyObjectByType<ObjectPlacer>();
-                if (placer != null)
+                if (placer != null && !_target.AllowsFloating)
                     placer.SnapToGround(_target);
 
                 if (_target.transform.localScale != _actionStartScale)

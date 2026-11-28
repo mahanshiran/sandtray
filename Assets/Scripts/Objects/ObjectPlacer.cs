@@ -45,6 +45,9 @@ namespace Sandplay.Objects
 
         // Undo tracking for move/rotate/vertical
         private Vector3 _moveStartPos;
+        private bool _dragRetainsHeight;
+        private bool _dragPositionChanged;
+        private SandFoundation _dragFoundation;
         private Quaternion _moveStartRot;
 
         // Copy/paste clipboard
@@ -63,6 +66,7 @@ namespace Sandplay.Objects
 
         private void OnDisable()
         {
+            if (_sandMesh != null) _sandMesh.ClearFoundationPreview();
             CancelSelectionGesture();
             EventBus.Unsubscribe<CatalogObjectSelectedEvent>(OnCatalogObjectSelected);
             EventBus.Unsubscribe<ToolModeChangedEvent>(OnToolModeChanged);
@@ -77,6 +81,8 @@ namespace Sandplay.Objects
         public void StopEditingGesture()
         {
             _isDraggingObject = _dragStarted = false;
+            _dragFoundation = null;
+            _sandMesh?.ClearFoundationPreview();
             // Do not restore old poses over state received from the new editor.
             _groupStart = null;
             _boxSelecting = _movingGroup = false;
@@ -114,7 +120,12 @@ namespace Sandplay.Objects
                 _actionPanel = FindAnyObjectByType<Sandplay.UI.ObjectActionPanel>();
             if (_actionPanel != null && _actionPanel.IsActionActive) return;
 
-            if (InputHelper.IsPointerOverUI()) return;
+            if (InputHelper.IsPointerOverUI())
+            {
+                if (_isDraggingObject && InputHelper.GetPointerUp()) CancelSelectionGesture();
+                else if (_ghostPreview != null) _sandMesh.ClearFoundationPreview();
+                return;
+            }
             if (Sandplay.UI.CatalogDragHandler.IsDragging) return;
             var sandTool = FindAnyObjectByType<Sandplay.Sand.SandToolController>();
             if (sandTool != null && sandTool.IsDrawing) return;
@@ -193,7 +204,7 @@ namespace Sandplay.Objects
                         }
                     }
 
-                    if (hitPlaced != null)
+                    if (hitPlaced != null && !_dragRetainsHeight)
                     {
                         // Stack on top of the other object
                         float topY = GetObjectTopY(hitPlaced);
@@ -204,15 +215,24 @@ namespace Sandplay.Objects
                             hitPlaced.transform.position.z);
                         newPos = ClampToBounds(newPos, _selectedPlaced.gameObject);
                         _selectedPlaced.transform.position = newPos;
+                        _dragFoundation = null;
+                        _dragPositionChanged = true;
+                        if (_selectedPlaced.Foundation != null)
+                            _sandMesh.ShowFoundationPreview(null, _selectedPlaced.Foundation);
                     }
                     else if (foundSand)
                     {
                         Vector3 newPos = sandHit.point + new Vector3(_dragOffset.x, 0, _dragOffset.z);
-                        float sandY = _sandMesh.SampleWorldHeight(newPos);
-                        float bottomOffset = GetObjectBottomOffset(_selectedPlaced);
-                        newPos.y = sandY + bottomOffset;
-                        newPos = ClampToBounds(newPos, _selectedPlaced.gameObject);
+                        newPos.y = _sandMesh.SampleWorldHeight(newPos);
+                        bool footprint = UsesPlacementFootprint(_selectedPlaced.ObjectData, _selectedPlaced.NetworkItem);
+                        newPos = ResolveFoundationPlacement(newPos, _selectedPlaced.gameObject, _sandMesh,
+                            footprint, footprint && !_selectedPlaced.AllowsFloating && !_dragRetainsHeight,
+                            out _, out _dragFoundation, _selectedPlaced);
+                        if (_dragRetainsHeight) newPos.y = Mathf.Max(_moveStartPos.y, newPos.y);
                         _selectedPlaced.transform.position = newPos;
+                        _dragPositionChanged = true;
+                        if (_dragFoundation != null || _selectedPlaced.Foundation != null)
+                            _sandMesh.ShowFoundationPreview(_dragFoundation, _selectedPlaced.Foundation);
                     }
 
                     // Re-enable colliders
@@ -223,12 +243,17 @@ namespace Sandplay.Objects
                 if (InputHelper.GetPointerUp())
                 {
                     _isDraggingObject = false;
+                    _sandMesh.ClearFoundationPreview();
                     if (_selectedPlaced != null && _selectedPlaced.transform.position != _moveStartPos)
                     {
+                        var oldFoundation = _selectedPlaced.Foundation;
+                        if (_dragPositionChanged) SetFoundation(_selectedPlaced, _dragFoundation);
                         var cmd = new MoveObjectCommand(_selectedPlaced, _moveStartPos, _moveStartRot,
-                            _selectedPlaced.transform.position, _selectedPlaced.transform.rotation);
+                            _selectedPlaced.transform.position, _selectedPlaced.transform.rotation,
+                            this, oldFoundation, _selectedPlaced.Foundation);
                         UndoManager.Instance?.Record(cmd);
                     }
+                    _dragFoundation = null;
                     EventBus.Publish(new ObjectTransformedEvent { PlacedObject = _selectedPlaced });
                     return;
                 }
@@ -263,6 +288,10 @@ namespace Sandplay.Objects
                                 _dragOffset = placed.transform.position - hit.point;
                                 _moveStartPos = placed.transform.position;
                                 _moveStartRot = placed.transform.rotation;
+                                _dragFoundation = null;
+                                _dragPositionChanged = false;
+                                _dragRetainsHeight = placed.AllowsFloating && _sandMesh != null &&
+                                    _moveStartPos.y > GetGroundedPosition(placed).y + .02f;
                             }
                             return; // Don't run sand tools on this click
                         }
@@ -308,14 +337,21 @@ namespace Sandplay.Objects
 
                 Vector3 pos = hit.point;
                 pos.y = _sandMesh.SampleWorldHeight(pos);
+                bool footprint = UsesPlacementFootprint(_selectedCatalogObject, null);
+                pos = ResolveFoundationPlacement(pos, _ghostPreview, _sandMesh, footprint,
+                    footprint && !_selectedCatalogObject.allowFloat, out _, out var foundation);
                 _ghostPreview.transform.position = pos;
+                _sandMesh.ShowFoundationPreview(foundation);
 
                 if (InputHelper.GetPointerDown())
                 {
-                    var cmd = new PlaceObjectCommand(this, _selectedCatalogObject, pos, Quaternion.identity, ObjectSizing.Valid(_selectedCatalogObject.objectSize));
+                    _sandMesh.ClearFoundationPreview();
+                    var cmd = new PlaceObjectCommand(this, _selectedCatalogObject, pos, Quaternion.identity,
+                        ObjectSizing.Valid(_selectedCatalogObject.objectSize), skipOffset: true, foundation: foundation);
                     UndoManager.Instance?.Execute(cmd);
                 }
             }
+            else _sandMesh.ClearFoundationPreview();
         }
 
         private void HandleRotateMode()
@@ -426,23 +462,7 @@ namespace Sandplay.Objects
             go.transform.localScale = data.Prefab.transform.localScale * scale;
 
             if (!skipOffset)
-            {
-                // Offset upward so the object sits on top of the sand, not inside it
-                var renderers = go.GetComponentsInChildren<Renderer>();
-                if (renderers.Length > 0)
-                {
-                    Bounds bounds = renderers[0].bounds;
-                    foreach (var r in renderers)
-                        bounds.Encapsulate(r.bounds);
-                    float bottomOffset = go.transform.position.y - bounds.min.y;
-                    Vector3 pos = go.transform.position;
-                    pos.y += bottomOffset;
-                    go.transform.position = pos;
-                }
-
-                // Clamp so object edges stay inside sandbox walls
-                go.transform.position = ClampToBounds(go.transform.position, go);
-            }
+                go.transform.position = ResolveSandPlacement(position, go, _sandMesh, UsesPlacementFootprint(data, null), out _);
 
             var placed = go.GetComponent<PlacedObject>();
             if (placed == null)
@@ -504,20 +524,7 @@ namespace Sandplay.Objects
                 go.GetComponent<SmartLinearObject>().Apply(linearState);
 
             if (!skipOffset)
-            {
-                // Sit on top of the sand surface
-                var renderers = go.GetComponentsInChildren<Renderer>();
-                if (renderers.Length > 0)
-                {
-                    Bounds bounds = renderers[0].bounds;
-                    foreach (var r in renderers) bounds.Encapsulate(r.bounds);
-                    float bottomOffset = go.transform.position.y - bounds.min.y;
-                    Vector3 pos = go.transform.position;
-                    pos.y += bottomOffset;
-                    go.transform.position = pos;
-                }
-                go.transform.position = ClampToBounds(go.transform.position, go);
-            }
+                go.transform.position = ResolveSandPlacement(position, go, _sandMesh, UsesPlacementFootprint(null, item), out _);
 
             var placed = go.GetComponent<PlacedObject>();
             if (placed == null) placed = go.AddComponent<PlacedObject>();
@@ -629,6 +636,7 @@ namespace Sandplay.Objects
         public void RemoveObject(PlacedObject obj)
         {
             if (obj == null) return;
+            SetFoundation(obj, null);
             if (_selection.Contains(obj))
             {
                 var remaining = new List<PlacedObject>(_selection);
@@ -655,21 +663,19 @@ namespace Sandplay.Objects
         /// </summary>
         private void SettleFloatingObjects()
         {
-            if (_sandMesh == null) return;
+            if (_sandMesh == null || AllowObjectsInAir) return;
 
             var sorted = new List<PlacedObject>(_placedObjects);
             sorted.Sort((a, b) => a.transform.position.y.CompareTo(b.transform.position.y));
 
             foreach (var obj in sorted)
             {
-                if (obj == null) continue;
+                if (obj == null || obj.AllowsFloating) continue;
 
-                float sandY = _sandMesh.SampleWorldHeight(obj.transform.position);
-                float bottomOffset = GetObjectBottomOffset(obj);
-                float groundY = sandY + bottomOffset;
+                var grounded = GetGroundedPosition(obj);
 
                 // Only check objects whose bottom is above the sand surface
-                if (obj.transform.position.y <= groundY + 0.01f) continue;
+                if (obj.transform.position.y <= grounded.y + 0.01f) continue;
 
                 // Raycast downward to see if still supported by another object
                 var selfColliders = Array.FindAll(obj.GetComponentsInChildren<Collider>(), collider => collider.enabled);
@@ -690,7 +696,7 @@ namespace Sandplay.Objects
                 foreach (var c in selfColliders) c.enabled = true;
 
                 if (!supported)
-                    SnapToGround(obj);
+                    obj.transform.position = grounded;
             }
         }
 
@@ -761,7 +767,7 @@ namespace Sandplay.Objects
         /// </summary>
         public void DropObject(PlacedObject obj, Action onComplete = null)
         {
-            if (obj == null || _sandMesh == null)
+            if (obj == null || _sandMesh == null || AllowObjectsInAir || obj.AllowsFloating)
             {
                 onComplete?.Invoke();
                 return;
@@ -772,7 +778,7 @@ namespace Sandplay.Objects
         private IEnumerator DropObjectRoutine(PlacedObject obj, Action onComplete)
         {
             float bottomOffset = GetObjectBottomOffset(obj);
-            float landingY = _sandMesh.SampleWorldHeight(obj.transform.position) + bottomOffset;
+            float landingY = GetGroundedPosition(obj).y;
             float currentBottom = obj.transform.position.y - bottomOffset;
 
             // Ignore the falling object's own colliders while finding support below it.
@@ -834,25 +840,32 @@ namespace Sandplay.Objects
         public void SnapToGround(PlacedObject obj)
         {
             if (obj == null || _sandMesh == null) return;
-            float sandY = _sandMesh.SampleWorldHeight(obj.transform.position);
-            float bottomOffset = GetObjectBottomOffset(obj);
+            obj.transform.position = GetGroundedPosition(obj);
+        }
+
+        private Vector3 GetGroundedPosition(PlacedObject obj)
+        {
             Vector3 pos = obj.transform.position;
-            pos.y = sandY + bottomOffset;
-            obj.transform.position = pos;
+            pos.y = _sandMesh.SampleWorldHeight(pos);
+            bool footprint = UsesPlacementFootprint(obj.ObjectData, obj.NetworkItem);
+            return ResolveSandPlacement(pos, obj.gameObject, _sandMesh, footprint, out _, clampToTray: false);
         }
 
         /// <summary>
         /// Used to ensure the object's lowest point touches the floor/sand.
         /// </summary>
         private float GetObjectBottomOffset(PlacedObject obj)
+            => GetModelBottomOffset(obj.gameObject);
+
+        private static float GetModelBottomOffset(GameObject model)
         {
-            var renderers = obj.GetComponentsInChildren<Renderer>();
+            var renderers = model.GetComponentsInChildren<Renderer>();
             if (renderers.Length > 0)
             {
                 Bounds bounds = renderers[0].bounds;
                 foreach (var r in renderers)
                     bounds.Encapsulate(r.bounds);
-                return obj.transform.position.y - bounds.min.y;
+                return model.transform.position.y - bounds.min.y;
             }
             return 0f;
         }
@@ -862,43 +875,129 @@ namespace Sandplay.Objects
         /// </summary>
         public Vector3 ClampPlacementToBounds(Vector3 pos, GameObject obj) => ClampToBounds(pos, obj);
 
-        private Vector3 ClampToBounds(Vector3 pos, GameObject obj)
+        internal static bool UsesPlacementFootprint(SandplayObject data, NetworkCatalogItem item) =>
+            item != null ? string.Equals(item.category, "buildings", StringComparison.OrdinalIgnoreCase)
+                : data != null && data.Category == ObjectCategory.Buildings;
+
+        internal Vector3 ResolveFoundationPlacement(Vector3 pos, GameObject model, SandMesh sand, bool footprint,
+            bool levelSand, out bool uneven, out SandFoundation foundation, PlacedObject moving = null)
+        {
+            pos = ResolveSandPlacement(pos, model, sand, footprint, out uneven);
+            foundation = null;
+            if (!levelSand || sand == null) return pos;
+            var reserved = new HashSet<int>();
+            foreach (var placed in _placedObjects)
+                if (placed != null && placed != moving) placed.Foundation?.ProtectCells(sand, reserved);
+            float bottom = GetModelBottomOffset(model);
+            var old = moving != null ? moving.Foundation : null;
+            foundation = SandFoundation.Build(sand, model, pos, bottom, reserved, old?.Fits(sand) == true ? old : null);
+            if (foundation != null)
+            {
+                pos.y = foundation.WorldHeight(sand) + bottom;
+                uneven = false;
+            }
+            return pos;
+        }
+
+        internal void SetFoundation(PlacedObject placed, SandFoundation foundation)
+        {
+            if (placed == null || placed.Foundation == foundation) return;
+            placed.Foundation?.Apply(_sandMesh, restore: true);
+            placed.Foundation = foundation;
+            foundation?.Apply(_sandMesh, restore: false);
+        }
+
+        internal Vector3 ResolveSandPlacement(Vector3 pos, GameObject model, SandMesh sand, bool useFootprint,
+            out bool uneven, bool clampToTray = true)
+        {
+            uneven = false;
+            var renderers = model.GetComponentsInChildren<Renderer>();
+            var root = model.transform;
+            Bounds worldBounds = new Bounds(root.position, Vector3.zero);
+            if (renderers.Length > 0)
+            {
+                worldBounds = renderers[0].bounds;
+                for (int i = 1; i < renderers.Length; i++) worldBounds.Encapsulate(renderers[i].bounds);
+            }
+            if (clampToTray) pos = ClampToBounds(pos, model, worldBounds, useFootprint);
+            if (renderers.Length == 0) return pos;
+            if (useFootprint && sand != null)
+            {
+                // Measure in model space so a rotated building doesn't sample the
+                // empty corners of its world-aligned bounds.
+                var footprint = default(Bounds);
+                bool first = true;
+                foreach (var renderer in renderers)
+                {
+                    var toRoot = root.worldToLocalMatrix * renderer.localToWorldMatrix;
+                    var bounds = renderer.localBounds;
+                    Vector3 min = bounds.min, max = bounds.max;
+                    for (int corner = 0; corner < 8; corner++)
+                    {
+                        var point = toRoot.MultiplyPoint3x4(new Vector3(
+                            (corner & 1) == 0 ? min.x : max.x,
+                            (corner & 2) == 0 ? min.y : max.y,
+                            (corner & 4) == 0 ? min.z : max.z));
+                        if (first) { footprint = new Bounds(point, Vector3.zero); first = false; }
+                        else footprint.Encapsulate(point);
+                    }
+                }
+
+                Vector3 nearLeft = pos + root.TransformVector(footprint.min);
+                Vector3 across = root.TransformVector(new Vector3(footprint.size.x, 0, 0));
+                Vector3 along = root.TransformVector(new Vector3(0, 0, footprint.size.z));
+                float spacing = Mathf.Max(.001f, .5f * Mathf.Min(sand.Width, sand.Depth) / Mathf.Max(1, sand.Resolution - 1));
+                int columns = Mathf.Clamp(Mathf.CeilToInt(across.magnitude / spacing), 4, 24);
+                int rows = Mathf.Clamp(Mathf.CeilToInt(along.magnitude / spacing), 4, 24);
+                float highest = float.NegativeInfinity;
+                float lowest = float.PositiveInfinity;
+                for (int row = 0; row <= rows; row++)
+                    for (int column = 0; column <= columns; column++)
+                    {
+                        var sample = nearLeft + across * (column / (float)columns) + along * (row / (float)rows);
+                        float height = sand.SampleWorldHeight(sample);
+                        highest = Mathf.Max(highest, height);
+                        lowest = Mathf.Min(lowest, height);
+                    }
+                pos.y = highest;
+                uneven = highest - lowest > Mathf.Max(.06f, worldBounds.size.y * .08f);
+            }
+            pos.y += root.position.y - worldBounds.min.y;
+            return pos;
+        }
+
+        private Vector3 ClampToBounds(Vector3 pos, GameObject obj, Bounds? modelBounds = null, bool fitOffset = false)
         {
             var config = GameManager.Instance?.Config;
             if (config == null) return pos;
             float halfW = config.SandboxWidth * 0.5f;
             float halfD = config.SandboxDepth * 0.5f;
 
-            // Compute the object's extents relative to its pivot
-            float extentX = 0f, extentZ = 0f;
-            var renderers = obj.GetComponentsInChildren<Renderer>();
-            if (renderers.Length > 0)
+            if (!modelBounds.HasValue)
             {
-                Bounds b = renderers[0].bounds;
-                foreach (var r in renderers)
-                    b.Encapsulate(r.bounds);
-                extentX = b.extents.x;
-                extentZ = b.extents.z;
+                var renderers = obj.GetComponentsInChildren<Renderer>();
+                var bounds = renderers.Length > 0 ? renderers[0].bounds : new Bounds(obj.transform.position, Vector3.zero);
+                for (int i = 1; i < renderers.Length; i++) bounds.Encapsulate(renderers[i].bounds);
+                modelBounds = bounds;
             }
+            var extentX = modelBounds.Value.extents.x;
+            var extentZ = modelBounds.Value.extents.z;
+            var offset = modelBounds.Value.center - obj.transform.position;
 
             if (config.CircularTray)
             {
                 // Keep the renderer's full footprint inside the round rim, including off-center pivots.
-                var bounds = renderers.Length > 0 ? renderers[0].bounds : new Bounds(obj.transform.position, Vector3.zero);
-                foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
-                Vector3 offset = bounds.center - obj.transform.position;
                 float available = Mathf.Max(0, Mathf.Min(halfW, halfD) - new Vector2(extentX, extentZ).magnitude);
                 Vector2 center = Vector2.ClampMagnitude(new Vector2(pos.x + offset.x, pos.z + offset.z), available);
                 pos.x = center.x - offset.x; pos.z = center.y - offset.z;
                 return pos;
             }
-            if (obj.GetComponent<SmartLinearObject>() != null && renderers.Length > 0)
+            if (fitOffset || obj.GetComponent<SmartLinearObject>() != null)
             {
-                Bounds smartBounds = renderers[0].bounds;
-                foreach (var r in renderers) smartBounds.Encapsulate(r.bounds);
-                Vector3 offset = smartBounds.center - obj.transform.position;
-                pos.x = Mathf.Clamp(pos.x + offset.x, -halfW + extentX, halfW - extentX) - offset.x;
-                pos.z = Mathf.Clamp(pos.z + offset.z, -halfD + extentZ, halfD - extentZ) - offset.z;
+                float marginX = Mathf.Max(0, halfW - extentX);
+                float marginZ = Mathf.Max(0, halfD - extentZ);
+                pos.x = Mathf.Clamp(pos.x + offset.x, -marginX, marginX) - offset.x;
+                pos.z = Mathf.Clamp(pos.z + offset.z, -marginZ, marginZ) - offset.z;
                 return pos;
             }
             pos.x = Mathf.Clamp(pos.x, -halfW + extentX, halfW - extentX);
@@ -943,6 +1042,7 @@ namespace Sandplay.Objects
             _ghostPreview = Instantiate(_selectedCatalogObject.Prefab);
             _ghostPreview.SetActive(true);
             _ghostPreview.name = "GhostPreview";
+            _ghostPreview.transform.rotation = Quaternion.identity;
             _ghostPreview.transform.localScale = _selectedCatalogObject.Prefab.transform.localScale * ObjectSizing.Valid(_selectedCatalogObject.objectSize);
 
             // Make translucent
@@ -973,6 +1073,7 @@ namespace Sandplay.Objects
         {
             if (_ghostPreview != null)
             {
+                _sandMesh?.ClearFoundationPreview();
                 Destroy(_ghostPreview);
                 _ghostPreview = null;
             }

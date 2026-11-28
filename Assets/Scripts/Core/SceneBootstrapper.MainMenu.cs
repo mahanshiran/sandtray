@@ -1997,7 +1997,7 @@ namespace Sandplay.Core
                 AddBoardClientLabel(thumbArea.transform, entry, clientNames, true);
 
                 var moreBtn = CreateMenuButton(card.transform, "Btn_More", "",
-                    new Vector2(0.78f, 0.76f), new Vector2(0.96f, 0.94f),
+                    new Vector2(0.816f, 0.796f), new Vector2(0.96f, 0.94f),
                     new Color(0.08f, 0.09f, 0.11f, 0.55f));
                 var moreCaption = moreBtn.transform.Find("Label");
                 if (moreCaption != null)

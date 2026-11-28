@@ -573,15 +573,7 @@ namespace Sandplay.Core
         private IEnumerator EnsureMicrophonePermission()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (!Permission.HasUserAuthorizedPermission(Permission.Microphone))
-                Permission.RequestUserPermission(Permission.Microphone);
-
-            int frames = 0;
-            while (frames < 120 && !HasMicrophonePermission())
-            {
-                frames++;
-                yield return null;
-            }
+            yield return EnsureAndroidPermission(Permission.Microphone);
 #elif UNITY_EDITOR_OSX || ((UNITY_IOS || UNITY_STANDALONE_OSX) && !UNITY_EDITOR)
             if (!Application.HasUserAuthorization(UserAuthorization.Microphone))
                 yield return Application.RequestUserAuthorization(UserAuthorization.Microphone);
@@ -593,15 +585,7 @@ namespace Sandplay.Core
         private IEnumerator EnsureCameraPermission()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (!Permission.HasUserAuthorizedPermission(Permission.Camera))
-                Permission.RequestUserPermission(Permission.Camera);
-
-            int frames = 0;
-            while (frames < 120 && !HasCameraPermission())
-            {
-                frames++;
-                yield return null;
-            }
+            yield return EnsureAndroidPermission(Permission.Camera);
 #elif UNITY_EDITOR_OSX || ((UNITY_IOS || UNITY_STANDALONE_OSX) && !UNITY_EDITOR)
             if (!Application.HasUserAuthorization(UserAuthorization.WebCam))
                 yield return Application.RequestUserAuthorization(UserAuthorization.WebCam);
@@ -609,6 +593,35 @@ namespace Sandplay.Core
             yield return null;
 #endif
         }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private static IEnumerator EnsureAndroidPermission(string permission)
+        {
+            if (Permission.HasUserAuthorizedPermission(permission)) yield break;
+
+            // A system dialog can stay open as long as the user needs. Completion
+            // follows their answer, rather than a frame budget. Callers recheck
+            // channel/request generations before enabling capture after approval.
+            bool answered = false;
+            System.Action<string> onAnswered = _ => answered = true;
+            var callbacks = new PermissionCallbacks();
+            callbacks.PermissionGranted += onAnswered;
+            callbacks.PermissionDenied += onAnswered;
+            callbacks.PermissionDeniedAndDontAskAgain += onAnswered;
+            try
+            {
+                Permission.RequestUserPermission(permission, callbacks);
+                while (!answered && !Permission.HasUserAuthorizedPermission(permission))
+                    yield return null;
+            }
+            finally
+            {
+                callbacks.PermissionGranted -= onAnswered;
+                callbacks.PermissionDenied -= onAnswered;
+                callbacks.PermissionDeniedAndDontAskAgain -= onAnswered;
+            }
+        }
+#endif
 
         private bool HasMicrophonePermission()
         {

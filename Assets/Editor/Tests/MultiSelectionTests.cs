@@ -43,11 +43,53 @@ namespace Sandplay.Tests
         public void TearDown()
         {
             ObjectPlacer.AllowObjectsInAir = oldAir;
+            foreach (var placed in placer.PlacedObjects)
+                if (placed != null) Object.DestroyImmediate(placed.gameObject);
             Object.DestroyImmediate(root);
             Object.DestroyImmediate(data);
             // Manually initialized EditMode panels do not reliably receive OnDestroy.
             EventBus.Clear();
         }
+        [Test]
+        public void FloatingExceptionSurvivesVerticalReleaseGroupMoveAndOtherObjectRemoval()
+        {
+            var config = ScriptableObject.CreateInstance<GameConfig>();
+            var sand = root.AddComponent<Sandplay.Sand.SandMesh>();
+            sand.Initialize(config);
+            sand.SetAllHeights(.4f);
+            typeof(ObjectPlacer).GetField("_sandMesh", Private).SetValue(placer, sand);
+            try
+            {
+                ObjectPlacer.AllowObjectsInAir = false;
+                b.NetworkItem.allowFloat = true;
+                bool completed = false;
+                placer.DropObject(b, () => completed = true);
+                Assert.IsTrue(completed);
+                Assert.AreEqual(1f, b.transform.position.y);
+
+                placer.BeginGroupTransform();
+                placer.TranslateGroup(Vector3.up);
+                placer.EndGroupTransform(preserveBurial: true);
+                Assert.AreEqual(.4f, a.transform.position.y, .001f);
+                Assert.AreEqual(2f, b.transform.position.y, .001f);
+                undo.UndoLast();
+                Assert.AreEqual(1f, a.transform.position.y);
+                Assert.AreEqual(1f, b.transform.position.y);
+
+                var removed = placer.PlaceObject(data, Vector3.zero, Quaternion.identity, 1, true);
+                placer.RemoveObject(removed);
+                Assert.AreEqual(.4f, a.transform.position.y, .001f);
+                Assert.AreEqual(1f, b.transform.position.y, .001f);
+
+                ObjectPlacer.AllowObjectsInAir = true;
+                a.transform.position += Vector3.up;
+                var unrelated = placer.PlaceObject(data, Vector3.zero, Quaternion.identity, 1, true);
+                placer.RemoveObject(unrelated);
+                Assert.AreEqual(1.4f, a.transform.position.y, .001f);
+            }
+            finally { Object.DestroyImmediate(config); }
+        }
+
         [Test]
         public void Selection_HighlightsAllAndReplacesCleanly()
         {

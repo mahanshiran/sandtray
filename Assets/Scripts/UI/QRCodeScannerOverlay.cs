@@ -27,6 +27,32 @@ namespace Sandplay.UI
         private bool _previewSized;
         private RectTransform _viewfinderRT;
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private bool _androidPermissionRequested;
+        private UnityEngine.Android.PermissionCallbacks _androidPermissionCallbacks;
+
+        private void OnAndroidCameraGranted(string permission)
+        {
+            if (this == null || !isActiveAndEnabled) return;
+            StartCamera();
+        }
+
+        private void OnAndroidCameraDenied(string permission)
+        {
+            if (this == null || !isActiveAndEnabled) return;
+            _waitingForPermission = false;
+            _statusText.text = Localization.Get("qr.permission_denied");
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            // Resume if permission was enabled in Android Settings while this overlay was open.
+            if (focused && _androidPermissionRequested && _webcam == null && _statusText != null &&
+                UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Camera))
+                StartCamera();
+        }
+#endif
+
 #if UNITY_IOS && !UNITY_EDITOR
         [System.Runtime.InteropServices.DllImport("__Internal")]
         private static extern void _SandplayQR_Start(string callbackObject, string callbackMethod);
@@ -248,7 +274,27 @@ namespace Sandplay.UI
 
         private void StartCamera()
         {
-#if UNITY_IOS || UNITY_ANDROID || UNITY_STANDALONE_OSX || UNITY_EDITOR_OSX || UNITY_WEBGL
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (_webcam != null) return;
+            if (!UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Camera))
+            {
+                // Wait for the Android permission callback instead of polling or opening
+                // WebCamTexture before the user has answered the system dialog.
+                _waitingForPermission = false;
+                if (!_androidPermissionRequested)
+                {
+                    _androidPermissionRequested = true;
+                    _statusText.text = Localization.Get("qr.requesting");
+                    _androidPermissionCallbacks = new UnityEngine.Android.PermissionCallbacks();
+                    _androidPermissionCallbacks.PermissionGranted += OnAndroidCameraGranted;
+                    _androidPermissionCallbacks.PermissionDenied += OnAndroidCameraDenied;
+                    _androidPermissionCallbacks.PermissionDeniedAndDontAskAgain += OnAndroidCameraDenied;
+                    UnityEngine.Android.Permission.RequestUserPermission(
+                        UnityEngine.Android.Permission.Camera, _androidPermissionCallbacks);
+                }
+                return;
+            }
+#elif UNITY_IOS || UNITY_ANDROID || UNITY_STANDALONE_OSX || UNITY_EDITOR_OSX || UNITY_WEBGL
             if (!Application.HasUserAuthorization(UserAuthorization.WebCam))
             {
                 _statusText.text = Localization.Get("qr.requesting");

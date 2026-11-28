@@ -3962,6 +3962,15 @@
       "license": "CC BY 3.0",
       "license_url": "https://creativecommons.org/licenses/by/3.0/",
       "changes": "Original downloaded GLB retained unchanged in the source archive. Published copy has its placement origin centered horizontally at the base using a scene wrapper; mesh geometry, materials and textures are unchanged. Preview rendered in Unity; application scales the model."
+    },
+    {
+      "file": "FiddleLeafPlant",
+      "title": "Fiddle-leaf Plant",
+      "source_url": "https://poly.pizza/m/2ag6_uuqsnb",
+      "creator": "Poly by Google",
+      "license": "CC BY 3.0",
+      "license_url": "https://creativecommons.org/licenses/by/3.0/",
+      "changes": "Original GLB retained. Sandtray scales and rotates the plant for room placement."
     }
   ]
 }

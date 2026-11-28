@@ -243,15 +243,43 @@ namespace Sandplay.Core
             var tables = client == null ? new List<SessionListEntry>() : ClientTables(_selectedClientId);
             ClientRecordAvatar(_clientDetail, client, .035f, .865f, .09f, .11f);
             bool hasEmail = !string.IsNullOrWhiteSpace(client?.Email);
+            string linkedAccount = client?.Account?.DisplayName;
+            if (string.IsNullOrWhiteSpace(linkedAccount)) linkedAccount = client?.Account?.AccountCode;
+            bool hasLinkedAccount = !string.IsNullOrWhiteSpace(linkedAccount);
+            bool hasHeaderDetails = hasEmail || hasLinkedAccount;
             var clientTitle = ClientText(_clientDetail, client?.Name ?? F("Select a client","请选择来访者"), 24,
-                .145f, hasEmail ? .925f : .865f, client == null ? .50f : .33f, hasEmail ? .05f : .11f, HomeText);
-            if(hasEmail)
+                .145f, hasHeaderDetails ? .925f : .865f, client == null ? .50f : .33f, hasHeaderDetails ? .05f : .11f, HomeText);
+            if (hasEmail)
             {
-                var clientEmail = ClientText(_clientDetail, client.Email, 12, .145f, .88f, .33f, .04f, HomeMuted);
+                var clientEmail = ClientText(_clientDetail, client.Email, 12, .145f,
+                    hasLinkedAccount ? .891f : .88f, .33f, hasLinkedAccount ? .031f : .04f, HomeMuted);
                 clientEmail.enableWordWrapping = false;
-                clientEmail.overflowMode = TextOverflowModes.Ellipsis;
-                clientEmail.richText = false;
-                clientEmail.alignment = TextAlignmentOptions.MidlineLeft;
+            }
+            if (hasLinkedAccount)
+            {
+                string accountName = linkedAccount.Trim();
+                var row = ClientRect(_clientDetail, "LinkedAccount", .145f, hasEmail ? .86f : .88f, .33f, hasEmail ? .031f : .04f);
+                var layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+                layout.childAlignment = TextAnchor.MiddleLeft;
+                layout.childControlWidth = layout.childControlHeight = true;
+                layout.childForceExpandWidth = false;
+                var accountLabel = ClientText(row, Localization.Get("clients.linked_account", accountName),
+                    12, 0f, 0f, 1f, 1f, HomeMuted);
+                accountLabel.enableWordWrapping = false;
+
+                var copy = ClientRect(row, "CopyLinkedAccount", 0f, 0f, 0f, 1f);
+                copy.gameObject.AddComponent<LayoutElement>().minWidth = 20f;
+                var hitArea = copy.gameObject.AddComponent<Image>();
+                hitArea.color = Color.clear;
+                var icon = ClientRect(copy, "Icon", .5f, .5f, 0f, 0f);
+                icon.sizeDelta = new Vector2(11f, 11f);
+                var graphic = icon.gameObject.AddComponent<Image>();
+                graphic.sprite = LoadIconRaw("copy");
+                graphic.color = HomeMuted;
+                graphic.raycastTarget = false;
+                var button = copy.gameObject.AddComponent<Button>();
+                button.targetGraphic = graphic;
+                button.onClick.AddListener(() => GUIUtility.systemCopyBuffer = accountName);
             }
             clientTitle.enableWordWrapping = false;
             clientTitle.overflowMode = TextOverflowModes.Ellipsis;
@@ -599,28 +627,43 @@ namespace Sandplay.Core
             var content = ClientScroll(box, "ProfileForm", .05f, .14f, .90f, .72f);
             var safeSize = ((RectTransform)_safeArea.transform).rect.size;
             bool narrow = ((RectTransform)box).rect.width < 560 || safeSize.y > safeSize.x;
+            var fieldErrors = new Dictionary<string, TMP_Text>();
+            Color errorColor = HomeIsLight ? new Color(.66f, .15f, .11f) : new Color(1f, .65f, .55f);
+            TMP_Text InlineError(Transform parent, string key, float x, float y, float width, float height)
+            {
+                var label = ClientText(parent, "", 11, x, y - height, width, height, errorColor);
+                label.name = key;
+                label.alignment = TextAlignmentOptions.TopLeft;
+                fieldErrors.Add(key, label);
+                return label;
+            }
             var account = original?.Account;
             Transform accountRow = null;
             if (original?.Account == null)
             {
-                accountRow = ClientRow(content, "AccountLink", 88);
+                accountRow = ClientRow(content, "AccountLink", 104);
                 var accountImage = accountRow.GetComponent<Image>();
                 accountImage.color = HomeCard;
                 ApplyHomeRoundedCorners(accountImage, 10f);
                 var accountBorder = accountRow.gameObject.AddComponent<Outline>();
                 accountBorder.effectColor = HomeCardBorder;
                 accountBorder.effectDistance = new Vector2(1f, -1f);
+                var accountError = InlineError(accountRow, "clients.invalid_account", .02f, .23f, .96f, .20f);
+                fieldErrors.Add("clients.duplicate_account", accountError);
             }
-            var form = ClientRow(content, "Fields", narrow ? 880 : 550);
+            var form = ClientRow(content, "Fields", narrow ? 940 : 590);
             form.GetComponent<Image>().color = Color.clear;
             float fieldWidth = narrow ? .96f : .46f;
             float fieldHeight = narrow ? .05f : .073f;
+            float fieldErrorHeight = narrow ? .026f : .041f;
+            Action<string> fieldChanged = _ => {};
             TMP_InputField Field(string key, string value, float x, float y, int limit)
             {
                 ClientText(form, Localization.Get(key), 12, x, y + fieldHeight, fieldWidth, narrow ? .034f : .05f, HomeMuted);
                 return ClientInput(form, value ?? "", "", x, y, fieldWidth, fieldHeight, limit);
             }
-            var name = Field("clients.name", original?.Name, .02f, narrow ? .69f : .66f, 100);
+            float nameY = narrow ? .69f : .66f;
+            var name = Field("clients.name", original?.Name, .02f, nameY, 100);
             byte[] draftPhoto = null;
             bool photoChanged = false;
             var avatar = ClientAvatar(form, original?.Name, original?.PhotoFile, .42f, .82f, .16f, .16f);
@@ -633,6 +676,8 @@ namespace Sandplay.Core
             {
                 SetClientPhotoOverlay(avatar, photoChanged ? draftPhoto != null : !string.IsNullOrEmpty(original?.PhotoFile));
             }
+            var photoError = ClientText(form, "", 11, .04f, .788f, .92f, .031f, errorColor);
+            photoError.alignment = TextAlignmentOptions.Midline;
             RefreshPhotoOverlay();
             void ResetAccountPhoto()
             {
@@ -646,6 +691,7 @@ namespace Sandplay.Core
             }
             void ImportAccountPhoto(FriendPerson person)
             {
+                photoError.text = "";
                 ResetAccountPhoto();
                 if (manualPhoto || string.IsNullOrWhiteSpace(person.avatar_url)) return;
                 int request = photoRequest;
@@ -677,31 +723,40 @@ namespace Sandplay.Core
                         DisplayName = person.name, Backend = BackendClient.BaseUrl };
                     if (string.IsNullOrWhiteSpace(name.text)) name.text = person.name ?? "";
                     ImportAccountPhoto(person);
+                    fieldChanged("account");
                 });
             }
-            if (original?.Account == null)
+            if (accountRow != null)
             {
+                bool showNewAccount = BackendClient.Instance.IsTherapistAccount;
+                if (showNewAccount)
+                    ClientAccountActionButton(accountRow, F("+ New account", "+ 新建账号"), .02f, .26f, .46f, .56f,
+                        () => ShowNewClientAccount(_clientDialog.transform, person =>
+                        {
+                            account = new ClientAccountLink { UserId = person.id, IdentityCode = person.code,
+                                AccountCode = person.friend_code, DisplayName = person.name, Backend = BackendClient.BaseUrl };
+                            if (string.IsNullOrWhiteSpace(name.text)) name.text = person.name;
+                            ImportAccountPhoto(person);
+                            fieldChanged("account");
+                        }));
+
+                float linkWidth = showNewAccount ? .23f : .30f;
+                float friendsX = showNewAccount ? .75f : .35f;
                 ClientAccountActionButton(accountRow, F("Add from account ID", "从账号 ID 添加"),
-                    .02f, .20f, .30f, .60f, () => SelectAccount(false));
+                    showNewAccount ? .50f : .02f, .26f, linkWidth, .56f, () => SelectAccount(false));
                 if (BackendClient.Instance.ExternalContactsAllowed)
                     ClientAccountActionButton(accountRow, F("Add from friends", "从好友添加"),
-                        .35f, .20f, .30f, .60f, () => SelectAccount(true));
+                        friendsX, .26f, linkWidth, .56f, () => SelectAccount(true));
                 else
                     ClientText(accountRow, F("Link an account to this client", "为来访者关联账号"),
-                        12, .52f, .20f, .45f, .60f, HomeMuted);
+                        12, showNewAccount ? friendsX : .52f, .26f, showNewAccount ? linkWidth : .45f, .56f, HomeMuted);
             }
-            if (original?.Account == null && BackendClient.Instance.IsTherapistAccount)
-                ClientAccountActionButton(accountRow, F("+ New account", "+ 新建账号"), .68f, .20f, .30f, .60f,
-                    () => ShowNewClientAccount(_clientDialog.transform, person =>
-                    {
-                        account = new ClientAccountLink { UserId = person.id, IdentityCode = person.code,
-                            AccountCode = person.friend_code, DisplayName = person.name, Backend = BackendClient.BaseUrl };
-                        if (string.IsNullOrWhiteSpace(name.text)) name.text = person.name;
-                        ImportAccountPhoto(person);
-                    }));
-            var reference = Field("clients.reference", original?.Reference, narrow ? .02f : .52f, narrow ? .59f : .66f, 60);
+            float referenceX = narrow ? .02f : .52f, referenceY = narrow ? .575f : .66f;
+            var reference = Field("clients.reference", original?.Reference, referenceX, referenceY, 60);
+            InlineError(form, "clients.invalid_name", .02f, nameY, fieldWidth, fieldErrorHeight);
+            InlineError(form, "clients.duplicate_reference", referenceX, referenceY, fieldWidth, fieldErrorHeight);
             string dob = original?.DateOfBirth ?? "";
-            float dobY = narrow ? .49f : .51f;
+            float dobY = narrow ? .46f : .49f;
             ClientText(form, Localization.Get("clients.dob"), 12, .02f, dobY + fieldHeight, fieldWidth, narrow ? .034f : .05f, HomeMuted);
             Button dateButton = null;
             dateButton = ClientEditorSecondaryButton(form, ClientDateLabel(dob), .02f, dobY, fieldWidth, fieldHeight,
@@ -709,11 +764,15 @@ namespace Sandplay.Core
                 {
                     dob = value;
                     dateButton.GetComponentInChildren<TMP_Text>().text = ClientDateLabel(value);
+                    fieldChanged(null);
                 }));
-            var phone = Field("clients.phone", original?.Phone, narrow ? .02f : .52f, narrow ? .39f : .51f, 60);
-            var email = Field(F("Email *", "邮箱 *"), original?.Email, .02f, narrow ? .29f : .36f, 150);
-            ClientText(form, Localization.Get("clients.notes"), 12, .02f, narrow ? .22f : .28f, .96f, .05f, HomeMuted);
-            var notes = ClientInput(form, original?.Notes ?? "", "", .02f, .03f, .96f, narrow ? .19f : .25f, 2000);
+            InlineError(form, "clients.invalid_dob", .02f, dobY, fieldWidth, fieldErrorHeight);
+            var phone = Field("clients.phone", original?.Phone, narrow ? .02f : .52f, narrow ? .345f : dobY, 60);
+            float emailY = narrow ? .23f : .32f;
+            var email = Field(F("Email *", "邮箱 *"), original?.Email, .02f, emailY, 150);
+            InlineError(form, "clients.invalid_email", .02f, emailY, fieldWidth, fieldErrorHeight);
+            ClientText(form, Localization.Get("clients.notes"), 12, .02f, narrow ? .17f : .225f, .96f, narrow ? .032f : .05f, HomeMuted);
+            var notes = ClientInput(form, original?.Notes ?? "", "", .02f, .03f, .96f, narrow ? .14f : .195f, 2000);
             notes.lineType = TMP_InputField.LineType.MultiLineNewline;
             notes.textComponent.alignment = TextAlignmentOptions.TopLeft;
             var receiverSection = ClientRow(content, "ReportResultReceiver", narrow ? 640 : 390);
@@ -780,20 +839,23 @@ namespace Sandplay.Core
             var receiverHint = ClientText(receiverSection, "", 12, .03f, .69f, .94f, .08f, HomeMuted);
             var receiverFields = ClientRect(receiverSection, "ReceiverFields", .03f, .03f, .94f, .63f);
             float rw = narrow ? 1f : .47f, rh = narrow ? .10f : .19f;
-            TMP_InputField ReceiverField(string label, string value, float x, float y, int limit)
+            float receiverErrorHeight = narrow ? .066f : .10f;
+            TMP_InputField ReceiverField(string label, string value, float x, float y, int limit, string errorKey)
             {
                 ClientText(receiverFields, label, 12, x, y + rh, rw, narrow ? .055f : .12f, HomeMuted);
+                InlineError(receiverFields, errorKey, x, y, rw, receiverErrorHeight);
                 return ClientInput(receiverFields, value ?? "", "", x, y, rw, rh, limit);
             }
-            var receiverName = ReceiverField(F("Receiver name *", "接收人姓名 *"), receiver?.Name, 0, narrow ? .80f : .65f, 100);
-            var receiverEmail = ReceiverField(F("Receiver email *", "接收人邮箱 *"), receiver?.Email, narrow ? 0 : .53f, narrow ? .56f : .65f, 320);
-            var receiverPhone = ReceiverField(F("Receiver phone *", "接收人电话 *"), receiver?.Phone, 0, narrow ? .32f : .17f, 100);
+            var receiverName = ReceiverField(F("Receiver name *", "接收人姓名 *"), receiver?.Name, 0, narrow ? .80f : .65f, 100, "clients.invalid_receiver_name");
+            var receiverEmail = ReceiverField(F("Receiver email *", "接收人邮箱 *"), receiver?.Email, narrow ? 0 : .53f, narrow ? .56f : .65f, 320, "clients.invalid_receiver_email");
+            var receiverPhone = ReceiverField(F("Receiver phone *", "接收人电话 *"), receiver?.Phone, 0, narrow ? .32f : .17f, 100, "clients.invalid_receiver_phone");
             float relationshipX = narrow ? 0 : .53f, relationshipY = narrow ? .08f : .17f;
             ClientText(receiverFields, F("Relationship *", "与来访者关系 *"), 12, relationshipX, relationshipY + rh, rw, narrow ? .055f : .12f, HomeMuted);
             var relationshipRow = ClientRect(receiverFields, "Relationship", relationshipX, relationshipY, rw, rh);
             var relationshipOptions = new[] { F("Select relationship…", "选择关系…"), F("Father", "父亲"), F("Mother", "母亲"), F("Brother", "兄弟"), F("Sister", "姐妹"), F("Guardian", "监护人"), F("Spouse", "配偶"), F("Grandfather", "祖父/外祖父"), F("Grandmother", "祖母/外祖母"), F("Teacher", "老师"), F("Other", "其他") };
             int relationshipIndex = Array.IndexOf(ClientReportReceiver.Relationships, receiver?.Relationship) + 1;
             var relationship = SettingsDropdown(relationshipRow, "ReceiverRelationship", relationshipOptions, relationshipIndex, _ => {}, true);
+            InlineError(receiverFields, "clients.invalid_receiver_relationship", relationshipX, relationshipY, rw, receiverErrorHeight);
             var relationshipRect = relationship.GetComponent<RectTransform>();
             relationshipRect.anchorMin = Vector2.zero; relationshipRect.anchorMax = Vector2.one;
             relationshipRect.offsetMin = relationshipRect.offsetMax = Vector2.zero;
@@ -806,7 +868,72 @@ namespace Sandplay.Core
             selfToggle.onValueChanged.AddListener(_ => { UpdateSwitch(true); RefreshReceiver(); });
             email.onValueChanged.AddListener(_ => RefreshReceiver());
             RefreshReceiver();
-            var error = ClientText(box, "", 12, .05f, .105f, .90f, .03f, new Color(1,.65f,.55f));
+            var error = ClientText(box, "", 12, .05f, .102f, .90f, .035f, errorColor);
+            error.name = "ProfileError";
+            ClientReportReceiver ReadReceiver() => new ClientReportReceiver
+            {
+                ClientSelf = selfToggle.isOn,
+                Name = selfToggle.isOn ? "" : receiverName.text.Trim(),
+                Email = selfToggle.isOn ? "" : receiverEmail.text.Trim(),
+                Phone = selfToggle.isOn ? "" : receiverPhone.text.Trim(),
+                Relationship = selfToggle.isOn || relationship.value == 0 ? "" : ClientReportReceiver.Relationships[relationship.value - 1]
+            };
+            bool showFieldErrors = false;
+            string saveFieldError = null;
+            TMP_Text RefreshFieldErrors()
+            {
+                foreach (var label in fieldErrors.Values) label.text = "";
+                TMP_Text first = null;
+                void Show(string key)
+                {
+                    var label = fieldErrors[key];
+                    label.text = Localization.Get(key);
+                    if (first == null) first = label;
+                }
+
+                if (!ClientRecord.ValidName(name.text)) Show("clients.invalid_name");
+                if (!ClientRecord.ValidBirthDate(dob)) Show("clients.invalid_dob");
+                foreach (var key in ReadReceiver().ValidationErrors(email.text.Trim())) Show(key);
+                if (saveFieldError != null) Show(saveFieldError);
+                error.text = first != null ? first.text : "";
+                return first;
+            }
+            void ScrollToError(TMP_Text label)
+            {
+                var scroll = content.parent.GetComponent<ScrollRect>();
+                Canvas.ForceUpdateCanvases();
+                var viewport = scroll.viewport;
+                float scrollableHeight = scroll.content.rect.height - viewport.rect.height;
+                if (scrollableHeight <= 0f) return;
+                var bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(viewport, label.rectTransform);
+                float offset = Mathf.Min(0f, bounds.min.y - viewport.rect.yMin - 8f)
+                    + Mathf.Max(0f, bounds.max.y + 52f - viewport.rect.yMax);
+                if (offset != 0f)
+                    scroll.verticalNormalizedPosition = Mathf.Clamp01(scroll.verticalNormalizedPosition + offset / scrollableHeight);
+            }
+            fieldChanged = field =>
+            {
+                if (!showFieldErrors) return;
+                if ((field == "reference" && saveFieldError == "clients.duplicate_reference") ||
+                    (field == "account" && (saveFieldError == "clients.invalid_account" || saveFieldError == "clients.duplicate_account")))
+                    saveFieldError = null;
+                RefreshFieldErrors();
+            };
+            foreach (var input in new[] { name, email, receiverName, receiverEmail, receiverPhone })
+                input.onValueChanged.AddListener(_ => fieldChanged(null));
+            reference.onValueChanged.AddListener(_ => fieldChanged("reference"));
+            selfToggle.onValueChanged.AddListener(_ => fieldChanged(null));
+            relationship.onValueChanged.AddListener(_ => fieldChanged(null));
+
+            void ShowSaveFailure(string message)
+            {
+                if (fieldErrors.ContainsKey(message))
+                {
+                    saveFieldError = message;
+                    ScrollToError(RefreshFieldErrors());
+                }
+                else error.text = Localization.Get(message);
+            }
             var picker = new GameObject("ClientPhotoPicker-" + Guid.NewGuid().ToString("N"))
                 .AddComponent<Sandplay.UI.ClientPhotoPicker>();
             picker.transform.SetParent(_clientDialog.transform, false);
@@ -814,7 +941,9 @@ namespace Sandplay.Core
             avatarButton.transition = Selectable.Transition.None;
             avatarButton.onClick.AddListener(() =>
             {
-                error.text = "";
+                photoError.text = "";
+                if (showFieldErrors) RefreshFieldErrors();
+                else error.text = "";
                 picker.Pick(bytes =>
                 {
                     manualPhoto = true;
@@ -824,37 +953,67 @@ namespace Sandplay.Core
                     photoChanged = true;
                     SetClientAvatar(avatar, name.text, bytes);
                     RefreshPhotoOverlay();
-                }, () => error.text = Localization.Get("clients.photo_error"), Localization.Get("clients.choose_photo"));
-            });
-            if (!narrow) ClientText(form, F("A valid client email is required. An app account is optional.", "必须填写有效的来访者邮箱。应用账号为选填。"), 12, .52f, .34f, .46f, .10f, HomeMuted);
-            ClientEditorSecondaryButton(box, "dialog.cancel", .49f, .035f, .21f, .065f, CloseClientDialog);
-            ClientRecord pendingClient=null;
-            bool savePending=false;
-            ClientButton(box, "clients.save", .73f, .035f, .22f, .065f, () =>
-            {
-                try
+                }, () =>
                 {
-                    if(savePending)return;
-                    if (photoLoading) { error.text = F("Loading profile photo. Please wait, or remove it to continue.", "正在加载头像，请稍候，或移除头像后继续。"); return; }
-                    var dialogAtSave=_clientDialog;
-                    int epoch=LocalAccountStorage.Epoch;
-                    pendingClient = new ClientRecord
-                    {
-                        Id = pendingClient?.Id ?? original?.Id, Name = name.text, Reference = reference.text,
-                        DateOfBirth = dob, Phone = phone.text.Trim(), Email = email.text.Trim(),
-                        Notes = notes.text.Trim(), Archived = original?.Archived ?? false, Account = account,
-                        ReportReceiver = new ClientReportReceiver { ClientSelf = selfToggle.isOn,
-                            Name = selfToggle.isOn ? "" : receiverName.text.Trim(),
-                            Email = selfToggle.isOn ? "" : receiverEmail.text.Trim(),
-                            Phone = selfToggle.isOn ? "" : receiverPhone.text.Trim(),
-                            Relationship = selfToggle.isOn || relationship.value == 0 ? "" : ClientReportReceiver.Relationships[relationship.value - 1] },
-                        AccountPhotoSuppressed = photoChanged ? draftPhoto == null : original?.AccountPhotoSuppressed ?? false
-                    };
-                    savePending=true;
-                    ClientStore.SaveAsync(pendingClient,draftPhoto,photoChanged,original==null,client=>
-                    {
-                    savePending=false;
-                    if(this==null || epoch!=LocalAccountStorage.Epoch || _clientDialog!=dialogAtSave)return;
+                    photoError.text = F("Could not open the photo.", "无法打开照片。");
+                    error.text = Localization.Get("clients.photo_error");
+                }, Localization.Get("clients.choose_photo"));
+            });
+            if (!narrow) ClientText(form, F("A valid client email is required. An app account is optional.", "必须填写有效的来访者邮箱。应用账号为选填。"), 12, .52f, .30f, .46f, .10f, HomeMuted);
+            ClientEditorSecondaryButton(box, "dialog.cancel", .49f, .035f, .21f, .065f, CloseClientDialog);
+            var save = ClientButton(box, "clients.save", .73f, .035f, .22f, .065f, null, true);
+            var saveLabel = save.GetComponentInChildren<TMP_Text>();
+            var spinner = ClientRect(save.transform, "Spinner", .15f, .5f, 0f, 0f);
+            spinner.sizeDelta = new Vector2(14f, 14f);
+            var spinnerImage = spinner.gameObject.AddComponent<Image>();
+            spinnerImage.sprite = LoadIconRaw("loading");
+            spinnerImage.preserveAspect = true;
+            spinnerImage.raycastTarget = false;
+            spinner.gameObject.AddComponent<Sandplay.UI.LoadingSpinner>();
+            spinner.gameObject.SetActive(false);
+
+            ClientRecord pendingClient = null;
+            bool savePending = false;
+            void SetSavePending(bool pending)
+            {
+                savePending = pending;
+                save.interactable = !pending;
+                spinner.gameObject.SetActive(pending);
+                saveLabel.text = pending ? Localization.Get("clients.saving") : Localization.Get("clients.save");
+                saveLabel.rectTransform.offsetMin = pending ? new Vector2(18f, 0f) : Vector2.zero;
+            }
+            save.onClick.AddListener(() =>
+            {
+                if (savePending) return;
+                showFieldErrors = true;
+                saveFieldError = null;
+                var firstError = RefreshFieldErrors();
+                if (firstError != null) { ScrollToError(firstError); return; }
+                if (photoLoading) { error.text = F("Loading profile photo. Please wait, or remove it to continue.", "正在加载头像，请稍候，或移除头像后继续。"); return; }
+
+                var dialogAtSave = _clientDialog;
+                int epoch = LocalAccountStorage.Epoch;
+                byte[] photoAtSave = draftPhoto;
+                bool replacePhoto = photoChanged;
+                pendingClient = new ClientRecord
+                {
+                    Id = pendingClient?.Id ?? original?.Id, Name = name.text, Reference = reference.text,
+                    DateOfBirth = dob, Phone = phone.text.Trim(), Email = email.text.Trim(),
+                    Notes = notes.text.Trim(), Archived = original?.Archived ?? false, Account = account,
+                    ReportReceiver = ReadReceiver(),
+                    AccountPhotoSuppressed = replacePhoto ? photoAtSave == null : original?.AccountPhotoSuppressed ?? false
+                };
+
+                bool IsCurrent()
+                {
+                    if (this == null || dialogAtSave == null || _clientDialog != dialogAtSave) return false;
+                    if (epoch == LocalAccountStorage.Epoch) return true;
+                    SetSavePending(false);
+                    return false;
+                }
+                void Saved(ClientRecord client)
+                {
+                    if (!IsCurrent()) return;
                     _selectedClientId = client.Id;
                     _clientSearch = "";
                     _clientSearchInput?.SetTextWithoutNotify("");
@@ -862,11 +1021,30 @@ namespace Sandplay.Core
                     CloseClientDialog();
                     RefreshClientsPage();
                     RefreshBoardList();
-                    },message=>{savePending=false;if(error && epoch==LocalAccountStorage.Epoch && _clientDialog==dialogAtSave)error.text=Localization.Get(message);});
                 }
-                catch (ArgumentException ex) { error.text = Localization.Get(ex.Message); }
-                catch (Exception) { error.text = Localization.Get("clients.storage_error"); }
-            }, true);
+                void Failed(string message)
+                {
+                    if (!IsCurrent()) return;
+                    SetSavePending(false);
+                    ShowSaveFailure(message);
+                }
+                void SaveProfile()
+                {
+                    if (!IsCurrent()) return;
+                    try { ClientStore.SaveAsync(pendingClient, photoAtSave, replacePhoto, original == null, Saved, Failed); }
+                    catch (ArgumentException ex) { Failed(ex.Message); }
+                    catch (Exception) { Failed("clients.storage_error"); }
+                }
+                System.Collections.IEnumerator SaveAfterFrame()
+                {
+                    // Paint the loading state before a local save can complete synchronously.
+                    yield return null;
+                    SaveProfile();
+                }
+                SetSavePending(true);
+                if (Application.isPlaying) StartCoroutine(SaveAfterFrame());
+                else SaveProfile();
+            });
         }
 
         private Transform ClientDialog(string title, float width, float height)
@@ -963,7 +1141,7 @@ namespace Sandplay.Core
             text.enableAutoSizing = true;
             text.fontSizeMin = 10;
             text.fontSizeMax = 13;
-            button.onClick.AddListener(() => action());
+            if (action != null) button.onClick.AddListener(() => action());
             if (key == "report.back" || key == F("Back to notifications", "返回通知中心"))
                 Sandplay.UI.RecordSearchGlyph.StyleBackButton(button, HomeText);
             return button;

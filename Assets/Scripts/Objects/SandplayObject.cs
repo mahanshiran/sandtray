@@ -22,6 +22,8 @@ namespace Sandplay.Objects
         public Sprite Thumbnail;
         [TextArea] public string Description;
         public string[] Tags;
+        [Tooltip("This object can stay raised when the global floating setting is off.")]
+        public bool allowFloat;
         [Range(1, 3)] public int objectSize = 1;
 
         /// <summary>

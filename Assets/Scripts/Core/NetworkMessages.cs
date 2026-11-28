@@ -107,6 +107,7 @@ namespace Sandplay.Core
         private const int MaxColorCount = 128;
         private const int MaxCatalogItemCount = 4096;
         private const int MaxTagsPerItem = 64;
+        private const int CatalogFloatingFlags = 0x544F4C46;
 
         // Write length-prefixed message: [4-byte length][1-byte type][payload]
         public static byte[] Pack(NetMsgType type, byte[] payload)
@@ -199,9 +200,11 @@ namespace Sandplay.Core
             using var w = new BinaryWriter(ms);
             int count = Mathf.Min(items?.Length ?? 0, MaxCatalogItemCount);
             w.Write(count);
+            bool hasFloatingFlags = false;
             for (int i = 0; i < count; i++)
             {
                 var item = items[i] ?? new NetworkCatalogItem();
+                hasFloatingFlags |= item.allowFloat;
                 w.Write(item.id ?? "");
                 w.Write(item.display_name ?? "");
                 w.Write(item.category ?? "");
@@ -221,6 +224,12 @@ namespace Sandplay.Core
                 }
                 w.Write(ObjectSizing.SizeTag + ObjectSizing.Valid(item.objectSize) +
                     (packedLastTag ? ":" + (item.tags[tagCount-1] ?? "") : ""));
+            }
+            // Older peers read the item list and ignore trailing metadata.
+            if (hasFloatingFlags)
+            {
+                w.Write(CatalogFloatingFlags);
+                for (int i = 0; i < count; i++) w.Write(items[i]?.allowFloat == true);
             }
             return ms.ToArray();
         }
@@ -410,6 +419,8 @@ namespace Sandplay.Core
                 item.tags = tags.ToArray();
                 items[i] = item;
             }
+            if (ms.Length - ms.Position == sizeof(int) + count && r.ReadInt32() == CatalogFloatingFlags)
+                for (int i = 0; i < count; i++) items[i].allowFloat = r.ReadBoolean();
             return items;
         }
 

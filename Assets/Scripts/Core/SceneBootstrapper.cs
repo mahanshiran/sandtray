@@ -126,6 +126,7 @@ namespace Sandplay.Core
         {
             if(!string.IsNullOrEmpty(_runningTestId)) Sandplay.UI.LiveSessionTimer.EndTestCountdown();
             if (_windowSunlightCookie != null) Destroy(_windowSunlightCookie);
+            if (_roomFloorTexture != null) Destroy(_roomFloorTexture);
             ClearJoinedSessionLoadingHandlers();
             Localization.OnLanguageChanged -= RefreshAllLocalizedTexts;
             if (BackendClient.Instance != null)
@@ -338,7 +339,7 @@ namespace Sandplay.Core
             // Sand material controller
             var smcGo = new GameObject("SandMaterialController");
             var smc = smcGo.AddComponent<Sandplay.Sand.SandMaterialController>();
-            smc.Initialize(_sandMaterial);
+            smc.Initialize(_sandMaterial, _customSandNormalMap);
 
             // Network sync managers
             var sandSyncGo = new GameObject("SandSyncManager");
@@ -420,6 +421,7 @@ namespace Sandplay.Core
         }
 
         private GameObject _therapyRoom;
+        private Texture2D _roomFloorTexture;
 
         private void CreateEnvironment()
         {
@@ -428,12 +430,11 @@ namespace Sandplay.Core
 
         private void ApplyEnvironmentLighting()
         {
-            // Soft bounced daylight keeps the room readable without flattening
-            // the sand relief. A darker ground bounce gives objects more depth.
+            // Warm bounced light lifts shadows under the miniatures and tray.
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.72f, 0.77f, 0.82f);
-            RenderSettings.ambientEquatorColor = new Color(0.63f, 0.66f, 0.66f);
-            RenderSettings.ambientGroundColor = new Color(0.48f, 0.44f, 0.38f);
+            RenderSettings.ambientSkyColor = new Color(0.79f, 0.75f, 0.68f);
+            RenderSettings.ambientEquatorColor = new Color(0.65f, 0.59f, 0.52f);
+            RenderSettings.ambientGroundColor = new Color(0.49f, 0.42f, 0.35f);
 
             // The room owns its lighting. SceneSetup and Unity's template scene
             // may also contain these lights; don't stack them onto the room rig.
@@ -490,7 +491,6 @@ namespace Sandplay.Core
             float floorY = SandboxFrame.RoomFloorY;
 
             Color wallColor = new Color(0.97f, 0.95f, 0.89f);     // sunny ivory
-            Color floorColor = new Color(0.78f, 0.60f, 0.42f);    // warm brown oak tint
             Color ceilingColor = new Color(0.98f, 0.97f, 0.94f);  // soft white
             Color trimColor = new Color(0.64f, 0.49f, 0.34f);     // natural oak trim
 
@@ -505,15 +505,13 @@ namespace Sandplay.Core
             floor.transform.position = new Vector3(0, floorY - wallThick / 2f, 0);
             floor.transform.localScale = new Vector3(roomWidth, wallThick, roomDepth);
             var floorMat = floor.GetComponent<Renderer>().material;
-            floorMat.color = floorColor;
+            floorMat.color = Color.white;
             floorMat.SetFloat("_Metallic", 0f);
-            floorMat.SetFloat("_Glossiness", 0.22f);
-            floorMat.mainTexture = GenerateWoodFloorTexture(512, 512);
-            floorMat.mainTextureScale = new Vector2(8f, 8f);
-            floorMat.EnableKeyword("_NORMALMAP");
-            floorMat.SetTexture("_BumpMap", GenerateWoodFloorNormalMap(512, 512));
-            floorMat.SetFloat("_BumpScale", 0.18f);
-            floorMat.SetTextureScale("_BumpMap", new Vector2(8f, 8f));
+            floorMat.SetFloat("_Glossiness", 0.48f);
+            if (_roomFloorTexture == null) _roomFloorTexture = GenerateWoodFloorTexture(512);
+            floorMat.mainTexture = _roomFloorTexture;
+            const float floorTileSize = 22f;
+            floorMat.mainTextureScale = new Vector2(roomWidth / floorTileSize, roomDepth / floorTileSize);
             floor.layer = LayerMask.NameToLayer("Ignore Raycast");
 
             // === Ceiling ===
@@ -602,23 +600,19 @@ namespace Sandplay.Core
             glowGo.layer = LayerMask.NameToLayer("Ignore Raycast");
             Destroy(glowGo.GetComponent<Collider>());
 
-            // Spot light pointing straight down from the fixture
+            // Broad overhead fill from the fixture.
             var lightGo = new GameObject("RoomLight");
             lightGo.transform.SetParent(roomParent.transform, false);
             lightGo.transform.position = new Vector3(0, ceilLightY - wallThick, 0);
             lightGo.transform.rotation = Quaternion.Euler(90f, 0f, 0f); // straight down
             var roomLight = lightGo.AddComponent<Light>();
             roomLight.type = LightType.Spot;
-            roomLight.color = new Color(1f, 0.98f, 0.93f); // gentle warm white
-            roomLight.intensity = 1.85f;
+            roomLight.color = new Color(1f, 0.96f, 0.88f);
+            roomLight.intensity = 0.85f;
             roomLight.range = roomHeight * 2.5f;
             roomLight.spotAngle = 110f;
             roomLight.renderMode = LightRenderMode.ForcePixel;
-            roomLight.shadows = LightShadows.Soft;
-            roomLight.shadowStrength = 0.42f;
-            roomLight.shadowResolution = UnityEngine.Rendering.LightShadowResolution.High;
-            roomLight.shadowBias = 0.05f;
-            roomLight.shadowNormalBias = 0.2f;
+            roomLight.shadows = LightShadows.None;
 
             // Force project-wide shadow quality
             QualitySettings.shadows = ShadowQuality.All;
@@ -627,18 +621,21 @@ namespace Sandplay.Core
             QualitySettings.shadowCascades = 2;
             QualitySettings.shadowProjection = ShadowProjection.StableFit;
 
-            // Broad daylight from the window side. Directional fill doesn't
-            // fade across this large room or change brightness when resizing.
-            var fillGo = new GameObject("FillLight");
-            fillGo.transform.SetParent(roomParent.transform, false);
-            fillGo.transform.rotation = Quaternion.Euler(50f, -180f, 0f);
-            var fillLight = fillGo.AddComponent<Light>();
-            fillLight.type = LightType.Directional;
-            // Neutral daylight balances the warm fixture and oak floor.
-            fillLight.color = new Color(0.94f, 0.97f, 1f);
-            fillLight.intensity = 0.65f;
-            fillLight.renderMode = LightRenderMode.ForcePixel;
-            fillLight.shadows = LightShadows.None;
+            // Warm daylight from the window side gives objects consistent
+            // contact shadows across the tray at every board size.
+            var keyGo = new GameObject("RoomKeyLight");
+            keyGo.transform.SetParent(roomParent.transform, false);
+            keyGo.transform.rotation = Quaternion.Euler(58f, 152f, 0f);
+            var keyLight = keyGo.AddComponent<Light>();
+            keyLight.type = LightType.Directional;
+            keyLight.color = new Color(1f, 0.90f, 0.76f);
+            keyLight.intensity = 1.05f;
+            keyLight.renderMode = LightRenderMode.ForcePixel;
+            keyLight.shadows = LightShadows.Soft;
+            keyLight.shadowStrength = 0.60f;
+            keyLight.shadowResolution = UnityEngine.Rendering.LightShadowResolution.High;
+            keyLight.shadowBias = 0.05f;
+            keyLight.shadowNormalBias = 0.2f;
 
             // Decoration is intentionally last and isolated. A missing or bad
             // optional asset must not prevent the room lights from existing.
@@ -648,6 +645,9 @@ namespace Sandplay.Core
             try { PlaceRoomWallMap(roomParent.transform, roomWidth, roomHeight, roomDepth, wallThick, floorY); }
             catch (System.Exception error)
             { Debug.LogWarning("[Sandplay] Room wall map skipped: " + error.GetType().Name); }
+            try { PlaceRoomCornerPlant(roomParent.transform, roomWidth, roomHeight, roomDepth, wallThick, floorY); }
+            catch (System.Exception error)
+            { Debug.LogWarning("[Sandplay] Room corner plant skipped: " + error.GetType().Name); }
             LogRoomLightingState();
         }
 
@@ -698,34 +698,56 @@ namespace Sandplay.Core
             var doorPrefab = Resources.Load<GameObject>("RoomDecor/Door");
             if (doorPrefab == null) return;
 
-            // Hinge on the -X edge; door swings into the room (+Z).
-            float hingeX = doorCenterX - doorHalfW;
+            float jambWidth = doorH * 0.014f;
+            float casingOverlap = jambWidth * 0.65f;
+            float frameDepth = Mathf.Max(wallThick, doorH * 0.03f);
+            float frameWidth = jambWidth + casingOverlap;
+            float frameSideOffset = doorHalfW + (casingOverlap - jambWidth) * 0.5f;
+            float jambHeight = doorH - jambWidth;
+            CreateRoomWall(parent, "DoorJamb_Left",
+                new Vector3(doorCenterX - frameSideOffset, floorY + jambHeight * 0.5f, wallZ),
+                new Vector3(frameWidth, jambHeight, frameDepth), trimColor);
+            CreateRoomWall(parent, "DoorJamb_Right",
+                new Vector3(doorCenterX + frameSideOffset, floorY + jambHeight * 0.5f, wallZ),
+                new Vector3(frameWidth, jambHeight, frameDepth), trimColor);
+            CreateRoomWall(parent, "DoorJamb_Top",
+                new Vector3(doorCenterX, doorTopY + (casingOverlap - jambWidth) * 0.5f, wallZ),
+                new Vector3((doorHalfW + casingOverlap) * 2f, frameWidth, frameDepth), trimColor);
+
+            float clearance = doorH * 0.003f;
+            float leafWidth = (doorHalfW - jambWidth - clearance) * 2f;
+            float leafHeight = jambHeight - clearance * 2f;
+            float leafDepth = doorH * 0.035f;
+            float hingeX = doorCenterX - leafWidth * 0.5f;
             var hingeGo = new GameObject("DoorHinge");
             hingeGo.transform.SetParent(parent, false);
-            hingeGo.transform.position = new Vector3(hingeX, floorY, wallZ + wallThick * 0.5f);
+            // Use the exterior edge as the pivot for the existing outward swing.
+            hingeGo.transform.position = new Vector3(hingeX, floorY + clearance, wallZ - leafDepth * 0.5f);
 
             var doorGo = Instantiate(doorPrefab, hingeGo.transform);
             doorGo.name = "Door";
+            doorGo.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.Euler(0f, 90f, 0f));
             var doorRends = doorGo.GetComponentsInChildren<Renderer>(true);
             if (doorRends.Length > 0)
             {
-                var db = doorRends[0].bounds;
-                foreach (var r in doorRends) db.Encapsulate(r.bounds);
-                float glbH = db.size.y;
-                float glbW = db.size.z > 0.0001f ? db.size.z : db.size.x;
-                float uniformScale = glbH > 0.0001f ? doorH / glbH : 1f;
-                float widthScale = glbW > 0.0001f ? (doorHalfW * 2f) / glbW : uniformScale;
-                // Original door mesh faces +X with width on Z; rotate so it faces into the room (+Z).
-                doorGo.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
-                doorGo.transform.localScale = new Vector3(uniformScale, uniformScale, widthScale);
-            }
-            else
-            {
-                doorGo.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+                Bounds DoorBounds()
+                {
+                    Bounds bounds = doorRends[0].bounds;
+                    for (int i = 1; i < doorRends.Length; i++)
+                        bounds.Encapsulate(doorRends[i].bounds);
+                    return bounds;
+                }
+
+                var size = DoorBounds().size;
+                if (size.x > 0.0001f && size.y > 0.0001f && size.z > 0.0001f)
+                {
+                    // With the model turned into the doorway, local Z runs along the wall.
+                    doorGo.transform.localScale = Vector3.Scale(doorGo.transform.localScale,
+                        new Vector3(leafDepth / size.z, leafHeight / size.y, leafWidth / size.x));
+                    doorGo.transform.position += hingeGo.transform.position - DoorBounds().min;
+                }
             }
 
-            // After Y=90, local +Z maps toward world -X; keep width along +X from the hinge.
-            doorGo.transform.localPosition = new Vector3(doorHalfW, doorH * 0.5f, 0f);
             doorGo.layer = LayerMask.NameToLayer("Ignore Raycast");
             foreach (var col in doorGo.GetComponentsInChildren<Collider>())
                 Destroy(col);
@@ -993,6 +1015,47 @@ namespace Sandplay.Core
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
                 r.receiveShadows = true;
             }
+        }
+
+        private void PlaceRoomCornerPlant(Transform parent, float roomWidth, float roomHeight, float roomDepth,
+            float wallThick, float floorY)
+        {
+            var prefab = Resources.Load<GameObject>("RoomDecor/FiddleLeafPlant");
+            if (prefab == null) return;
+
+            var plant = Instantiate(prefab, parent);
+            plant.name = "FiddleLeafPlant";
+            plant.transform.localRotation = Quaternion.Euler(0f, -20f, 0f);
+            var renderers = plant.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length == 0)
+            {
+                Destroy(plant);
+                return;
+            }
+
+            var bounds = renderers[0].bounds;
+            foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
+            if (bounds.size.y <= .001f)
+            {
+                Destroy(plant);
+                return;
+            }
+
+            // Fit the height while leaving the entire canopy clear of both walls.
+            plant.transform.localScale *= roomHeight * .4732f / bounds.size.y;
+            bounds = renderers[0].bounds;
+            foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
+            float clearance = wallThick + Mathf.Min(roomWidth, roomDepth) * .018f;
+            plant.transform.position += new Vector3(
+                roomWidth * .5f - clearance - bounds.max.x,
+                floorY - bounds.min.y,
+                roomDepth * .5f - clearance - bounds.max.z);
+
+            int decorLayer = LayerMask.NameToLayer("Ignore Raycast");
+            foreach (var child in plant.GetComponentsInChildren<Transform>(true))
+                child.gameObject.layer = decorLayer;
+            foreach (var collider in plant.GetComponentsInChildren<Collider>(true))
+                Destroy(collider);
         }
 
         private static void FillSkyFace(Color[] pixels, int size, Color top, Color horizon, Color bottom)

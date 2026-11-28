@@ -167,6 +167,12 @@ namespace Sandplay.Core
         {
             if(_safeArea==null)return false;
             if(target?.kind=="reports"){ReportDeliveryClient.Instance.Refresh();return true;}
+            if(target?.kind=="schedules")
+            {
+                ReportDeliveryClient.Instance.Refresh();
+                RefreshTherapistReportBadge();
+                return true;
+            }
             if(target==null||(target.kind!="invitations"&&target.kind!="session_invitations"))return true;
             EnsureNotificationHeadsUp();
             OnNotificationInboxChanged();
@@ -545,7 +551,7 @@ namespace Sandplay.Core
 
         [Serializable] private class ProfileReportRecipient { public string name,email,digest;public bool client_self,supports_rich_reports; }
         [Serializable] private class ProfileReportDelivery { public string id,status,recipient_name,email; }
-        [Serializable] private class ProfileReportRequest { public string client_id,local_id,table_name,source,text,rich_html,recipient_digest; }
+        [Serializable] private class ProfileReportRequest { public string client_id,local_id,table_name,source,text,rich_html,recipient_digest,schedule_id; }
         private void SendSavedReportToClient(string board,AnalysisReport report,Button button,TMP_Text status)
         {
             if(report==null||!SessionManager.CanEditReport(report))return;
@@ -590,7 +596,8 @@ namespace Sandplay.Core
                 if(!manager.IsCurrentReportText(board,report.ReportId,expectedText)||ReportSharingText.Fingerprint(manager.LoadSessionData(board).Reports.Find(r=>r.ReportId==report.ReportId))!=expectedFingerprint){info.text=F("The report changed. Reopen it before sending.","报告已更改，请重新打开后发送。");return;}
                 send.interactable=false;info.text=F("Queuing report…","正在加入报告发送队列…");
                 FriendsClient.Instance.Request<ProfileReportDelivery>("reports/deliver/",new ProfileReportRequest{client_id=client.Id,
-                    local_id=report.ReportId,table_name=reportTitle,source=report.Source=="ai"?"ai":"manual",text=text,rich_html=RichReportDocument.ExportHtml(report),recipient_digest=recipient.digest},job=>
+                    local_id=report.ReportId,table_name=reportTitle,source=report.Source=="ai"?"ai":"manual",text=text,rich_html=RichReportDocument.ExportHtml(report),recipient_digest=recipient.digest,
+                    schedule_id=session.ScheduledReviewId},job=>
                 {
                     if(!Current())return;
                     cancel.GetComponentInChildren<TMP_Text>().text=F("Done","完成");
@@ -632,7 +639,10 @@ namespace Sandplay.Core
                     {info.text=F("The server needs the report-editor update before formatted reports can be sent.","服务器需要更新报告编辑器后才能发送格式化报告。");return;}
                     recipientText.text=F("Report recipient: ","报告接收人：")+value.name+"\n"+value.email+"\n"+
                         (value.client_self?F("Client himself · from client profile","来访者本人 · 按资料设置"):F("Named receiver only · from client profile","仅指定接收人 · 按资料设置"));
-                    info.text=F("The saved report will be emailed as a PDF to this recipient.","将把已保存报告的 PDF 发送至此接收人的邮箱。");send.interactable=true;
+                    info.text=value.client_self&&!string.IsNullOrEmpty(session.ScheduledReviewId)
+                        ?F("The client will receive the PDF by email and can read the report in Sandtray.","来访者将收到 PDF 邮件，并可在 Sandtray 中查看报告。")
+                        :F("The saved report will be emailed as a PDF to this recipient.","将把已保存报告的 PDF 发送至此接收人的邮箱。");
+                    send.interactable=true;
                 },failure=>{if(Current())info.text=failure;});
             }
         }

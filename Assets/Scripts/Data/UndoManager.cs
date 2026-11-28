@@ -123,6 +123,7 @@ namespace Sandplay.Data
         private readonly Quaternion _rotation;
         private readonly float _scale;
         private readonly bool _skipOffset;
+        private readonly Sand.SandFoundation _foundation;
         private Objects.PlacedObject _placed;
         private TerrainModifyCommand _impression;
         private bool _executed;
@@ -131,7 +132,8 @@ namespace Sandplay.Data
         public Objects.PlacedObject PlacedObject => _placed;
 
         public PlaceObjectCommand(Objects.ObjectPlacer placer, Objects.SandplayObject data,
-            Vector3 position, Quaternion rotation, float scale, bool skipOffset = false)
+            Vector3 position, Quaternion rotation, float scale, bool skipOffset = false,
+            Sand.SandFoundation foundation = null)
         {
             _placer = placer;
             _data = data;
@@ -139,6 +141,7 @@ namespace Sandplay.Data
             _rotation = rotation;
             _scale = scale;
             _skipOffset = skipOffset;
+            _foundation = foundation;
         }
 
         public void Execute()
@@ -146,13 +149,14 @@ namespace Sandplay.Data
             _placed = _placer.PlaceObject(_data, _executed ? _finalPosition : _position, _rotation, _scale, _executed || _skipOffset);
             if (_placed != null)
             {
+                _placer.SetFoundation(_placed, _foundation);
                 if (_instanceId == null) _instanceId = _placed.InstanceId;
                 else _placed.InstanceId = _instanceId;
             }
             if (!_executed)
             {
                 if (_placed != null) _finalPosition = _placed.transform.position;
-                _impression = Sand.ObjectImpressions.Apply(_placed);
+                if (_foundation == null) _impression = Sand.ObjectImpressions.Apply(_placed);
                 _executed = true;
             }
             else _impression?.Execute();
@@ -174,6 +178,7 @@ namespace Sandplay.Data
         private readonly Quaternion _rotation;
         private readonly float _scale;
         private readonly bool _skipOffset;
+        private readonly Sand.SandFoundation _foundation;
         private Objects.PlacedObject _placed;
         private TerrainModifyCommand _impression;
         private bool _executed;
@@ -182,7 +187,8 @@ namespace Sandplay.Data
         public Objects.PlacedObject PlacedObject => _placed;
 
         public PlaceNetworkObjectCommand(Objects.ObjectPlacer placer, Objects.NetworkCatalogItem item,
-            Vector3 position, Quaternion rotation, float scale, bool skipOffset = false)
+            Vector3 position, Quaternion rotation, float scale, bool skipOffset = false,
+            Sand.SandFoundation foundation = null)
         {
             _placer = placer;
             _item = item;
@@ -190,6 +196,7 @@ namespace Sandplay.Data
             _rotation = rotation;
             _scale = scale;
             _skipOffset = skipOffset;
+            _foundation = foundation;
         }
 
         public void Execute()
@@ -197,13 +204,14 @@ namespace Sandplay.Data
             _placed = _placer.PlaceNetworkObject(_item, _executed ? _finalPosition : _position, _rotation, _scale, _executed || _skipOffset);
             if (_placed != null)
             {
+                _placer.SetFoundation(_placed, _foundation);
                 if (_instanceId == null) _instanceId = _placed.InstanceId;
                 else _placed.InstanceId = _instanceId;
             }
             if (!_executed)
             {
                 if (_placed != null) _finalPosition = _placed.transform.position;
-                _impression = Sand.ObjectImpressions.Apply(_placed);
+                if (_foundation == null) _impression = Sand.ObjectImpressions.Apply(_placed);
                 _executed = true;
             }
             else _impression?.Execute();
@@ -246,6 +254,7 @@ namespace Sandplay.Data
                 : _placer.PlaceNetworkObject(_networkItem, _savedData.Position, Quaternion.Euler(_savedData.Rotation), _savedData.Scale, skipOffset: true);
             if (_placed != null)
             {
+                _placer.SetFoundation(_placed, _savedData.Foundation);
                 _placed.PlacementTime = _savedData.PlacementTime;
                 if (!string.IsNullOrEmpty(_savedData.InstanceId)) _placed.InstanceId = _savedData.InstanceId;
             }
@@ -336,22 +345,21 @@ namespace Sandplay.Data
         private readonly Vector3 _afterPos;
         private readonly Quaternion _afterRot;
         private readonly Vector3 _afterScale;
+        private readonly Objects.ObjectPlacer _foundationPlacer;
+        private readonly Sand.SandFoundation _beforeFoundation, _afterFoundation;
 
         public MoveObjectCommand(Objects.PlacedObject placed, Vector3 beforePos, Quaternion beforeRot,
-            Vector3 afterPos, Quaternion afterRot)
+            Vector3 afterPos, Quaternion afterRot, Objects.ObjectPlacer foundationPlacer = null,
+            Sand.SandFoundation beforeFoundation = null, Sand.SandFoundation afterFoundation = null)
+            : this(placed, beforePos, beforeRot, placed != null ? placed.transform.localScale : Vector3.one,
+                afterPos, afterRot, placed != null ? placed.transform.localScale : Vector3.one,
+                foundationPlacer, beforeFoundation, afterFoundation)
         {
-            _original = placed;
-            _instanceId = placed != null ? placed.InstanceId : null;
-            _beforePos = beforePos;
-            _beforeRot = beforeRot;
-            _beforeScale = placed != null ? placed.transform.localScale : Vector3.one;
-            _afterPos = afterPos;
-            _afterRot = afterRot;
-            _afterScale = _beforeScale;
         }
 
         public MoveObjectCommand(Objects.PlacedObject placed, Vector3 beforePos, Quaternion beforeRot, Vector3 beforeScale,
-            Vector3 afterPos, Quaternion afterRot, Vector3 afterScale)
+            Vector3 afterPos, Quaternion afterRot, Vector3 afterScale, Objects.ObjectPlacer foundationPlacer = null,
+            Sand.SandFoundation beforeFoundation = null, Sand.SandFoundation afterFoundation = null)
         {
             _original = placed;
             _instanceId = placed != null ? placed.InstanceId : null;
@@ -361,6 +369,9 @@ namespace Sandplay.Data
             _afterPos = afterPos;
             _afterRot = afterRot;
             _afterScale = afterScale;
+            _foundationPlacer = foundationPlacer;
+            _beforeFoundation = beforeFoundation;
+            _afterFoundation = afterFoundation;
         }
 
         public void Execute()
@@ -368,6 +379,7 @@ namespace Sandplay.Data
             var placed = _placed;
             if (placed != null)
             {
+                _foundationPlacer?.SetFoundation(placed, _afterFoundation);
                 placed.transform.position = _afterPos;
                 placed.transform.rotation = _afterRot;
                 placed.transform.localScale = _afterScale;
@@ -381,6 +393,7 @@ namespace Sandplay.Data
             var placed = _placed;
             if (placed != null)
             {
+                _foundationPlacer?.SetFoundation(placed, _beforeFoundation);
                 placed.transform.position = _beforePos;
                 placed.transform.rotation = _beforeRot;
                 placed.transform.localScale = _beforeScale;

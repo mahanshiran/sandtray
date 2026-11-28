@@ -3,8 +3,10 @@ using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using Sandplay.Core;
 using Sandplay.Objects;
+using Sandplay.Sand;
 using Sandplay.UI;
 
 namespace Sandplay.Tests
@@ -78,6 +80,40 @@ namespace Sandplay.Tests
             var received=NetSerializer.ReadCatalogManifest(stream.ToArray())[0];
             Assert.AreEqual(3,received.objectSize);CollectionAssert.AreEqual(new[]{"home"},received.tags);
         }
+        [Test]
+        public void FloatingMetadataSurvivesCatalogManifestAndSavedDependency()
+        {
+            foreach (string name in new[] { "Sun", "Moon", "Star", "Cloud", "Rainbow", "Arched Rainbow" })
+            {
+                var bundled = BundledCatalog.Items.Single(item => item.display_name == name);
+                Assert.IsTrue(bundled.allowFloat, name);
+                Assert.IsTrue(new NetworkCatalogItem { id = bundled.id }.AllowsFloating, name);
+            }
+            Assert.IsFalse(BundledCatalog.Items.Single(item => item.display_name == "House").AllowsFloating);
+
+            var custom = new NetworkCatalogItem { id = "local-float-example", allowFloat = true, objectSize = 2,
+                tags = Enumerable.Range(0, 64).Select(i => "label" + i).ToArray() };
+            var received = NetSerializer.ReadCatalogManifest(NetSerializer.WriteCatalogManifest(new[] { custom }))[0];
+            Assert.IsTrue(received.allowFloat);
+            Assert.AreEqual(2, received.objectSize);
+            CollectionAssert.AreEqual(custom.tags, received.tags);
+            var uploaded = new NetworkCatalogItem { id = "uploaded-float", tags = new[] { "sandtray:allowFloat" } };
+            Assert.IsTrue(uploaded.AllowsFloating);
+
+            var root = new GameObject("Floating object save test");
+            try
+            {
+                var placed = root.AddComponent<PlacedObject>();
+                placed.NetworkItem = received;
+                placed.transform.position = Vector3.up * 2f;
+                var saved = JsonUtility.FromJson<PlacedObjectData>(JsonUtility.ToJson(placed.Serialize()));
+                Assert.IsTrue(saved.NetworkAllowFloat);
+                Assert.AreEqual(Vector3.up * 2f, saved.Position);
+                Assert.IsFalse(JsonUtility.FromJson<PlacedObjectData>("{\"ObjectId\":\"older-item\"}").NetworkAllowFloat);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
         [Test] public void SizeMetadataChangeRetainsTheNormalizedModel()
         {
             var prefab=new GameObject("Normalized model");prefab.transform.localScale=Vector3.one*.6f;
@@ -99,7 +135,7 @@ namespace Sandplay.Tests
             GameObject prefab=null,dragRoot=null,ghost=null;
             try
             {
-                prefab=GameObject.CreatePrimitive(PrimitiveType.Cube);prefab.transform.localScale=Vector3.one*.6f;prefab.SetActive(false);
+                prefab=new GameObject("Size test template");prefab.transform.localScale=Vector3.one*.6f;prefab.SetActive(false);
                 var item=new NetworkCatalogItem{id="size-test",display_name="Size test",objectSize=size,LoadedPrefab=prefab};
                 dragRoot=new GameObject("Size test catalog drag");var drag=dragRoot.AddComponent<CatalogDragHandler>();drag.NetworkItem=item;
                 typeof(CatalogDragHandler).GetMethod("BeginObjectDrag",Private).Invoke(drag,null);
@@ -125,6 +161,78 @@ namespace Sandplay.Tests
                 }
                 if(ghost!=null)UnityEngine.Object.DestroyImmediate(ghost);
                 fixture.TearDown();if(prefab!=null)UnityEngine.Object.DestroyImmediate(prefab);
+            }
+        }
+
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void CatalogDragFacesViewerAndKeepsPreviewRotationOnDrop(bool networkItem, bool topDown)
+        {
+            var fixture = new SmartLinearObjectTests();
+            fixture.SetUp();
+            var root = new GameObject("Catalog drag rotation test");
+            var prefab = new GameObject("Catalog test template");
+            prefab.transform.SetParent(root.transform, false);
+            prefab.SetActive(false);
+            var data = ScriptableObject.CreateInstance<SandplayObject>();
+            var drag = root.AddComponent<CatalogDragHandler>();
+            GameObject ghost = null;
+            var ghostField = typeof(CatalogDragHandler).GetField("_ghost", Private);
+            try
+            {
+                if (networkItem)
+                    drag.NetworkItem = new NetworkCatalogItem { id = "facing-test", LoadedPrefab = prefab };
+                else
+                {
+                    data.Prefab = prefab;
+                    drag.ObjectData = data;
+                }
+
+                var camera = new GameObject("View camera").AddComponent<UnityEngine.Camera>();
+                camera.transform.SetParent(root.transform, false);
+                camera.transform.position = topDown ? new Vector3(0, 8, 0) : new Vector3(4, 6, -7);
+                camera.transform.rotation = topDown
+                    ? Quaternion.Euler(90, 35, 0)
+                    : Quaternion.LookRotation(-camera.transform.position);
+                var sandRoot = new GameObject("Sand");
+                sandRoot.transform.SetParent(root.transform, false);
+                var sand = sandRoot.AddComponent<SandMesh>();
+                var config = GameManager.Instance.Config;
+                config.HeightmapResolution = 16;
+                sand.Initialize(config);
+                sand.SetAllHeights(0);
+                Physics.SyncTransforms();
+
+                typeof(CatalogDragHandler).GetMethod("BeginObjectDrag", Private).Invoke(drag, null);
+                ghost = (GameObject)ghostField.GetValue(drag);
+                typeof(CatalogDragHandler).GetField("_cam", Private).SetValue(drag, camera);
+                typeof(CatalogDragHandler).GetField("_sand", Private).SetValue(drag, sand);
+                var pointer = new Vector3(1, 0, 1);
+                var evt = new PointerEventData(null) { position = camera.WorldToScreenPoint(pointer) };
+                typeof(CatalogDragHandler).GetMethod("UpdateGhostPosition", Private).Invoke(drag, new object[] { evt });
+                Assert.IsTrue((bool)typeof(CatalogDragHandler).GetField("_canPlace", Private).GetValue(drag));
+                var facing = topDown ? -camera.transform.up : camera.transform.position - ghost.transform.position;
+                facing.y = 0;
+                Assert.That(Vector3.Angle(ghost.transform.forward, facing), Is.LessThan(.05f));
+                Assert.That(Vector3.Angle(ghost.transform.up, Vector3.up), Is.LessThan(.05f));
+
+                typeof(CatalogDragHandler).GetMethod("PlaceAtPosition", Private).Invoke(drag, new object[] { ghost.transform.position });
+                var placer = UnityEngine.Object.FindAnyObjectByType<ObjectPlacer>();
+                var placed = placer.PlacedObjects.Single();
+                Assert.AreEqual(ghost.transform.position, placed.transform.position);
+                Assert.That(Quaternion.Angle(placed.transform.rotation, ghost.transform.rotation), Is.LessThan(.05f));
+                Assert.That(Quaternion.Angle(Quaternion.Euler(placed.Serialize().Rotation), ghost.transform.rotation),
+                    Is.LessThan(.05f));
+            }
+            finally
+            {
+                ghostField.SetValue(drag, null);
+                drag.CancelDrag();
+                if (ghost != null) UnityEngine.Object.DestroyImmediate(ghost);
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(data);
+                fixture.TearDown();
             }
         }
     }

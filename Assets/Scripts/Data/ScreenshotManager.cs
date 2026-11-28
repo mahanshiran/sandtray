@@ -6,6 +6,8 @@ namespace Sandplay.Data
 {
     public class ScreenshotManager : MonoBehaviour
     {
+        private const int BoardThumbnailSize = 384;
+
         public static ScreenshotManager Instance { get; private set; }
 
         [SerializeField] private UnityEngine.Camera _beautyCamera;
@@ -121,7 +123,7 @@ namespace Sandplay.Data
             if (!Directory.Exists(thumbDir))
                 Directory.CreateDirectory(thumbDir);
 
-            Texture2D tex = CaptureScreenshot(256, 256);
+            Texture2D tex = CaptureScreenshot(BoardThumbnailSize, BoardThumbnailSize);
             if (tex == null) return;
             byte[] pngData = tex.EncodeToPNG();
             Destroy(tex);

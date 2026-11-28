@@ -160,7 +160,7 @@ namespace Sandplay.Objects
                   !string.IsNullOrEmpty(a.model_url) && SameText(a.model_url, b.model_url);
 
         private static bool SameMetadata(NetworkCatalogItem a, NetworkCatalogItem b) =>
-            a.objectSizeExplicit == b.objectSizeExplicit &&
+            a.objectSizeExplicit == b.objectSizeExplicit && a.allowFloat == b.allowFloat &&
             ObjectSizing.Valid(a.objectSize) == ObjectSizing.Valid(b.objectSize) &&
             SameText(a.id, b.id) && SameText(a.display_name, b.display_name) && SameText(a.category, b.category) &&
             SameText(a.model_url, b.model_url) && SameText(a.model_hash, b.model_hash) &&

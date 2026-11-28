@@ -155,5 +155,91 @@ namespace Sandplay.Tests
             Assert.IsNotNull(therapistMenu.Find("MoveClient"));
             Assert.AreEqual(300f,((RectTransform)therapistMenu).sizeDelta.y);
         }
+
+        [TestCase(900, 740)]
+        [TestCase(480, 820)]
+        public void ClientFormShowsEveryReceiverErrorAndKeepsTheFooterError(int width, int height)
+        {
+            root.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
+            root.GetComponent<RectTransform>().sizeDelta = new Vector2(width, height);
+            var profile = new Sandplay.Data.ClientRecord { Name = "Test client", Email = "test@example.com" };
+            typeof(SceneBootstrapper).GetMethod("ShowAuthorizedClientEditor", Flags)
+                .Invoke(bootstrap, new object[] { profile });
+            var card = root.transform.Find("ClientDialog/Card");
+            var fields = card.Find("ProfileForm/Content/ReportResultReceiver/ReceiverFields");
+            var submit = card.Find("clients.save").GetComponent<UnityEngine.UI.Button>();
+            var footer = card.Find("ProfileError").GetComponent<TMPro.TMP_Text>();
+            var errors = new[] { "clients.invalid_receiver_name", "clients.invalid_receiver_email",
+                "clients.invalid_receiver_phone", "clients.invalid_receiver_relationship" };
+
+            submit.onClick.Invoke();
+            Assert.IsTrue(submit.interactable);
+            Assert.IsFalse(submit.transform.Find("Spinner").gameObject.activeSelf);
+            foreach (string key in errors)
+                Assert.AreEqual(Localization.Get(key), fields.Find(key).GetComponent<TMPro.TMP_Text>().text);
+            Assert.AreEqual(Localization.Get(errors[0]), footer.text);
+            var viewport = (RectTransform)card.Find("ProfileForm");
+            var firstError = RectTransformUtility.CalculateRelativeRectTransformBounds(viewport, fields.Find(errors[0]));
+            Assert.That(firstError.min.y, Is.GreaterThanOrEqualTo(viewport.rect.yMin - 1f));
+            Assert.That(firstError.max.y, Is.LessThanOrEqualTo(viewport.rect.yMax + 1f));
+
+            var receiverName = fields.GetComponentInChildren<TMPro.TMP_InputField>();
+            receiverName.text = "Test receiver";
+            Assert.IsEmpty(fields.Find(errors[0]).GetComponent<TMPro.TMP_Text>().text);
+            Assert.AreEqual(Localization.Get(errors[1]), footer.text);
+
+            fields.parent.Find("ClientSelfToggle").GetComponent<UnityEngine.UI.Toggle>().isOn = true;
+            Assert.IsFalse(fields.gameObject.activeSelf);
+            Assert.IsEmpty(footer.text);
+
+            var profileFields = card.Find("ProfileForm/Content/Fields");
+            foreach (var input in profileFields.GetComponentsInChildren<TMPro.TMP_InputField>())
+            {
+                if (input.text == profile.Name) input.text = "";
+                if (input.text == profile.Email) input.text = "invalid-email";
+            }
+            foreach (string key in new[] { "clients.invalid_name", "clients.invalid_email" })
+                Assert.AreEqual(Localization.Get(key), profileFields.Find(key).GetComponent<TMPro.TMP_Text>().text);
+            Assert.AreEqual(Localization.Get("clients.invalid_name"), footer.text);
+        }
+
+        [Test]
+        public void ClientSaveShowsProgressAndRestoresButtonAfterFailure()
+        {
+            root.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
+            root.GetComponent<RectTransform>().sizeDelta = new Vector2(900, 740);
+            var profile = new Sandplay.Data.ClientRecord
+            {
+                Name = "Test client", Email = "test@example.com",
+                ReportReceiver = new Sandplay.Data.ClientReportReceiver { ClientSelf = true }
+            };
+            typeof(SceneBootstrapper).GetMethod("ShowAuthorizedClientEditor", Flags)
+                .Invoke(bootstrap, new object[] { profile });
+            var card = root.transform.Find("ClientDialog/Card");
+            var submit = card.Find("clients.save").GetComponent<UnityEngine.UI.Button>();
+            var spinner = submit.transform.Find("Spinner").gameObject;
+            var caption = submit.GetComponentInChildren<TMPro.TMP_Text>();
+            bool showedProgress = false;
+            int attempts = 0;
+            const string failure = "Test save failed.";
+            var store = new Sandplay.Data.ClientRecordStore(System.IO.Path.GetTempPath(), () =>
+            {
+                attempts++;
+                showedProgress = spinner.activeSelf && !submit.interactable &&
+                    caption.text == Localization.Get("clients.saving");
+                submit.onClick.Invoke();
+                throw new System.IO.IOException(failure);
+            });
+            typeof(SceneBootstrapper).GetField("_clientStore", Flags).SetValue(bootstrap, store);
+
+            submit.onClick.Invoke();
+
+            Assert.IsTrue(showedProgress);
+            Assert.AreEqual(1, attempts);
+            Assert.IsTrue(submit.interactable);
+            Assert.IsFalse(spinner.activeSelf);
+            Assert.AreEqual(Localization.Get("clients.save"), caption.text);
+            Assert.AreEqual(failure, card.Find("ProfileError").GetComponent<TMPro.TMP_Text>().text);
+        }
     }
 }

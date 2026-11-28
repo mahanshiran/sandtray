@@ -4,7 +4,7 @@ Shader "Sandplay/SandSplat"
     Properties
     {
         _MainTex      ("Base Texture (Sand)", 2D) = "white" {}
-        _BumpMap      ("Normal Map", 2D) = "bump" {}
+        _BumpMap      ("Custom Sand Normal Map", 2D) = "bump" {}
         _BumpScale    ("Normal Scale", Float) = 0.45
         _DetailTex    ("Detail Texture", 2D) = "grey" {}
         _DigWaterColor ("Exposed Water Color", Color) = (0.15, 0.45, 0.75, 1)
@@ -15,7 +15,7 @@ Shader "Sandplay/SandSplat"
         _ExtraSplatMap ("Extra Splat Map", 2D) = "black" {}
 
         // Per-material albedo colours
-        _Color0 ("Sand Color",  Color) = (0.8196078, 0.6980392, 0.5490196, 1) // #D1B28C
+        _Color0 ("Sand Color",  Color) = (0.8745098, 0.6156863, 0.3098039, 1) // #DF9D4F
         _Color1 ("Rock Color",  Color) = (0.40, 0.38, 0.36, 1)
         _Color2 ("Grass Color", Color) = (0.24, 0.46, 0.22, 1)
         _Color3 ("Snow Color",  Color) = (0.88, 0.92, 0.96, 1)
@@ -39,16 +39,17 @@ Shader "Sandplay/SandSplat"
         LOD 200
 
         CGPROGRAM
-        #pragma surface surf Standard fullforwardshadows vertex:vert
+        #pragma surface surf StandardSpecular fullforwardshadows
         #pragma target 3.0
+        #pragma multi_compile_local _ SAND_CUSTOM_NORMAL
 
         sampler2D _MainTex;
         sampler2D _BumpMap;
         sampler2D _DetailTex;
         sampler2D _SplatMap;
         sampler2D _ExtraSplatMap;
-        float     _BumpScale;
         fixed4 _DigWaterColor;
+        float _BumpScale;
         float _DampHeight, _WaterRevealHeight;
 
         fixed4 _Color0, _Color1, _Color2, _Color3, _Color4, _Color5, _Color6;
@@ -59,16 +60,10 @@ Shader "Sandplay/SandSplat"
             float2 uv_MainTex;
             float2 uv_SplatMap; // splat uses its own (untiled) UV scaling
             float2 uv_ExtraSplatMap;
-            float localHeight;
+            float3 worldPos;
         };
 
-        void vert(inout appdata_full v, out Input o)
-        {
-            UNITY_INITIALIZE_OUTPUT(Input, o);
-            o.localHeight = v.vertex.y;
-        }
-
-        void surf(Input IN, inout SurfaceOutputStandard o)
+        void surf(Input IN, inout SurfaceOutputStandardSpecular o)
         {
             // Sample splat map with its OWN UV (kept at 0-1 across the mesh).
             // Using uv_MainTex would inherit the base sand tiling and cause the
@@ -107,18 +102,25 @@ Shader "Sandplay/SandSplat"
 
             o.Albedo     = albedo * baseTex.rgb * (detail.rgb * 2.0);
             o.Smoothness = smoothness;
-            o.Metallic   = 0;
-            o.Normal     = UnpackScaleNormal(tex2D(_BumpMap, IN.uv_MainTex), _BumpScale);
 
             // Reveal the existing blue tray base gradually as terrain approaches
             // it. Height-driven shading also works on saved boards and replays;
             // it does not modify the user's surface paint masks.
-            float damp = 1.0 - smoothstep(_WaterRevealHeight, max(_DampHeight, _WaterRevealHeight + .001), IN.localHeight);
-            float water = 1.0 - smoothstep(.005, max(.006, _WaterRevealHeight), IN.localHeight);
+            float localHeight = mul(unity_WorldToObject, float4(IN.worldPos, 1)).y;
+            float damp = 1.0 - smoothstep(_WaterRevealHeight, max(_DampHeight, _WaterRevealHeight + .001), localHeight);
+            float water = 1.0 - smoothstep(.005, max(.006, _WaterRevealHeight), localHeight);
             o.Albedo *= 1.0 - damp * w0 * .22;
             o.Albedo = lerp(o.Albedo, _DigWaterColor.rgb, water);
+            // Dry sand scatters light diffusely. Let damp sand, painted
+            // materials and exposed water retain the standard dielectric sheen.
+            float drySand = w0 * (1.0 - damp) * (1.0 - water);
+            o.Specular = unity_ColorSpaceDielectricSpec.rgb * (1.0 - drySand * .85);
             o.Smoothness = lerp(max(o.Smoothness, damp * w0 * .28), .65, water);
-            o.Normal = normalize(lerp(o.Normal, float3(0, 0, 1), water));
+
+            #if defined(SAND_CUSTOM_NORMAL)
+            float3 grainNormal = UnpackScaleNormal(tex2D(_BumpMap, IN.uv_MainTex), _BumpScale);
+            o.Normal = normalize(lerp(grainNormal, float3(0, 0, 1), water));
+            #endif
         }
         ENDCG
     }

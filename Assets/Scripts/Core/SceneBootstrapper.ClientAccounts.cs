@@ -25,8 +25,8 @@ namespace Sandplay.Core
             ClientText(box, F("Password", "密码"), 13, .06f, .49f, .88f, .07f, HomeMuted);
             var password = ClientInput(box, "", "", .06f, .36f, .88f, .12f, 128);
             password.contentType = TMPro.TMP_InputField.ContentType.Password;
-            var status = ClientText(box, F("Share these credentials with your client. Their new account will automatically send you a friend request.",
-                "请将账号和密码告知来访者。新账号将自动向您发送好友请求。"), 12, .06f, .17f, .88f, .16f, HomeMuted);
+            var status = ClientText(box, F("Share these credentials with your client. Their new account will appear in your Friends list automatically.",
+                "请将账号和密码告知来访者。新账号会自动出现在您的好友列表中。"), 12, .06f, .17f, .88f, .16f, HomeMuted);
             bool busy = false;
             void Close() { password.text = ""; overlay.gameObject.SetActive(false); Destroy(overlay.gameObject); }
             ClientButton(box, F("Cancel", "取消"), .06f, .04f, .40f, .10f, () => { if (!busy) Close(); });

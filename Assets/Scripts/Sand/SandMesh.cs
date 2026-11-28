@@ -11,6 +11,10 @@ namespace Sandplay.Sand
         [SerializeField] private GameConfig _config;
 
         private Mesh _mesh;
+        private Mesh _foundationPreviewMesh;
+        private Vector3[] _foundationPreviewVertices;
+        private SandFoundation _foundationPreview;
+        private SandFoundation _previewRestores;
         private MeshCollider _collider;
         private Vector3[] _vertices;
         private int[] _triangles;
@@ -153,6 +157,12 @@ namespace Sandplay.Sand
 
         private void GenerateMesh()
         {
+            ClearFoundationPreview();
+            if (_foundationPreviewMesh != null)
+            {
+                if (Application.isPlaying) Destroy(_foundationPreviewMesh); else DestroyImmediate(_foundationPreviewMesh);
+                _foundationPreviewMesh = null;
+            }
             IsCircular = _config != null && _config.CircularTray;
             if (_mesh != null) { if (Application.isPlaying) Destroy(_mesh); else DestroyImmediate(_mesh); }
             _mesh = new Mesh();
@@ -386,6 +396,7 @@ namespace Sandplay.Sand
         private void LateUpdate()
         {
             if (!_isDirty) return;
+            ClearFoundationPreview();
 
             // Update only dirty region vertices
             int margin = 1;
@@ -423,6 +434,7 @@ namespace Sandplay.Sand
 
         private void ApplyFullHeightmap()
         {
+            ClearFoundationPreview();
             for (int i = 0; i < _vertices.Length; i++)
                 _vertices[i].y = _heightmap[i];
 
@@ -439,8 +451,46 @@ namespace Sandplay.Sand
             _collider.sharedMesh = _mesh;
         }
 
+        internal void ShowFoundationPreview(SandFoundation proposed, SandFoundation restores = null)
+        {
+            if (restores != null && !restores.Fits(this)) restores = null;
+            if (proposed != null && !proposed.Fits(this)) proposed = null;
+            if (proposed == null && restores == null) { ClearFoundationPreview(); return; }
+            if (restores == _previewRestores &&
+                (proposed == _foundationPreview || proposed?.SameSurface(_foundationPreview) == true)) return;
+            if (_foundationPreviewMesh == null)
+            {
+                _foundationPreviewMesh = Instantiate(_mesh);
+                _foundationPreviewMesh.name = "Sand foundation preview";
+                _foundationPreviewMesh.MarkDynamic();
+                _foundationPreviewVertices = new Vector3[_vertices.Length];
+            }
+            System.Array.Copy(_vertices, _foundationPreviewVertices, _vertices.Length);
+            restores?.WriteRestoredPreview(this, _foundationPreviewVertices);
+            proposed?.WritePreview(_foundationPreviewVertices);
+            _foundationPreviewMesh.SetVertices(_foundationPreviewVertices);
+            _foundationPreviewMesh.RecalculateNormals();
+            _foundationPreviewMesh.RecalculateTangents();
+            _foundationPreviewMesh.RecalculateBounds();
+            GetComponent<MeshFilter>().sharedMesh = _foundationPreviewMesh;
+            _foundationPreview = proposed;
+            _previewRestores = restores;
+        }
+
+        internal void ClearFoundationPreview()
+        {
+            if (_foundationPreview == null && _previewRestores == null) return;
+            GetComponent<MeshFilter>().sharedMesh = _mesh;
+            _foundationPreview = null;
+            _previewRestores = null;
+        }
+
         private void OnDestroy()
         {
+            if (_foundationPreviewMesh != null)
+            {
+                if (Application.isPlaying) Destroy(_foundationPreviewMesh); else DestroyImmediate(_foundationPreviewMesh);
+            }
             if (Instance == this)
                 Instance = null;
         }

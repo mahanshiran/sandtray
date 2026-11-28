@@ -329,9 +329,8 @@ namespace Sandplay.Core
                         var policy = planCatalog?.Find(planCode);
                         if (policy == null)
                             lines.Add(planError ?? F("Loading plan details…", "正在加载方案详情…"));
-                        else foreach (var capability in new[] { "sessions.host_minutes", "tables.capacity", "objects.builtin.read",
-                            "ai.analyze", "reports.capacity", "pdf.export", "replays.play", "catalog.custom.capacity",
-                            "clients.capacity" })
+                        else foreach (var capability in new[] { "sessions.host_minutes", "objects.builtin.read",
+                            "ai.analyze", "replays.play", "catalog.custom.capacity", "clients.capacity" })
                         {
                             var item = AccessPolicy.Find(policy.capabilities, capability);
                             if (item == null) continue;
