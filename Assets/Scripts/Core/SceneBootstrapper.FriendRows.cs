@@ -3,16 +3,27 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
+using Sandplay.Data;
 namespace Sandplay.Core
 {
     public partial class SceneBootstrapper
     {
         GameObject _friendChatWindow;
         string _friendChatCode;
+        Func<bool> _canReadCurrentChat;
         void CloseFriendChat()
         {
             if(_friendChatWindow!=null){_friendChatWindow.SetActive(false);if(Application.isPlaying)Destroy(_friendChatWindow);else DestroyImmediate(_friendChatWindow);}
             _friendChatWindow=null;_friendChatCode=null;
+            _canReadCurrentChat = null;
+            if (_workspaceChatOpen)
+            {
+                _workspaceChatOpen = false;
+                _chatReturnsToClient = false;
+                _selectedChat = null;
+                UpdateChatPresentation();
+                RenderChatInbox();
+            }
         }
         Transform CreateFloatingFriendChat(FriendPerson person)
         {
@@ -31,7 +42,7 @@ namespace Sandplay.Core
             string initials=string.IsNullOrWhiteSpace(person.name)?"?":System.Globalization.StringInfo.GetNextTextElement(person.name.Trim()).ToUpperInvariant();
             var avatarText=ClientText(avatar,initials,20,0,0,1,1,HomeIsLight?new Color(.02f,.38f,.36f):Color.white);
             avatarText.alignment=TextAlignmentOptions.Center;
-            avatar.gameObject.AddComponent<Sandplay.UI.AccountAvatar>().SetPerson(person.id,person.avatar_url,avatarText);
+            SetContactAvatar(avatar, person.id, person.avatar_url, avatarText, FindAvatarClient(LoadScheduleClientRecords(), person.id));
             avatar.gameObject.AddComponent<Button>().onClick.AddListener(() => OpenFriendProfile(person));
             var title=ClientText(card,person.name,20,.165f,.925f,.66f,.055f,HomeText);title.fontStyle=FontStyles.Bold;
             ClientText(card,F("Conversation","对话"),13,.165f,.875f,.66f,.05f,HomeMuted);
@@ -55,6 +66,7 @@ namespace Sandplay.Core
             FriendsClient.Instance.Request<SessionProfile>("profile/" + person.code + "/", null, profile =>
             {
                 if (this == null || dialog == null || _clientDialog != dialog) return;
+                if (profile.user_id == 0) profile.user_id = person.id;
                 ShowUserProfile(profile);
             }, error =>
             {
@@ -66,12 +78,13 @@ namespace Sandplay.Core
         private void OpenOwnAvatarProfile()
         {
             var account = BackendClient.Instance;
+            if (IsHomeMenuActive && IsPhoneHomeLayout()) { ShowAccountPopover(); return; }
             if (account.IsLoggedIn && account.UserType == "psychologist")
             { CloseAccountPopover(); OpenTherapistProfile(); }
             else OpenLoginScreen();
         }
 
-        void CreateFriendRow(Transform list,FriendPerson person,bool compact,Action more=null)
+        void CreateFriendRow(Transform list,FriendPerson person,bool compact,ClientRecord client,Action more=null)
         {
             var row=ClientRow(list,"Friend "+person.code,64);
             row.GetComponent<Image>().color=HomeSidebarRow;
@@ -82,7 +95,7 @@ namespace Sandplay.Core
             var initials=string.IsNullOrWhiteSpace(person.name)?"?":System.Globalization.StringInfo.GetNextTextElement(person.name.Trim()).ToUpperInvariant();
             var avatarLabel=ClientText(avatar,initials,16,0,0,1,1,Color.white);
             avatarLabel.alignment=TextAlignmentOptions.Center;
-            avatar.gameObject.AddComponent<Sandplay.UI.AccountAvatar>().SetPerson(person.id,person.avatar_url,avatarLabel);
+            SetContactAvatar(avatar, person.id, person.avatar_url, avatarLabel, client);
             avatar.gameObject.AddComponent<Button>().onClick.AddListener(() => OpenFriendProfile(person));
             var name=ClientText(row,person.name,13,0, .48f,1,.42f,Color.white);
             name.rectTransform.offsetMin=new Vector2(46,0);name.rectTransform.offsetMax=new Vector2(more==null?-96:-140,0);

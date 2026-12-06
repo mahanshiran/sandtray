@@ -50,6 +50,12 @@ sub.feature_replays|Úplná historie záznamů
 sub.feature_support|Přednostní podpora
 sub.loading|Načítání tarifů…
 sub.subscribe|Předplatit
+sub.plan_free|Zdarma
+sub.current_plan|Aktuální tarif: {0}
+sub.your_plan|Aktuální tarif
+sub.no_subscription_required|Bez předplatného
+sub.details_loading|Načítají se podrobnosti tarifu…
+sub.details_unavailable|Podrobnosti tarifu nejsou dostupné. Otevřete tuto obrazovku znovu.
 sub.restore|Obnovit nákupy
 sub.restoring|Obnovování…
 sub.restored_yes|Předplatné obnoveno!
@@ -222,7 +228,11 @@ login.sign_in|Přihlásit se
 login.register|Vytvořit účet
 login.signing_in|Přihlašování…
 login.registering|Vytváření účtu…
-login.marketing_consent|Posílejte mi e-mailem novinky o Sandtray, užitečné tipy a příležitostné nabídky. Volitelné — odběr lze kdykoli zrušit v části Upravit profil.
+login.registration_region_conflict|Tento e-mail je již registrován. Region: {0}. Přihlaste se nebo si obnovte heslo.
+login.registration_conflict|Tento e-mail se již používá. Přihlaste se, nebo to za chvíli zkuste znovu, pokud jste právě zahájili registraci.
+login.region_hong_kong|Mezinárodní
+login.region_hangzhou|Pevninská Čína
+login.marketing_consent|Zasílejte mi novinky, tipy a nabídky. Odhlášení v části Upravit profil.
 login.success|Vítejte, {0}
 login.error|Chyba: {0}
 login.logged_in_as|Přihlášeni jako {0}
@@ -349,6 +359,10 @@ reconnect.return|Zpět do nabídky
 reconnect.message|Připojení ztraceno\nOpětovné připojování… ({0}/10)
 clients.title|Klienti
 clients.new|+ Nový klient
+clients.profile|Profil klienta
+clients.unfinished_profiles|Nedokončené profily
+clients.finish_profile|Dokončit profil
+clients.finish_later|Dokončit později
 clients.local_note|Záznamy klientů, pískoviště a zprávy se ukládají v tomto zařízení. Bez synchronizace s cloudem.
 clients.local_archived|Včetně archivovaných klientů · Uloženo v tomto zařízení, bez synchronizace s cloudem.
 clients.search|Hledat jméno nebo kód klienta…
@@ -393,6 +407,7 @@ clients.rename_error|Pískoviště se nepodařilo přejmenovat. Zvolte název, k
 clients.invalid_dob|Zadejte platné datum narození ve formátu RRRR-MM-DD, nikoli v budoucnosti.
 clients.duplicate_reference|Tento kód klienta se již používá. Zvolte jiný nebo jej nechte prázdný.
 clients.storage_error|Místní záznamy se nepodařilo přečíst nebo uložit. Zkontrolujte úložiště zařízení a zkuste to znovu.
+clients.account_draft_error|Uložte tento profil nyní. Na tomto zařízení se nepodařilo uložit koncept nového účtu.
 settings.title|Nastavení
 settings.close|×
 settings.sand_color|Barva písku
@@ -403,6 +418,59 @@ settings.allow_objects_in_air|Povolit objekty ve vzduchu
 settings.restore|Obnovit výchozí nastavení
 settings.pick|Vybrat
 shortcuts.title|Klávesové zkratky
+controls.title|Ovládání
+controls.mouse_legend|Myš 1: levé · Myš 2: pravé · Myš 3: prostřední
+controls.edit_hint|Zvýrazněnou klávesovou zkratku můžete změnit.
+controls.restore|Obnovit výchozí
+controls.empty|Žádné ovládání neodpovídá hledání.
+controls.group.camera|Kamera
+controls.group.objects|Objekty
+controls.group.editing|Úpravy
+controls.group.tools|Písek a katalog
+controls.group.walk|Režim chůze
+controls.group.navigation|Nabídky
+controls.mouse1|Myš 1
+controls.mouse1_drag|Myš 1 · Tažení
+controls.mouse2_drag|Myš 2 · Tažení
+controls.mouse3_drag|Myš 3 · Tažení
+controls.mouse1_double|Myš 1 · Dvojklik
+controls.shift_mouse1|Shift + Myš 1
+controls.shift_mouse1_drag|Shift + Myš 1 · Tažení
+controls.wheel|Kolečko myši
+controls.mouse_move|Pohyb myši
+controls.arrow_keys|Klávesy se šipkami
+controls.action.orbit|Obíhat kamerou
+controls.action.orbit_horizontal|Obíhat doleva / doprava
+controls.action.pan|Posunout kameru
+controls.action.zoom|Přiblížit kameru
+controls.action.zoom_in_out|Přiblížit / oddálit
+controls.action.focus_object|Zaměřit na objekt
+controls.action.view_cube|Zvolit pohled na kostce
+controls.action.select|Vybrat objekt
+controls.action.move|Přesunout vybrané objekty
+controls.action.box_select|Vybrat oblast tažením z volného písku
+controls.action.toggle_selection|Přidat nebo odebrat objekt z výběru
+controls.action.add_box|Přidat oblast do výběru
+controls.action.transform_handles|Táhnout za úchyt transformace
+controls.action.fine_adjust|Jemné úpravy s klávesami objektů
+controls.action.cancel_transform|Zrušit tažení nebo transformaci
+controls.action.sand_stroke|Použít vybraný nástroj na písek
+controls.action.place_catalog|Přetáhnout položku z katalogu
+controls.action.scale_catalog|Změnit velikost položky při tažení
+controls.action.cancel_catalog|Zrušit tažení z katalogu
+controls.action.walk_move|Jít vpřed / doleva / vzad / doprava
+controls.action.walk_look|Rozhlédnout se
+controls.action.walk_jump|Skočit
+controls.action.walk_exit|Ukončit režim chůze
+controls.action.focus_next|Přejít na další prvek
+controls.action.focus_previous|Přejít na předchozí prvek
+controls.action.focus_direction|Přesouvat fokus mezi prvky
+controls.action.activate_focused|Aktivovat vybrané tlačítko
+controls.action.focus_first_last|Přejít na první / poslední prvek
+controls.action.scroll_page|Posunout o stránku nahoru / dolů
+controls.action.board_search|Najít desku v pracovním prostoru
+controls.action.new_board|Otevřít dialog nové desky
+controls.action.close_menu|Zavřít dialog nebo se vrátit
 shortcuts.hint|Kliknutím na zkratku ji změníte. Ukládá se v tomto zařízení. Klávesa Shift zjemní úpravy objektů.
 shortcuts.search|Hledat akce nebo klávesy…
 shortcuts.default|Výchozí
@@ -432,6 +500,10 @@ shortcuts.action.Paste|Vložit objekt
 shortcuts.action.Undo|Zpět
 shortcuts.action.Redo|Znovu
 settings.language|Jazyk
+settings.section_preferences|Předvolby
+settings.section_data|Data a zálohy
+settings.section_account|Účet a využití
+settings.section_help|Nápověda a právní informace
 settings.theme|Vzhled
 settings.theme_light|Světlý
 settings.theme_dark|Tmavý
@@ -461,6 +533,8 @@ account.type_title|Typ účtu
 account.type_hint|Změňte způsob používání Sandtray. Pískoviště, záznamy klientů a zprávy zůstanou zachované. Tímto se nemění předplatné ani neověřuje odborná kvalifikace.
 account.normal|Běžný uživatel
 account.therapist|Terapeut
+account.therapist_setup|Nastavte si účet terapeuta
+account.switch_to_therapist|Přepnout na terapeuta
 account.current|Aktuální
 account.sign_in|Pro změnu typu účtu se přihlaste přes položku Účet výše.
 account.managed|Typ tohoto účtu spravuje administrátor.

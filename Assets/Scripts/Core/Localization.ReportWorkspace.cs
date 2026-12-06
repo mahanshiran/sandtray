@@ -17,5 +17,14 @@ namespace Sandplay.Core
             value=null;if(!_reportTranslations.TryGetValue(key,out var text))return false;
             value=text[(int)_current+1];return true;
         }
+
+        internal static string[] ReportTranslations(string key)
+        {
+            if(!TryGetReportTranslation(key,out _))return System.Array.Empty<string>();
+            var row=_reportTranslations[key];
+            var translations=new string[row.Length-1];
+            System.Array.Copy(row,1,translations,0,translations.Length);
+            return translations;
+        }
     }
 }

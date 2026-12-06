@@ -228,8 +228,7 @@ namespace Sandplay.Data
                     if (used) usedCandidates.Add(candidatePath);
                 }
                 if (!changed) return;
-                // This is recovery of already-generated content, not creation of a new
-                // result. Capacity reconciliation will resume independently.
+                // Keep recovered AI content in the current board without changing its scene.
                 TableCapacity.Write(path, JsonUtility.ToJson(current, true));
                 foreach (string candidate in usedCandidates)
                 {

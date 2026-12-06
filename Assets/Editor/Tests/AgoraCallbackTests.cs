@@ -3,8 +3,11 @@ using System;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UI;
 using Sandplay.Core;
+using Sandplay.UI;
 using Agora.Rtc;
+using TMPro;
 
 namespace Sandplay.Tests
 {
@@ -42,9 +45,11 @@ namespace Sandplay.Tests
         {
             var complete = typeof(BackendClient).GetMethod("CompleteAgoraTokenResponse", BindingFlags.NonPublic | BindingFlags.Static);
             int successes = 0, errors = 0;
-            Action<string, string> success = (token, app) =>
+            int reportedLifetime = 0;
+            Action<string, string, int> success = (token, app, seconds) =>
             {
                 Assert.AreEqual("token", token); Assert.AreEqual("app", app); successes++;
+                reportedLifetime = seconds;
             };
             Action<string> failure = _ => errors++;
             foreach (string invalid in new[] { null, "", "{", "{}", "{\"token\":\" \",\"app_id\":\"app\"}" })
@@ -52,6 +57,9 @@ namespace Sandplay.Tests
             Assert.AreEqual(0, successes); Assert.AreEqual(5, errors);
             complete.Invoke(null, new object[] { "{\"token\":\"token\",\"app_id\":\"app\"}", success, failure });
             Assert.AreEqual(1, successes); Assert.AreEqual(5, errors);
+            Assert.AreEqual(120, reportedLifetime);
+            complete.Invoke(null, new object[] { "{\"token\":\"token\",\"app_id\":\"app\",\"expires_in\":240}", success, failure });
+            Assert.AreEqual(240, reportedLifetime);
         }
 
         [Test]
@@ -176,14 +184,549 @@ namespace Sandplay.Tests
         private const BindingFlags PrivateInstance = BindingFlags.NonPublic | BindingFlags.Instance;
         private static void Set(object target, string property, object value) =>
             target.GetType().GetProperty(property, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).SetValue(target, value);
-        private static IRtcEngineEventHandler Handler(AgoraManager manager) =>
-            (IRtcEngineEventHandler)Activator.CreateInstance(
+
+        [TestCase(1280, 720)]
+        [TestCase(390, 620)]
+        public void CommunicationTilesSitDirectlyUnderTheHeader(int width, int height)
+        {
+            var go = new GameObject("Communication panel layout", typeof(RectTransform));
+            try
+            {
+                ((RectTransform)go.transform).sizeDelta = new Vector2(width, height);
+                var scene = go.AddComponent<SceneBootstrapper>();
+                typeof(SceneBootstrapper).GetField("_sandboxUI", PrivateInstance).SetValue(scene, go);
+                typeof(SceneBootstrapper).GetMethod("CreateAgoraCommunicationPanel", PrivateInstance).Invoke(scene, null);
+                typeof(SceneBootstrapper).GetMethod("AddAgoraRemoteTile", PrivateInstance)
+                    .Invoke(scene, new object[] { 42u });
+
+                var panel = (RectTransform)go.transform.Find("AgoraCommunicationPanel");
+                var header = (RectTransform)panel.Find("Header");
+                var area = (RectTransform)panel.Find("TilesArea");
+                var controls = (RectTransform)panel.Find("ControlBar");
+                var scroll = area.GetComponentInChildren<ScrollRect>();
+                var tile = (RectTransform)scroll.content.GetChild(0);
+                Assert.That(panel.rect.height, Is.EqualTo(header.rect.height + area.rect.height + controls.rect.height));
+                controls.gameObject.SetActive(false);
+                panel.GetComponent<CommunicationTileLayout>().Refresh();
+
+                Assert.That(header.rect.height, Is.EqualTo(36));
+                Assert.That(area.offsetMax.y, Is.EqualTo(-header.rect.height));
+                Assert.That(tile.anchoredPosition.y, Is.EqualTo(-2));
+                Assert.That(tile.rect.width, Is.EqualTo(tile.rect.height));
+                Assert.That(scroll.content.childCount, Is.EqualTo(2));
+                Assert.That(panel.rect.height, Is.EqualTo(header.rect.height + area.rect.height));
+                Assert.That(header.Find("Btn_ClosePanel").GetComponent<Button>().interactable, Is.True);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void LiveMediaButtonsTrackPublishStateAndDisconnect()
+        {
+            var previous = AgoraManager.Instance;
+            var go = new GameObject("Live media control test", typeof(RectTransform));
+            try
+            {
+                var manager = go.AddComponent<AgoraManager>();
+                typeof(AgoraManager).GetProperty("Instance").SetValue(null, manager);
+                Set(manager, "ChannelName", "CALL");
+                Set(manager, "IsInChannel", true);
+                Set(manager, "MicMuted", true);
+                var scene = go.AddComponent<SceneBootstrapper>();
+                typeof(SceneBootstrapper).GetField("_sandboxUI", PrivateInstance).SetValue(scene, go);
+                typeof(SceneBootstrapper).GetMethod("CreateAgoraCommunicationPanel", PrivateInstance).Invoke(scene, null);
+
+                var mic = go.transform.Find("AgoraCommunicationPanel/ControlBar/Btn_Mic");
+                var camera = go.transform.Find("AgoraCommunicationPanel/ControlBar/Btn_Cam");
+                var micLabel = mic.GetComponentInChildren<TextMeshProUGUI>(true);
+                var cameraLabel = camera.GetComponentInChildren<TextMeshProUGUI>(true);
+                var micGlyph = mic.GetComponentInChildren<MeetingHudGlyph>(true);
+                var cameraGlyph = camera.GetComponentInChildren<MeetingHudGlyph>(true);
+                var offTint = micLabel.color;
+                var offFill = camera.GetComponent<Image>().color;
+
+                Assert.AreEqual(Localization.Get("agora.mic_off"), micLabel.text);
+                Assert.AreEqual(Localization.Get("agora.cam_off"), cameraLabel.text);
+                Assert.AreEqual(MeetingHudGlyph.Kind.MicrophoneOff, micGlyph.Icon);
+                Assert.AreEqual(MeetingHudGlyph.Kind.CameraOff, cameraGlyph.Icon);
+                Assert.Greater(offTint.r, offTint.g);
+
+                typeof(AgoraManager).GetMethod("SetMicMuted", PrivateInstance)
+                    .Invoke(manager, new object[] { false, false });
+                Assert.AreEqual(Localization.Get("agora.mic_on"), micLabel.text);
+                Assert.AreEqual(MeetingHudGlyph.Kind.Microphone, micGlyph.Icon);
+                Assert.Greater(micLabel.color.g, micLabel.color.r);
+                Assert.AreEqual(micLabel.color, micGlyph.color);
+                Assert.AreEqual(offFill, camera.GetComponent<Image>().color);
+
+                typeof(AgoraManager).GetMethod("SetVideoEnabled", PrivateInstance)
+                    .Invoke(manager, new object[] { true, false });
+                Assert.AreEqual(Localization.Get("agora.cam_on"), cameraLabel.text);
+                Assert.AreEqual(MeetingHudGlyph.Kind.Camera, cameraGlyph.Icon);
+                Assert.AreEqual(micLabel.color, cameraLabel.color);
+                Assert.AreEqual(cameraLabel.color, cameraGlyph.color);
+                Assert.AreNotEqual(offFill, camera.GetComponent<Image>().color);
+
+                var onTint = cameraLabel.color;
+                typeof(AgoraManager).GetMethod("MarkReconnecting", PrivateInstance).Invoke(manager, null);
+                Assert.IsFalse(mic.GetComponent<Button>().interactable);
+                Assert.IsFalse(camera.GetComponent<Button>().interactable);
+                Assert.AreEqual(Localization.Get("agora.mic_on"), micLabel.text);
+                Assert.AreEqual(Localization.Get("agora.cam_on"), cameraLabel.text);
+                Assert.AreNotEqual(onTint, cameraLabel.color);
+                Handler(manager).OnRejoinChannelSuccess(new RtcConnection { channelId = "CALL", localUid = 1 }, 0);
+                Drain();
+                Assert.IsTrue(camera.GetComponent<Button>().interactable);
+                Assert.AreEqual(onTint, cameraLabel.color);
+
+                manager.ToggleMic();
+                manager.ToggleVideo();
+                Assert.AreEqual(offTint, micLabel.color);
+                Assert.AreEqual(offFill, camera.GetComponent<Image>().color);
+                Assert.AreEqual(MeetingHudGlyph.Kind.MicrophoneOff, micGlyph.Icon);
+                Assert.AreEqual(MeetingHudGlyph.Kind.CameraOff, cameraGlyph.Icon);
+
+                typeof(AgoraManager).GetMethod("SetVideoEnabled", PrivateInstance)
+                    .Invoke(manager, new object[] { false, true });
+                Assert.AreNotEqual(offTint, cameraLabel.color);
+                Assert.IsTrue(camera.GetComponent<Button>().interactable);
+                manager.LeaveChannel();
+                Assert.IsFalse(camera.GetComponent<Button>().interactable);
+                Assert.IsFalse(mic.GetComponent<Button>().interactable);
+                Assert.AreEqual(Localization.Get("agora.cam_off"), cameraLabel.text);
+                Assert.AreEqual(Localization.Get("agora.mic_off"), micLabel.text);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                typeof(AgoraManager).GetProperty("Instance").SetValue(null, previous);
+            }
+        }
+
+        private static IRtcEngineEventHandler Handler(AgoraManager manager)
+        {
+            var handler = (IRtcEngineEventHandler)Activator.CreateInstance(
                 typeof(AgoraManager).GetNestedType("EngineHandler", BindingFlags.NonPublic),
                 PrivateInstance, null, new object[] { manager }, null);
+            typeof(AgoraManager).GetField("_handler", PrivateInstance).SetValue(manager, handler);
+            return handler;
+        }
         private static void Drain()
         {
             var dispatcher = typeof(UnityMainThreadDispatcher).GetField("_inst", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
             typeof(UnityMainThreadDispatcher).GetMethod("Update", PrivateInstance).Invoke(dispatcher, null);
+        }
+
+        [Test]
+        public void AudioOnlyJoinCanConfirmBeforeTheChannelIsMarkedConnected()
+        {
+            var go = new GameObject("Agora pending audio join test");
+            try
+            {
+                var manager = go.AddComponent<AgoraManager>();
+                Set(manager, "ChannelName", "TEST_VOICE");
+                typeof(AgoraManager).GetField("_audioOnly", PrivateInstance).SetValue(manager, true);
+                var handler = Handler(manager);
+                int confirmed = 0;
+                manager.OnChannelJoined += () => confirmed++;
+
+                handler.OnJoinChannelSuccess(new RtcConnection { channelId = "PREVIOUS" }, 0);
+                Drain();
+                Assert.IsFalse(manager.IsInChannel);
+                Assert.AreEqual(0, confirmed);
+
+                var joined = new RtcConnection { channelId = "TEST_VOICE" };
+                handler.OnConnectionStateChanged(joined, CONNECTION_STATE_TYPE.CONNECTION_STATE_CONNECTED,
+                    CONNECTION_CHANGED_REASON_TYPE.CONNECTION_CHANGED_JOIN_SUCCESS);
+                handler.OnJoinChannelSuccess(joined, 0);
+                Drain();
+                Assert.IsTrue(manager.IsInChannel);
+                Assert.AreEqual(1, confirmed);
+                Assert.IsTrue(manager.MicMuted);
+                Assert.IsFalse(manager.VideoEnabled);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void LiveMediaSurvivesBoardResyncAndClearsTimedOutCredentialsForRetry()
+        {
+            var oldManager = AgoraManager.Instance;
+            var oldNetwork = NetworkBootstrapper.Instance;
+            var go = new GameObject("Live media retry test");
+            try
+            {
+                var manager = go.AddComponent<AgoraManager>();
+                var network = go.AddComponent<NetworkBootstrapper>();
+                var scene = go.AddComponent<SceneBootstrapper>();
+                typeof(AgoraManager).GetProperty("Instance").SetValue(null, manager);
+                typeof(NetworkBootstrapper).GetProperty("Instance").SetValue(null, network);
+                void SetNetwork(string name, object value) =>
+                    typeof(NetworkBootstrapper).GetField(name, PrivateInstance).SetValue(network, value);
+                FieldInfo Field(string name) => typeof(SceneBootstrapper).GetField(name, PrivateInstance);
+                void Tick() => typeof(SceneBootstrapper).GetMethod("UpdateAgoraLiveConnection", PrivateInstance).Invoke(scene, null);
+                SetNetwork("_isOnline", true);
+                SetNetwork("_relayMode", true);
+                SetNetwork("_roomCode", "LIVE22");
+                SetNetwork("_isHost", true);
+                Tick();
+                Assert.IsNull(Field("_agoraLiveChannel").GetValue(scene), "Media waits for the first guest.");
+                SetNetwork("_connectedClients", 1);
+                Field("_agoraLiveChannel").SetValue(scene, "LIVE22");
+                Set(manager, "ChannelName", "LIVE22");
+                Set(manager, "IsInChannel", true);
+                Tick();
+                Assert.IsTrue(manager.IsInChannel, "Board resynchronization should leave live media connected.");
+                SetNetwork("_connectedClients", 0);
+                Tick();
+                Assert.IsTrue(manager.IsInChannel, "A temporary zero guest count should leave live media connected.");
+                Assert.AreEqual("LIVE22", Field("_agoraLiveChannel").GetValue(scene));
+
+                manager.LeaveChannel();
+                SetNetwork("_snapshotReady", true);
+                Field("_agoraAttempts").SetValue(scene, 1);
+                Field("_agoraPendingChannel").SetValue(scene, "LIVE22");
+                Field("_agoraRequestDeadline").SetValue(scene, -1d);
+                Tick();
+                Assert.That(Field("_agoraPendingChannel").GetValue(scene), Is.Null);
+                Assert.That((double)Field("_agoraRetryAt").GetValue(scene), Is.GreaterThan(Time.realtimeSinceStartupAsDouble));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                typeof(AgoraManager).GetProperty("Instance").SetValue(null, oldManager);
+                typeof(NetworkBootstrapper).GetProperty("Instance").SetValue(null, oldNetwork);
+            }
+        }
+
+        [Test]
+        public void TimedOutJoinRecreatesMediaEngineAndRejectsItsLateCallbacks()
+        {
+            var go = new GameObject("RTC engine timeout");
+            try
+            {
+                var manager = go.AddComponent<AgoraManager>();
+                var oldHandler = Handler(manager);
+                Set(manager, "ChannelName", "ROOM12");
+                var expired = Time.realtimeSinceStartupAsDouble - .01;
+                typeof(AgoraManager).GetField("_connectionDeadline", PrivateInstance).SetValue(manager, expired);
+                string failure = null;
+                manager.OnChannelFailed += reason => failure = reason;
+                typeof(AgoraManager).GetMethod("Update", PrivateInstance).Invoke(manager, null);
+                Assert.That(failure, Does.Contain("timed out"));
+                Assert.IsTrue((bool)typeof(AgoraManager).GetField("_recreateEngineOnInitialize", PrivateInstance).GetValue(manager));
+
+                manager.LeaveChannel();
+                Set(manager, "ChannelName", "ROOM12");
+                var currentHandler = Handler(manager);
+                var connection = new RtcConnection { channelId = "ROOM12" };
+                oldHandler.OnJoinChannelSuccess(connection, 0);
+                Drain();
+                Assert.IsFalse(manager.IsInChannel);
+                currentHandler.OnJoinChannelSuccess(connection, 0);
+                Drain();
+                Assert.IsTrue(manager.IsInChannel);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void LiveMediaWaitsForSdkConfirmationAndRecoversAfterRejoin()
+        {
+            var go = new GameObject("Live media reconnect test");
+            try
+            {
+                var manager = go.AddComponent<AgoraManager>();
+                Set(manager, "ChannelName", "LIVE");
+                var handler = Handler(manager);
+                var connection = new RtcConnection { channelId = "LIVE", localUid = 12 };
+                int joins = 0, failures = 0;
+                manager.OnChannelJoined += () => joins++;
+                manager.OnChannelFailed += _ => failures++;
+
+                handler.OnConnectionStateChanged(connection, CONNECTION_STATE_TYPE.CONNECTION_STATE_CONNECTING, default);
+                Drain();
+                Assert.IsFalse(manager.IsInChannel);
+                handler.OnConnectionStateChanged(connection, CONNECTION_STATE_TYPE.CONNECTION_STATE_CONNECTED,
+                    CONNECTION_CHANGED_REASON_TYPE.CONNECTION_CHANGED_JOIN_SUCCESS);
+                handler.OnJoinChannelSuccess(connection, 0);
+                Drain();
+                Assert.IsTrue(manager.IsInChannel);
+                Assert.AreEqual(1, joins);
+
+                handler.OnConnectionStateChanged(connection, CONNECTION_STATE_TYPE.CONNECTION_STATE_RECONNECTING,
+                    CONNECTION_CHANGED_REASON_TYPE.CONNECTION_CHANGED_INTERRUPTED);
+                Drain();
+                Assert.IsFalse(manager.IsInChannel);
+                handler.OnRejoinChannelSuccess(connection, 0);
+                Drain();
+                Assert.IsTrue(manager.IsInChannel);
+                Assert.AreEqual(2, joins);
+
+                handler.OnRequestToken(connection);
+                Drain();
+                Assert.IsFalse(manager.IsInChannel);
+                Assert.AreEqual(1, failures);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TokenCallbacksDuringReconnectionApplyOnlyToThePendingRenewal(bool audioOnly)
+        {
+            var go = new GameObject("RTC renewal during interruption");
+            try
+            {
+                var manager = go.AddComponent<AgoraManager>();
+                Set(manager, "ChannelName", "CURRENT");
+                Set(manager, "IsInChannel", true);
+                typeof(AgoraManager).GetField("_audioOnly", PrivateInstance).SetValue(manager, audioOnly);
+                var handler = Handler(manager);
+                var current = new RtcConnection { channelId = "CURRENT", localUid = 5 };
+                int warnings = 0;
+                var results = new System.Collections.Generic.List<bool>();
+                manager.OnTokenPrivilegeWillExpire += () => warnings++;
+                manager.OnTokenRenewalResult += results.Add;
+
+                handler.OnConnectionStateChanged(current, CONNECTION_STATE_TYPE.CONNECTION_STATE_RECONNECTING,
+                    CONNECTION_CHANGED_REASON_TYPE.CONNECTION_CHANGED_INTERRUPTED);
+                handler.OnTokenPrivilegeWillExpire(current, "original");
+                Drain();
+                Assert.IsFalse(manager.IsInChannel);
+                Assert.AreEqual(1, warnings);
+
+                var pending = typeof(AgoraManager).GetField("_renewingToken", PrivateInstance);
+                pending.SetValue(manager, "replacement");
+                handler.OnRenewTokenResult(current, "earlier-replacement", RENEW_TOKEN_ERROR_CODE.RENEW_TOKEN_FAILURE);
+                handler.OnRenewTokenResult(new RtcConnection { channelId = "OTHER" }, "replacement",
+                    RENEW_TOKEN_ERROR_CODE.RENEW_TOKEN_SUCCESS);
+                handler.OnRenewTokenResult(current, "replacement", RENEW_TOKEN_ERROR_CODE.RENEW_TOKEN_TOKEN_EXPIRED);
+                Drain();
+                CollectionAssert.AreEqual(new[] { false }, results);
+                pending.SetValue(manager, "next");
+                handler.OnRenewTokenResult(current, "next", RENEW_TOKEN_ERROR_CODE.RENEW_TOKEN_SUCCESS);
+                handler.OnRenewTokenResult(current, "next", RENEW_TOKEN_ERROR_CODE.RENEW_TOKEN_SUCCESS);
+                handler.OnConnectionStateChanged(current, CONNECTION_STATE_TYPE.CONNECTION_STATE_CONNECTED,
+                    CONNECTION_CHANGED_REASON_TYPE.CONNECTION_CHANGED_RENEW_TOKEN);
+                Drain();
+                CollectionAssert.AreEqual(new[] { false, true }, results);
+                Assert.IsTrue(manager.IsInChannel);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void TerminalDisconnectAndExpiryTriggerOneRecoveryPerJoin(bool audioOnly)
+        {
+            var go = new GameObject("RTC disconnect and expiry");
+            try
+            {
+                var manager = go.AddComponent<AgoraManager>();
+                Set(manager, "ChannelName", "CALL");
+                Set(manager, "IsInChannel", true);
+                typeof(AgoraManager).GetField("_audioOnly", PrivateInstance).SetValue(manager, audioOnly);
+                var handler = Handler(manager);
+                var connection = new RtcConnection { channelId = "CALL" };
+                int failures = 0;
+                manager.OnChannelFailed += _ => failures++;
+                handler.OnConnectionStateChanged(connection, CONNECTION_STATE_TYPE.CONNECTION_STATE_DISCONNECTED,
+                    CONNECTION_CHANGED_REASON_TYPE.CONNECTION_CHANGED_LOST);
+                handler.OnRequestToken(connection);
+                handler.OnConnectionStateChanged(connection, CONNECTION_STATE_TYPE.CONNECTION_STATE_FAILED,
+                    CONNECTION_CHANGED_REASON_TYPE.CONNECTION_CHANGED_TOKEN_EXPIRED);
+                handler.OnJoinChannelSuccess(connection, 0);
+                Drain();
+                Assert.AreEqual(1, failures);
+                Assert.IsFalse(manager.IsInChannel);
+                Assert.IsFalse(manager.RenewToken("new-token"));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void MissingNativeAcknowledgementSignalsRetryOnceAndIgnoresLateSuccess()
+        {
+            var go = new GameObject("RTC missing renewal callback");
+            try
+            {
+                var manager = go.AddComponent<AgoraManager>();
+                Set(manager, "ChannelName", "CALL");
+                Set(manager, "IsInChannel", true);
+                var now = Time.realtimeSinceStartupAsDouble;
+                typeof(AgoraManager).GetField("_renewingToken", PrivateInstance).SetValue(manager, "replacement");
+                typeof(AgoraManager).GetField("_renewalDeadline", PrivateInstance).SetValue(manager, now);
+                var results = new System.Collections.Generic.List<bool>();
+                manager.OnTokenRenewalResult += results.Add;
+                var update = typeof(AgoraManager).GetMethod("Update", PrivateInstance);
+                update.Invoke(manager, null);
+                update.Invoke(manager, null);
+                Handler(manager).OnRenewTokenResult(new RtcConnection { channelId = "CALL" }, "replacement",
+                    RENEW_TOKEN_ERROR_CODE.RENEW_TOKEN_SUCCESS);
+                Drain();
+                CollectionAssert.AreEqual(new[] { false }, results);
+                Assert.IsTrue(manager.IsInChannel);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void FailedCaptureMarksOnlyTheAffectedActiveDeviceForRetry()
+        {
+            var go = new GameObject("RTC device failure");
+            try
+            {
+                var manager = go.AddComponent<AgoraManager>();
+                Set(manager, "ChannelName", "CALL");
+                Set(manager, "IsInChannel", true);
+                Set(manager, "MicMuted", false);
+                Set(manager, "VideoEnabled", true);
+                var handler = Handler(manager);
+                var current = new RtcConnection { channelId = "CALL" };
+                handler.OnLocalAudioStateChanged(current, LOCAL_AUDIO_STREAM_STATE.LOCAL_AUDIO_STREAM_STATE_FAILED,
+                    LOCAL_AUDIO_STREAM_REASON.LOCAL_AUDIO_STREAM_REASON_NO_PLAYOUT_DEVICE);
+                handler.OnLocalVideoStateChanged(VIDEO_SOURCE_TYPE.VIDEO_SOURCE_CAMERA_PRIMARY,
+                    LOCAL_VIDEO_STREAM_STATE.LOCAL_VIDEO_STREAM_STATE_FAILED,
+                    LOCAL_VIDEO_STREAM_REASON.LOCAL_VIDEO_STREAM_REASON_CAPTURE_INBACKGROUND);
+                Drain();
+                Assert.IsFalse(manager.MicMuted);
+                Assert.IsTrue(manager.VideoEnabled);
+
+                handler.OnLocalAudioStateChanged(current, LOCAL_AUDIO_STREAM_STATE.LOCAL_AUDIO_STREAM_STATE_FAILED,
+                    LOCAL_AUDIO_STREAM_REASON.LOCAL_AUDIO_STREAM_REASON_DEVICE_BUSY);
+                Drain();
+                Assert.IsTrue(manager.MicUnavailable && manager.MicMuted);
+                Assert.IsTrue(manager.VideoEnabled);
+                handler.OnLocalVideoStateChanged(VIDEO_SOURCE_TYPE.VIDEO_SOURCE_CAMERA_PRIMARY,
+                    LOCAL_VIDEO_STREAM_STATE.LOCAL_VIDEO_STREAM_STATE_FAILED,
+                    LOCAL_VIDEO_STREAM_REASON.LOCAL_VIDEO_STREAM_REASON_DEVICE_DISCONNECTED);
+                Drain();
+                Assert.IsTrue(manager.CameraUnavailable);
+                Assert.IsFalse(manager.VideoEnabled);
+                Assert.IsTrue(manager.IsInChannel);
+                manager.LeaveChannel();
+                Assert.IsFalse(manager.CameraUnavailable || manager.MicUnavailable);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void EarlyRemoteFrameSurvivesJoinAndStopsOnCameraOffOrDeparture()
+        {
+            var go = new GameObject("RTC display lifecycle");
+            try
+            {
+                var manager = go.AddComponent<AgoraManager>();
+                Set(manager, "ChannelName", "CALL");
+                var connection = new RtcConnection { channelId = "CALL", localUid = 5 };
+                var handler = Handler(manager);
+                int ready = 0, off = 0;
+                manager.OnRemoteVideoReady += _ => ready++;
+                manager.OnRemoteVideoUnavailable += _ => off++;
+                handler.OnFirstRemoteVideoFrame(connection, 7, 32, 32, 0);
+                Drain();
+                Assert.IsFalse(manager.IsRemoteVideoReady(7));
+                handler.OnUserJoined(connection, 7, 0);
+                handler.OnJoinChannelSuccess(connection, 0);
+                Drain();
+                Assert.IsTrue(manager.IsRemoteVideoReady(7));
+                Assert.AreEqual(1, ready);
+
+                handler.OnRemoteVideoStateChanged(connection, 7, REMOTE_VIDEO_STATE.REMOTE_VIDEO_STATE_STOPPED, default, 0);
+                handler.OnRemoteVideoStateChanged(connection, 7, REMOTE_VIDEO_STATE.REMOTE_VIDEO_STATE_STARTING, default, 0);
+                Drain();
+                Assert.IsFalse(manager.IsRemoteVideoReady(7));
+                Assert.AreEqual(1, off);
+                handler.OnRemoteVideoStateChanged(connection, 7, REMOTE_VIDEO_STATE.REMOTE_VIDEO_STATE_DECODING, default, 0);
+                handler.OnConnectionStateChanged(connection, CONNECTION_STATE_TYPE.CONNECTION_STATE_RECONNECTING,
+                    CONNECTION_CHANGED_REASON_TYPE.CONNECTION_CHANGED_INTERRUPTED);
+                handler.OnUserOffline(connection, 7, default);
+                handler.OnFirstRemoteVideoFrame(connection, 7, 32, 32, 0);
+                handler.OnUserJoined(connection, 8, 0);
+                Drain();
+                Assert.AreEqual(2, ready);
+                Assert.IsFalse(manager.IsRemoteVideoReady(7));
+                CollectionAssert.AreEquivalent(new uint[] { 8 }, manager.RemoteUids);
+                handler.OnUserJoined(connection, 7, 0);
+                Drain();
+                Assert.IsFalse(manager.IsRemoteVideoReady(7), "A departed user's late frame must not reveal the next call.");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void LocalPreviewWaitsForThePrimaryCamerasFramesAndClearsOnStop()
+        {
+            var go = new GameObject("RTC local preview lifecycle");
+            try
+            {
+                var manager = go.AddComponent<AgoraManager>();
+                Set(manager, "ChannelName", "CALL");
+                Set(manager, "IsInChannel", true);
+                Set(manager, "VideoEnabled", true);
+                var handler = Handler(manager);
+                handler.OnFirstLocalVideoFrame(VIDEO_SOURCE_TYPE.VIDEO_SOURCE_SCREEN_PRIMARY, 32, 32, 0);
+                Drain();
+                Assert.IsFalse(manager.LocalVideoReady);
+                handler.OnFirstLocalVideoFrame(VIDEO_SOURCE_TYPE.VIDEO_SOURCE_CAMERA_PRIMARY, 32, 32, 0);
+                Drain();
+                Assert.IsTrue(manager.LocalVideoReady);
+                handler.OnLocalVideoStateChanged(VIDEO_SOURCE_TYPE.VIDEO_SOURCE_CAMERA_PRIMARY,
+                    LOCAL_VIDEO_STREAM_STATE.LOCAL_VIDEO_STREAM_STATE_STOPPED,
+                    LOCAL_VIDEO_STREAM_REASON.LOCAL_VIDEO_STREAM_REASON_OK);
+                Drain();
+                Assert.IsFalse(manager.LocalVideoReady);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void ReopeningCommunicationPanelRestoresFallbackFromLatestFrameState()
+        {
+            var previous = AgoraManager.Instance;
+            var go = new GameObject("RTC panel state");
+            try
+            {
+                var manager = go.AddComponent<AgoraManager>();
+                typeof(AgoraManager).GetProperty("Instance").SetValue(null, manager);
+                var scene = go.AddComponent<SceneBootstrapper>();
+                var panel = new GameObject("Panel");
+                panel.transform.SetParent(go.transform);
+                var tile = new GameObject("Remote");
+                tile.transform.SetParent(panel.transform);
+                var fallback = new GameObject("VideoFallback");
+                fallback.transform.SetParent(tile.transform);
+                typeof(SceneBootstrapper).GetField("_agoraPanelGo", PrivateInstance).SetValue(scene, panel);
+                var tiles = (System.Collections.Generic.List<(uint, GameObject)>)
+                    typeof(SceneBootstrapper).GetField("_agoraUserTiles", PrivateInstance).GetValue(scene);
+                tiles.Add((7, tile));
+                Set(manager, "ChannelName", "DISPLAY");
+                Set(manager, "IsInChannel", true);
+                var conn = new RtcConnection { channelId = "DISPLAY", localUid = 5 };
+                var handler = Handler(manager);
+                void Reopen()
+                {
+                    panel.SetActive(true);
+                    typeof(SceneBootstrapper).GetMethod("RefreshAllAgoraTileVideos", PrivateInstance).Invoke(scene, null);
+                }
+                panel.SetActive(false);
+                handler.OnUserJoined(conn, 7, 0);
+                handler.OnFirstRemoteVideoFrame(conn, 7, 32, 32, 0);
+                Drain();
+                Reopen();
+                Assert.IsFalse(fallback.activeSelf);
+                panel.SetActive(false);
+                handler.OnRemoteVideoStateChanged(conn, 7, REMOTE_VIDEO_STATE.REMOTE_VIDEO_STATE_STOPPED, default, 0);
+                Drain();
+                Reopen();
+                Assert.IsTrue(fallback.activeSelf);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                typeof(AgoraManager).GetProperty("Instance").SetValue(null, previous);
+            }
         }
 
         [Test]
@@ -280,7 +823,8 @@ namespace Sandplay.Tests
                 Func<bool> Capture() => (Func<bool>)typeof(SceneBootstrapper)
                     .GetMethod("CaptureAgoraRenewalGuard", PrivateInstance).Invoke(scene, null);
                 var guard = Capture(); Assert.IsTrue(guard());
-                Set(backend, "AccessToken", "replacement"); Assert.IsFalse(guard());
+                Set(backend, "AccessToken", "replacement");
+                Assert.IsTrue(guard(), "Refreshing a JWT for the same account must preserve its pending RTC renewal.");
                 guard = Capture(); Set(backend, "UserId", 2); Assert.IsFalse(guard());
                 guard = Capture(); manager.LeaveChannel(); Assert.IsFalse(guard());
                 Set(manager, "ChannelName", "SAME"); Set(manager, "IsInChannel", true);

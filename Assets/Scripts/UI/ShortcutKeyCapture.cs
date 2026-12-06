@@ -4,6 +4,8 @@ using Sandplay.Core;
 
 namespace Sandplay.UI
 {
+    // Focus scopes must see a listening recorder before Escape closes it.
+    [DefaultExecutionOrder(100)]
     public sealed class ShortcutKeyCapture : MonoBehaviour
     {
         private bool registered;

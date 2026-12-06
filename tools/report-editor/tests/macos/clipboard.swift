@@ -21,5 +21,6 @@ case "restore":
 case "text":board.clearContents();board.setString(CommandLine.arguments[2],forType:.string)
 case "image":board.clearContents();let data=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2]));board.setData(data,forType:.png)
 case "read":print(board.string(forType:.string) ?? "")
+case "image-readable":print(board.canReadObject(forClasses:[NSImage.self],options:nil) ? "yes" : "no")
 default:break
 }

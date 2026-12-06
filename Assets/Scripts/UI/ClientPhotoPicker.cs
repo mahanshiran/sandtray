@@ -122,7 +122,11 @@ namespace Sandplay.UI
             {
                 RenderTexture.active = previous;
                 RenderTexture.ReleaseTemporary(target);
-                if (avatar != null) Destroy(avatar);
+                if (avatar != null)
+                {
+                    if (Application.isPlaying) Destroy(avatar);
+                    else DestroyImmediate(avatar);
+                }
             }
         }
 

@@ -28,7 +28,7 @@ namespace Sandplay.Core
             }
         }
 
-        internal const string BaseUrl = "https://api.sandtraypro.com/api";
+        internal static string BaseUrl => AccountRegion.Api;
 
         private const string PrefKeyToken = "backend_access_token";
         private const string PrefKeyRefreshToken = "backend_refresh_token";
@@ -40,7 +40,6 @@ namespace Sandplay.Core
         private const string PrefKeySubscriptionExpires = "backend_subscription_expires";
         private const string PrefKeyManagedTherapist = "backend_managed_therapist";
         private const string PrefKeyManagedExternalContacts = "backend_managed_external_contacts";
-        private const string PrefKeyAccountTypeSelected = "backend_account_type_selected";
 
         // Local identity stays available for offline boards when cloud credentials expire.
         public bool IsLoggedIn => !string.IsNullOrEmpty(AccessToken);
@@ -66,10 +65,12 @@ namespace Sandplay.Core
 
         [Serializable] private class RelayTicketResponse { public string ticket; public int expires_in; }
 
-        public void RequestRelayTicket(string roomCode, Action<string> success, Action<string> failure)
-            => RequestRelayTicketInternal(roomCode, success, failure, true);
+        public void RequestRelayTicket(string roomCode, Action<string> success, Action<string> failure, string clientCodeAccess = null,
+            string hostedSessionId = null)
+            => RequestRelayTicketInternal(roomCode, success, failure, true, clientCodeAccess, hostedSessionId);
 
-        private void RequestRelayTicketInternal(string roomCode, Action<string> success, Action<string> failure, bool allowRefresh)
+        private void RequestRelayTicketInternal(string roomCode, Action<string> success, Action<string> failure,
+            bool allowRefresh, string clientCodeAccess, string hostedSessionId)
         {
             if (!IsLoggedIn || !Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri) || uri.Scheme != "https")
             { failure?.Invoke("Secure sign-in is required for sessions."); return; }
@@ -80,9 +81,11 @@ namespace Sandplay.Core
             if (string.IsNullOrEmpty(roomCode))
             {
                 string organizationId = IsManagedTherapist ? ManagedOrganizationId : ActiveHostingOrganizationId;
-                body = string.IsNullOrEmpty(organizationId)
-                    ? "{\"purpose\":\"host\"}"
-                    : "{\"purpose\":\"host\",\"organization_id\":\"" + EscapeForJson(organizationId) + "\"}";
+                body = "{\"purpose\":\"host\"";
+                if (!string.IsNullOrEmpty(organizationId)) body += ",\"organization_id\":\"" + EscapeForJson(organizationId) + "\"";
+                else if (!string.IsNullOrEmpty(clientCodeAccess)) body += ",\"client_code_access\":\"" + EscapeForJson(clientCodeAccess) + "\"";
+                if (!string.IsNullOrEmpty(hostedSessionId)) body += ",\"hosted_session_id\":\"" + EscapeForJson(hostedSessionId) + "\"";
+                body += "}";
             }
             else body = "{\"purpose\":\"join\",\"room_code\":\"" + EscapeForJson(roomCode) + "\"}";
             StartCoroutine(Post($"{BaseUrl}/auth/relay/ticket/", body, token, json =>
@@ -99,11 +102,13 @@ namespace Sandplay.Core
                 { failure?.Invoke("Account changed. Please connect again."); return; }
                 if (allowRefresh && IsAuthenticationError(error))
                 {
-                    RefreshAccessToken(() => RequestRelayTicketInternal(roomCode, success, failure, false), failure);
+                    RefreshAccessToken(() => RequestRelayTicketInternal(roomCode, success, failure, false, clientCodeAccess, hostedSessionId), failure);
                     return;
                 }
                 if (IsAuthenticationError(error))
                     failure?.Invoke("Session expired. Please sign in again.");
+                else if (!string.IsNullOrEmpty(roomCode) && NetworkBootstrapper.RelayJoinFailureKey(error) != null)
+                    failure?.Invoke(error);
                 else if ((IsOrganizationTherapist || !string.IsNullOrEmpty(ActiveHostingOrganizationId)) &&
                          !string.IsNullOrWhiteSpace(error))
                     failure?.Invoke(error);
@@ -117,7 +122,7 @@ namespace Sandplay.Core
         public string UserName { get; private set; }
         public string UserAvatarUrl { get; private set; }
         public string UserEmail { get; private set; }
-        public string UserType { get; private set; }  // public: normal/psychologist; internal: admin
+        public string UserType { get; private set; }  // psychologist, client, or internal admin
         // Compatibility for cached accounts and older servers during rollout.
         private static string NormalizeAccountType(string value) =>
             value == "therapist_org" ? "psychologist" : value == "organization" ? "normal" : value;
@@ -130,13 +135,32 @@ namespace Sandplay.Core
                 JsonUtility.ToJson(new ClientCredentials { username = username, password = password }), AccessToken,
                 json => success?.Invoke(JsonUtility.FromJson<FriendPerson>(json)), failure));
         }
+
+        [Serializable] internal class ClientAccountLogin
+        {
+            public string username;
+            public bool can_reset_password;
+        }
+
+        [Serializable] private class ClientPasswordReset { public string new_password; }
+
+        internal void FetchClientAccountLogin(int clientUserId, Action<ClientAccountLogin> success, Action<string> failure)
+        {
+            StartCoroutine(Get(ClientAccountLoginUrl(clientUserId), AccessToken,
+                json => success(JsonUtility.FromJson<ClientAccountLogin>(json)), failure));
+        }
+
+        internal void ResetClientAccountPassword(int clientUserId, string password, Action success, Action<string> failure)
+        {
+            var body = JsonUtility.ToJson(new ClientPasswordReset { new_password = password });
+            StartCoroutine(Post(ClientAccountLoginUrl(clientUserId), body, AccessToken, _ => success(), failure));
+        }
+
+        private static string ClientAccountLoginUrl(int userId) => $"{BaseUrl}/auth/clients/accounts/{userId}/login/";
+
         public bool IsTherapistAccount => UserType == "psychologist";
         public bool IsOrganizationTherapist => false;
-        public bool IsUpdatingUserType { get; private set; }
         public bool IsManagedTherapist { get; private set; }
-        public bool AccountTypeSelected { get; private set; }
-        public bool NeedsAccountTypeSelection => IsLoggedIn && !RequiresSignIn &&
-            !AccountTypeSelected && (UserType == "normal" || UserType == "psychologist");
         public bool MustChangePassword { get; private set; }
         public string ManagedOrganizationName { get; private set; }
         public string ManagedOrganizationId { get; private set; }
@@ -154,6 +178,7 @@ namespace Sandplay.Core
         // restricted by the organization's external-contact permission.
         public bool ExternalContactsAllowed => !IsOrganizationTherapist || ManagedAllowExternalContacts;
         private int _userTypeRevision;
+        private bool _legacyTherapistUpgradeInFlight;
         public DateTime? SubscriptionExpiresAt { get; private set; }
         public string AccessSource { get; private set; }
         public event Action OnAccountStatusChanged;
@@ -161,7 +186,7 @@ namespace Sandplay.Core
         public string RevenueCatAppUserId =>
             !string.IsNullOrEmpty(RevenueCatUserId)
                 ? RevenueCatUserId
-                : (UserId > 0 ? $"sandtray_user_{UserId}" : "");
+                : (UserId > 0 && AccountRegion.Current == AccountRegion.HongKong ? $"sandtray_user_{UserId}" : "");
         public const string FeatureAiAnalysis = "ai_analysis";
         public const string FeaturePdfExport = "pdf_export";
         public const string FeatureHostSession = "host_session";
@@ -216,7 +241,6 @@ namespace Sandplay.Core
             UserType = NormalizeAccountType(PlayerPrefs.GetString(PrefKeyUserType, ""));
             IsManagedTherapist = false;
             ManagedAllowExternalContacts = PlayerPrefs.GetInt(PrefKeyManagedExternalContacts, 0) == 1;
-            AccountTypeSelected = PlayerPrefs.GetInt(PrefKeyAccountTypeSelected, 1) == 1;
 
             var expiresStr = PlayerPrefs.GetString(PrefKeySubscriptionExpires, "");
             if (!string.IsNullOrEmpty(expiresStr) && DateTime.TryParse(expiresStr, out DateTime expires))
@@ -238,7 +262,6 @@ namespace Sandplay.Core
             PlayerPrefs.SetString(PrefKeyUserType, UserType ?? "");
             PlayerPrefs.SetInt(PrefKeyManagedTherapist, IsManagedTherapist ? 1 : 0);
             PlayerPrefs.SetInt(PrefKeyManagedExternalContacts, ManagedAllowExternalContacts ? 1 : 0);
-            PlayerPrefs.SetInt(PrefKeyAccountTypeSelected, AccountTypeSelected ? 1 : 0);
             PlayerPrefs.SetString(PrefKeySubscriptionExpires,
                 SubscriptionExpiresAt?.ToString("o") ?? "");
             PlayerPrefs.Save();
@@ -323,7 +346,7 @@ namespace Sandplay.Core
             SubscriptionExpiresAt = null;
             AccessSource = "";
             StoreSubscriptionState = null;
-            IsManagedTherapist = MustChangePassword = AccountTypeSelected = false;
+            IsManagedTherapist = MustChangePassword = false;
             ManagedOrganizationId = ManagedOrganizationName = "";
             ActiveHostingOrganizationId = "";
             ManagedCanCreateClients = ManagedCanCreateSchedules = ManagedCanHostSessions =
@@ -347,7 +370,7 @@ namespace Sandplay.Core
             SubscriptionExpiresAt = null;
             AccessSource = "";
             StoreSubscriptionState = null;
-            IsManagedTherapist = MustChangePassword = AccountTypeSelected = false;
+            IsManagedTherapist = MustChangePassword = false;
             ManagedOrganizationId = ManagedOrganizationName = "";
             ActiveHostingOrganizationId = "";
             ManagedCanCreateClients = ManagedCanCreateSchedules = ManagedCanHostSessions =
@@ -358,12 +381,39 @@ namespace Sandplay.Core
 
         // ── Public API calls ──────────────────────────────────────────────────
 
+        [Serializable] private class RegionResult { public string region; }
+
+        private void ResolveAccountRegion(string login, Action<string> resolved, Action<string> failure)
+        {
+            if (IsLoggedIn) { resolved(AccountRegion.Current); return; }
+            int attempt = _loginAttempt;
+            string digest = AccountRegion.LoginDigest(login);
+            void Select(string region)
+            {
+                if (_loginAttempt != attempt) return;
+                if (region == AccountRegion.HongKong || region == AccountRegion.Hangzhou) resolved(region);
+                else failure?.Invoke("Could not select the account region. Please try again.");
+            }
+            string directory = AccountRegion.ApiFor(AccountRegion.HongKong) + "/auth/account-region/";
+            StartCoroutine(Post(directory, "{\"digest\":\"" + digest + "\"}", null,
+                json => Select(JsonUtility.FromJson<RegionResult>(json)?.region), failure, false));
+        }
+
         public void Login(string email, string password,
             Action<string> onSuccess, Action<string> onError)
         {
             int attempt = ++_loginAttempt;
+            ResolveAccountRegion(email, region =>
+            {
+                if (attempt == _loginAttempt) LoginInRegion(region, email, password, attempt, onSuccess, onError);
+            }, error => { if (attempt == _loginAttempt) onError?.Invoke(error); });
+        }
+
+        private void LoginInRegion(string region, string email, string password, int attempt,
+            Action<string> onSuccess, Action<string> onError)
+        {
             var body = $"{{\"email\":\"{Escape(email)}\",\"password\":\"{Escape(password)}\"}}";
-            StartCoroutine(Post($"{BaseUrl}/auth/login/", body, null, json =>
+            StartCoroutine(Post($"{AccountRegion.ApiFor(region)}/auth/login/", body, null, json =>
             {
                 if (attempt != _loginAttempt) return;
                 var resp = JsonUtility.FromJson<TokenResponse>(json);
@@ -372,58 +422,41 @@ namespace Sandplay.Core
                     onError?.Invoke("Invalid response from server.");
                     return;
                 }
-                if (RequiresSignIn && UserId > 0)
-                {
-                    ReauthenticateSameAccount(resp.access, resp.refresh, attempt, onSuccess, onError);
-                    return;
-                }
-                if (!Sandplay.Data.LocalAccountStorage.SaveBeforeIdentityChange()) { onError?.Invoke("Save your current table before switching accounts."); return; }
-                UserId = 0; // A new credential must never temporarily borrow the old account's local identity.
-                UserName = UserEmail = UserType = "";
-                AccessSource = "";
-                IsManagedTherapist = MustChangePassword = AccountTypeSelected = false;
-                ManagedOrganizationId = ManagedOrganizationName = "";
-                ActiveHostingOrganizationId = "";
-                AccessToken = resp.access;
-                Sandplay.Data.LocalAccountStorage.ObserveIdentity();
-                RefreshToken = resp.refresh ?? "";
-                FetchMe(name =>
-                {
-                    InitializeAccountAccess();
-                    onSuccess?.Invoke(name);
-                }, error =>
-                {
-                    // Leave the transition shield only after an identity is resolved or the failed login is cleared.
-                    if (attempt != _loginAttempt) return;
-                    AccessToken = RefreshToken = ""; UserId = 0; SaveToPrefs();
-                    onError?.Invoke(error);
-                });
+                CompleteEmailLogin(region, resp.access, resp.refresh, attempt, onSuccess, onError);
             }, onError));
         }
 
-        public void Register(string email, string name, string password, string userType, bool marketingEmailConsent,
-            Action<string> onSuccess, Action<string> onError)
+        public void Register(string email, string password, bool marketingEmailConsent,
+            Action<string> onSuccess, Action<string> onError, Action<string> onRegionConflict, string region = null)
         {
-            var body = $"{{\"email\":\"{Escape(email)}\",\"name\":\"{Escape(name)}\"," +
-                       $"\"password\":\"{Escape(password)}\",\"user_type\":\"{Escape(userType)}\"," +
+            // The registration API requires a display name. Use the same generic name as social sign-in.
+            var body = $"{{\"email\":\"{Escape(email)}\",\"name\":\"Sandtray user\"," +
+                       $"\"password\":\"{Escape(password)}\",\"user_type\":\"psychologist\"," +
                        $"\"language\":\"{(Localization.Current == Language.Chinese ? "zh" : "en")}\"," +
                        $"\"marketing_email_consent\":{(marketingEmailConsent ? "true" : "false")}}}";
-            StartCoroutine(Post($"{BaseUrl}/auth/register/", body, null, json =>
+            string signupRegion = region ?? AccountRegion.Current;
+            long responseCode = 0;
+            StartCoroutine(Post($"{AccountRegion.ApiFor(signupRegion)}/auth/register/", body, null, json =>
             {
                 // No tokens until email ownership has been verified.
                 onSuccess?.Invoke(email);
-            }, onError));
+            }, error =>
+            {
+                if (responseCode != 409)
+                {
+                    onError?.Invoke(error);
+                    return;
+                }
+                // Use the existing sign-in directory so the region named in the form matches the login route.
+                ResolveAccountRegion(email,
+                    home => onRegionConflict(home == signupRegion ? null : home),
+                    _ => onRegionConflict(null));
+            }, onHttpStatus: code => responseCode = code));
         }
 
         private void FetchMe(Action<string> onSuccess, Action<string> onError)
         {
             FetchMeInternal(onSuccess, onError, true);
-        }
-
-        public void RefreshAccountState(Action onSuccess, Action<string> onError)
-        {
-            if (!IsLoggedIn) { onError?.Invoke("Please sign in first."); return; }
-            FetchMe(_ => onSuccess?.Invoke(), onError);
         }
 
         /// <summary>Updates the signed-in account, not a device-only preference.</summary>
@@ -439,6 +472,33 @@ namespace Sandplay.Core
 
         public void PersonalProfile(PersonalProfileData data, Action<PersonalProfileData> success, Action<string> failure) =>
             StartCoroutine(PersonalProfileRequest(data, success, failure));
+
+        internal void LoadAccountAvatar(int userId, Action<byte[]> done)
+        {
+            if (!IsLoggedIn || userId <= 0) { done(null); return; }
+            string scope = ProfileImageCache.AccountScope;
+            ProfileImageCache.Shared.Get(scope, "account-avatar:" + userId, complete =>
+            {
+                if (Application.isPlaying) StartCoroutine(AccountAvatarRequest(userId, complete));
+                else complete(null, 30);
+            }, bytes => { if (scope == ProfileImageCache.AccountScope) done(bytes); });
+        }
+
+        private IEnumerator AccountAvatarRequest(int userId, Action<byte[], double> complete)
+        {
+            var current = CaptureCredentialGuard();
+            using var request = UnityWebRequest.Get(BaseUrl + "/auth/avatars/" + userId + "/");
+            request.timeout = 10;
+            request.redirectLimit = 0;
+            request.SetRequestHeader("Authorization", "Bearer " + AccessToken);
+            if (UnityRequestLifetime.IsStopping) yield break;
+            using var lifetime = UnityRequestLifetime.Track(request, this);
+            yield return request.SendWebRequest();
+            if (!current()) { complete(null, 0); yield break; }
+            if (request.result == UnityWebRequest.Result.Success && request.downloadedBytes <= 1024 * 1024)
+                complete(request.downloadHandler.data, ProfileImageCache.Lifetime(request.GetResponseHeader("Cache-Control"), request.GetResponseHeader("Age")));
+            else complete(null, 30);
+        }
 
         private IEnumerator PersonalProfileRequest(PersonalProfileData data, Action<PersonalProfileData> success, Action<string> failure)
         {
@@ -464,7 +524,11 @@ namespace Sandplay.Core
             PersonalProfileData profile = null;
             try { profile = JsonUtility.FromJson<PersonalProfileData>(request.downloadHandler.text); } catch (Exception) { }
             if (profile == null) { failure("Unable to read profile."); yield break; }
-            if (data != null) { UserName = profile.name; UserEmail = profile.email; SaveToPrefs(); }
+            if (data != null)
+            {
+                UserName = profile.name; UserEmail = profile.email; SaveToPrefs();
+                Sandplay.UI.AccountAvatar.RefreshPhotos();
+            }
             success(profile);
         }
 
@@ -501,60 +565,40 @@ namespace Sandplay.Core
             }
         }
 
-        public void UpdateUserType(string userType, Action onSuccess, Action<string> onError)
+        private void UpgradeLegacyPersonalAccount()
         {
-            if (!IsLoggedIn) { onError?.Invoke("Please sign in first."); return; }
-            if ((userType != "normal" && userType != "psychologist") || UserType == "admin")
-            { onError?.Invoke("This account type cannot be changed here."); return; }
-            if (IsUpdatingUserType) { onError?.Invoke("An account update is already in progress."); return; }
-            IsUpdatingUserType = true;
-            int accountId = UserId;
-            StartCoroutine(UpdateUserTypeRequest(userType, accountId, true,
-                () => { IsUpdatingUserType = false; onSuccess?.Invoke(); },
-                error => { IsUpdatingUserType = false; onError?.Invoke(error); }));
+            // Compatibility while either region is still running the previous API.
+            if (!Application.isPlaying || !CanUseCloudSession || UserType != "normal" || _legacyTherapistUpgradeInFlight ||
+                Sandplay.Core.UnityRequestLifetime.IsStopping) return;
+            _legacyTherapistUpgradeInFlight = true;
+            StartCoroutine(UpgradeLegacyPersonalAccountRequest());
         }
 
-        private IEnumerator UpdateUserTypeRequest(string userType, int accountId, bool allowRefresh,
-            Action onSuccess, Action<string> onError)
+        private IEnumerator UpgradeLegacyPersonalAccountRequest()
         {
-            if (!IsLoggedIn || UserId != accountId)
-            { onError?.Invoke("Account changed. Please try again."); yield break; }
-            using (var request = new UnityWebRequest($"{BaseUrl}/auth/me/", "PATCH"))
+            int accountId = UserId;
+            var requestGuard = CaptureCredentialGuard();
+            int requestEpoch = Sandplay.Data.LocalAccountStorage.Epoch;
+            try
             {
-                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(
-                    $"{{\"user_type\":\"{userType}\"}}"));
+                using var request = new UnityWebRequest($"{BaseUrl}/auth/me/", "PATCH");
+                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes("{\"user_type\":\"psychologist\"}"));
                 request.downloadHandler = new DownloadHandlerBuffer();
                 request.SetRequestHeader("Content-Type", "application/json");
                 request.SetRequestHeader("Authorization", "Bearer " + AccessToken);
                 request.timeout = 30;
-                var requestGuard = CaptureCredentialGuard();
-            int requestEpoch = Sandplay.Data.LocalAccountStorage.Epoch;
-                if(Sandplay.Core.UnityRequestLifetime.IsStopping){request.Dispose();yield break;}
-                using var requestLifetime=Sandplay.Core.UnityRequestLifetime.Track(request,this);
+                using var requestLifetime = Sandplay.Core.UnityRequestLifetime.Track(request, this);
                 yield return request.SendWebRequest();
-                if (requestEpoch != Sandplay.Data.LocalAccountStorage.Epoch || !requestGuard()) yield break;
-                if (!IsLoggedIn || UserId != accountId)
-                { onError?.Invoke("Account changed. Please try again."); yield break; }
-                if (request.responseCode == 401 && allowRefresh)
-                {
-                    RefreshAccessToken(() => StartCoroutine(UpdateUserTypeRequest(
-                        userType, accountId, false, onSuccess, onError)), onError);
-                    yield break;
-                }
-                if (request.result != UnityWebRequest.Result.Success)
-                { onError?.Invoke(ExtractError(request.downloadHandler.text, request.responseCode)); yield break; }
+                if (requestEpoch != Sandplay.Data.LocalAccountStorage.Epoch || !requestGuard() || UserType != "normal" ||
+                    request.result != UnityWebRequest.Result.Success) yield break;
                 MeResponse response = null;
                 try { response = JsonUtility.FromJson<MeResponse>(request.downloadHandler.text); }
-                catch (Exception) { /* Report malformed responses without changing local state. */ }
-                if (response == null || response.id != accountId || response.user_type != userType ||
-                    !response.account_type_selected)
-                { onError?.Invoke("Unexpected account response. Please try again."); yield break; }
-                UserType = response.user_type;
-                AccountTypeSelected = response.account_type_selected;
+                catch (ArgumentException) { }
+                if (response == null || response.id != accountId || response.user_type != "psychologist") yield break;
                 _userTypeRevision++;
-                SaveToPrefs();
-                onSuccess?.Invoke();
+                ApplyAccountResponse(response, _userTypeRevision, null);
             }
+            finally { _legacyTherapistUpgradeInFlight = false; }
         }
 
         private void FetchMeInternal(Action<string> onSuccess, Action<string> onError,
@@ -591,8 +635,6 @@ namespace Sandplay.Core
             UserAvatarUrl = me.profile?.avatar_url ?? "";
             UserEmail = me.email;
             MustChangePassword = me.must_change_password;
-            // Ignore account-type metadata from a GET started before the selection PATCH.
-            if (userTypeRevision == _userTypeRevision) AccountTypeSelected = me.account_type_selected;
             IsManagedTherapist = false;
             ManagedOrganizationId = me.managed_therapist?.organization_id ?? "";
             ManagedOrganizationName = me.managed_therapist?.organization_name ?? "";
@@ -602,7 +644,7 @@ namespace Sandplay.Core
             ManagedCanCreateReports = me.managed_therapist?.can_create_reports ?? false;
             ManagedCanInviteClients = me.managed_therapist?.can_invite_clients ?? false;
             ManagedAllowExternalContacts = me.managed_therapist?.allow_external_contacts ?? false;
-            // A launch-time GET may finish after the Settings PATCH.
+            // A profile GET started before a legacy upgrade can still carry the old role.
             if (userTypeRevision == _userTypeRevision) UserType = NormalizeAccountType(me.user_type);
 
             // Parse subscription expiration if present
@@ -621,6 +663,7 @@ namespace Sandplay.Core
             SaveToPrefs();
             RevenueCatManager.Instance?.IdentifyUser(RevenueCatAppUserId);
             OnAccountStatusChanged?.Invoke();
+            UpgradeLegacyPersonalAccount();
             onSuccess?.Invoke(UserName);
         }
 
@@ -833,30 +876,18 @@ namespace Sandplay.Core
         public void FetchAgoraToken(string channelName, string rtcGrant,
             Action<string, string> onSuccess, Action<string> onError)
         {
-            FetchAgoraTokenInternal(channelName, rtcGrant, onSuccess, onError, true);
+            FetchAgoraCredentials(channelName, rtcGrant, (token, app, _) => onSuccess?.Invoke(token, app), onError);
         }
 
-        private void FetchAgoraTokenInternal(string channelName, string rtcGrant,
-            Action<string, string> onSuccess, Action<string> onError, bool allowRefresh)
+        public void FetchAgoraCredentials(string channelName, string rtcGrant,
+            Action<string, string, int> onSuccess, Action<string> onError)
         {
             if (!IsLoggedIn) { onError?.Invoke("Not logged in"); return; }
-
             var current = CaptureAccountGuard();
             Action<string> Guard(Action<string> callback) => GuardAgoraTokenResponse(current, callback, onError);
             var body = $"{{\"channel_name\":\"{Escape(channelName)}\",\"rtc_grant\":\"{Escape(rtcGrant)}\"}}";
             StartCoroutine(Post($"{BaseUrl}/boards/agora-token/", body, AccessToken,
-                Guard(json => CompleteAgoraTokenResponse(json, onSuccess, onError)),
-                Guard(error =>
-                {
-                    if (allowRefresh && IsAuthenticationError(error))
-                    {
-                        RefreshAccessToken(
-                            () => FetchAgoraTokenInternal(channelName, rtcGrant, onSuccess, onError, false),
-                            onError);
-                        return;
-                    }
-                    onError?.Invoke(error);
-                }), allowTokenRefresh: true));
+                Guard(json => CompleteAgoraTokenResponse(json, onSuccess, onError)), Guard(onError)));
         }
 
         private static Action<string> GuardAgoraTokenResponse(Func<bool> current,
@@ -865,11 +896,11 @@ namespace Sandplay.Core
             return response =>
             {
                 if (!current()) { onError?.Invoke("Account changed. Please connect again."); return; }
-                callback(response);
+                callback?.Invoke(response);
             };
         }
 
-        private static void CompleteAgoraTokenResponse(string json, Action<string, string> onSuccess,
+        private static void CompleteAgoraTokenResponse(string json, Action<string, string, int> onSuccess,
             Action<string> onError)
         {
             AgoraTokenResponse response;
@@ -884,7 +915,8 @@ namespace Sandplay.Core
                 onError?.Invoke("Invalid token response from server.");
                 return;
             }
-            onSuccess?.Invoke(response.token, response.app_id);
+            // Earlier servers issued a fixed 120-second token and only returned a UTC timestamp.
+            onSuccess?.Invoke(response.token, response.app_id, response.expires_in > 0 ? response.expires_in : 120);
         }
 
         private sealed class RefreshWaiter
@@ -960,31 +992,37 @@ namespace Sandplay.Core
             else complete("Session service unavailable. Please try again.");
         }
 
-        private void ReauthenticateSameAccount(string access, string refresh, int attempt,
+        private void CompleteEmailLogin(string region, string access, string refresh, int attempt,
             Action<string> success, Action<string> error)
         {
-            int expectedUser = UserId;
+            int expectedUser = RequiresSignIn ? UserId : 0;
             var current = CaptureCredentialGuard();
             // Verify the replacement identity before publishing new credentials. A
             // temporary UserId=0 would invalidate the existing board workspace.
-            StartCoroutine(Get($"{BaseUrl}/auth/me/", access, json =>
+            StartCoroutine(Get($"{AccountRegion.ApiFor(region)}/auth/me/", access, json =>
             {
                 if (attempt != _loginAttempt || !current()) return;
                 MeResponse me;
                 try { me = JsonUtility.FromJson<MeResponse>(json); }
                 catch (Exception) { error?.Invoke("Invalid account response. Please retry."); return; }
-                if (!CanResumeCloudIdentity(expectedUser, me?.id ?? 0))
+                if (me == null || me.id <= 0) { error?.Invoke("Invalid account response. Please retry."); return; }
+                if (expectedUser > 0 && (region != AccountRegion.Current || !CanResumeCloudIdentity(expectedUser, me.id)))
                 {
                     error?.Invoke(Localization.Current == Language.Chinese
                         ? "请使用原账户重新登录。切换账户请先退出登录。"
                         : "Please sign in with the original account. To switch accounts, sign out first.");
                     return;
                 }
+                if (expectedUser == 0 && !AccountRegion.ActivateAfterAuthentication(region))
+                {
+                    error?.Invoke("Save your current table before switching accounts.");
+                    return;
+                }
                 AccessToken = access; RefreshToken = refresh ?? "";
                 _rejectedCredentials = null;
                 ApplyAccountResponse(me, _userTypeRevision, name =>
                 { InitializeAccountAccess(); success?.Invoke(name); });
-            }, message => { if (attempt == _loginAttempt && current()) error?.Invoke(message); }));
+            }, message => { if (attempt == _loginAttempt && current()) error?.Invoke(message); }, false));
         }
 
         internal static bool CanResumeCloudIdentity(int expected, int actual) => expected > 0 && expected == actual;
@@ -1008,6 +1046,8 @@ namespace Sandplay.Core
 
         private const int DefaultRequestTimeoutSeconds = 30;
         private const int UploadRequestTimeoutSeconds = 180;
+        // A 401 can be followed by token refresh and one retry of the upload.
+        internal const int ScheduledTestUploadWatchdogSeconds = 2 * UploadRequestTimeoutSeconds + 15;
         private const int AiRequestTimeoutSeconds = 200;
 
         private static void ApplyRequestTimeout(UnityWebRequest request, string url, bool isUpload = false)
@@ -1018,6 +1058,9 @@ namespace Sandplay.Core
                 timeout = AiRequestTimeoutSeconds;
             else if (url.Contains("/auth/schedules/tests/") && url.EndsWith("/attempt/", StringComparison.Ordinal))
                 timeout = UploadRequestTimeoutSeconds; // Full saved tables can be several megabytes.
+            else if (url.EndsWith("/boards/agora-token/", StringComparison.Ordinal) ||
+                     url.EndsWith("/voice/", StringComparison.Ordinal))
+                timeout = 8;
             else if (url.Contains("/auth/relay/ticket/") || url.Contains("/auth/token/refresh/"))
                 timeout = 4;
             else if (url.EndsWith("/auth/access/local-leases/", StringComparison.Ordinal) ||
@@ -1176,7 +1219,14 @@ namespace Sandplay.Core
 
         private static string RequestFailure(UnityWebRequest request)
         {
-            if (request.responseCode > 0) return ExtractError(request.downloadHandler.text, request.responseCode);
+            if (request.responseCode > 0)
+            {
+                string body = request.downloadHandler.text;
+                if (request.responseCode == 400 && request.method == "POST" &&
+                    request.url.EndsWith("/cloud/v1/personal-clients/", StringComparison.Ordinal))
+                    return ClientSyncValidationError(body) ?? ExtractError(body, request.responseCode);
+                return ExtractError(body, request.responseCode);
+            }
             string error = request.error ?? "";
             bool zh = Localization.Current == Language.Chinese;
             if (error.IndexOf("certificate", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -1188,6 +1238,28 @@ namespace Sandplay.Core
                 error.IndexOf("timeout", StringComparison.OrdinalIgnoreCase) >= 0)
                 return zh ? "请求超时，尚未收到服务器响应，请重试。" : "The request timed out before a server response arrived. Please retry.";
             return zh ? "无法连接服务器，请检查网络连接后重试。" : "Could not connect to the server. Check your connection and retry.";
+        }
+
+        private static string ClientSyncValidationError(string body)
+        {
+            if (string.IsNullOrEmpty(body)) return null;
+            try
+            {
+                if (!(Newtonsoft.Json.Linq.JToken.Parse(body) is Newtonsoft.Json.Linq.JObject fields)) return null;
+                // A validation error may echo a rejected value. Use app copy for these private profile fields.
+                if (fields["Name"] != null) return Localization.Get("clients.invalid_receiver_name");
+                if (fields["Email"] != null) return Localization.Get("clients.invalid_receiver_email");
+                if (fields["Phone"] != null) return Localization.Get("clients.invalid_receiver_phone");
+                if (fields["Relationship"] != null) return Localization.Get("clients.invalid_receiver_relationship");
+                if (fields["ReportReceiver"] != null || fields["ClientSelf"] != null || fields["IncludeClient"] != null)
+                    return FriendsClient.Text("Check the client's report recipient settings.", "请检查来访者的报告接收人设置。");
+                if (fields["record_json"] != null)
+                    return FriendsClient.Text("The server rejected the client profile data.", "服务器拒绝了来访者资料。");
+                if (fields["photo_base64"] != null)
+                    return FriendsClient.Text("The server rejected the client photo.", "服务器拒绝了来访者照片。");
+            }
+            catch (Newtonsoft.Json.JsonException) { }
+            return null;
         }
 
         private static string ExtractError(string body, long code)
@@ -1211,7 +1283,7 @@ namespace Sandplay.Core
                         "marketing_email_consent", "new_password", "current_password", "action", "device_id",
                         "operation_id", "capability", "lease_id", "receipt", "therapist_code", "id",
                         "client_code", "organization_id", "organization_client_id", "starts_at",
-                        "utc_offset_minutes", "nonce", "room" })
+                        "utc_offset_minutes", "nonce", "room", "room_code" })
                     {
                         var message = ApiErrorText(fields[field]);
                         if (string.IsNullOrEmpty(message)) continue;
@@ -1697,7 +1769,6 @@ namespace Sandplay.Core
             public SubscriptionState subscriptionState;
             public string subscriptionExpireDate;  // ISO 8601 datetime string or null
             public bool must_change_password;
-            public bool account_type_selected;
             public ManagedTherapistResponse managed_therapist;
         }
         [Serializable] private class ManagedTherapistResponse
@@ -1723,7 +1794,7 @@ namespace Sandplay.Core
             public string model;
             public int tokens_used;
         }
-        [Serializable] private class AgoraTokenResponse { public string token; public string app_id; public int expires_at; }
+        [Serializable] private class AgoraTokenResponse { public string token; public string app_id; public int expires_at, expires_in; }
     }
 
     // ── Coroutine Result Classes ──────────────────────────────────────────────

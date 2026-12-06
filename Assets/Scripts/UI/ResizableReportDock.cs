@@ -24,6 +24,7 @@ namespace Sandplay.UI
         private Vector2 lastScreenSize;
         private readonly Vector3[] corners=new Vector3[4];
         public float ReportFraction => reportFraction;
+        public UnityEngine.Camera SceneCamera => sceneCamera;
 
         public void Initialize(RectTransform availableSurface, RectTransform reportCard, UnityEngine.Camera camera, float fraction,
             float topFraction=.92f,float resetFraction=DefaultReportFraction,float minimumWidth=280f,float resetWidth=0f,

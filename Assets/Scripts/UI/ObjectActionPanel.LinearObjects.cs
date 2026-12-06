@@ -155,11 +155,10 @@ namespace Sandplay.UI
                 var button=go.GetComponent<Button>();button.onClick.AddListener(()=>EditLinearEnd(index));
                 _linearButtons[i]=button;_linearLabels[i]=Text(go.transform,"Label",0,0,58,46);
             }
-            var input=new GameObject("SectionCount",typeof(RectTransform),typeof(Image),typeof(TMP_InputField));input.transform.SetParent(root.transform,false);
+            var input=new GameObject("SectionCount",typeof(RectTransform),typeof(Image));input.transform.SetParent(root.transform,false);
             var ir=(RectTransform)input.transform;ir.anchorMin=ir.anchorMax=Vector2.zero;ir.pivot=Vector2.zero;ir.anchoredPosition=new Vector2(126,4);ir.sizeDelta=new Vector2(58,46);
             input.GetComponent<Image>().color=new Color(.10f,.16f,.20f);
-            _linearCount=input.GetComponent<TMP_InputField>();_linearCount.textViewport=ir;
-            _linearCount.textComponent=(TextMeshProUGUI)Text(input.transform,"Count",4,0,50,46);
+            _linearCount=RuntimeTextInput.Add(ir,ir,Text(input.transform,"Count",4,0,50,46));
             _linearCount.contentType=TMP_InputField.ContentType.IntegerNumber;_linearCount.characterLimit=3;
             _linearCount.onSelect.AddListener(_ => _linearEditingTarget=_target);
             _linearCount.onEndEdit.AddListener(value=>

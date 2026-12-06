@@ -1,8 +1,10 @@
 using System;
 using System.Collections;
 using Sandplay.Data;
+using Sandplay.UI;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 namespace Sandplay.Core
 {
     public partial class SceneBootstrapper
@@ -15,12 +17,15 @@ namespace Sandplay.Core
             var dialog=_clientDialog;
             var status=ClientText(card,"",15,.04f,.70f,.92f,.14f,HomeMuted);
             var list=ClientScroll(card,"CloudRecords",.03f,.12f,.94f,.56f);
+            MobileListGestures gestures = null;
+            string nextCursor = null;
             bool busy=false;
             bool Current()=>dialog!=null && _clientDialog==dialog && backend.IsLoggedIn && backend.UserId==user && backend.AccessToken==token;
             void Error(string error) { if(Current()) {busy=false; status.text=error;} }
             void Restore(CloudRecordInfo record)
             {
                 if(busy || !Current()) return; busy=true;
+                gestures.HasMore = false;
                 backend.CloudRequest<CloudRecordDetail>("records/"+record.id+"/",null,detail=>
                 {
                     if(!Current()) return;
@@ -56,6 +61,7 @@ namespace Sandplay.Core
             void ManageRecord(CloudRecordInfo record)
             {
                 if(!Current() || busy) return;
+                gestures.HasMore = false;
                 ClearClientChildren(list);
                 status.text=Localization.Get(record.deleted ? "cloud.purge_notice" : "cloud.trash_notice");
                 var row=ClientRow(list,"ManageBackup",160);
@@ -72,13 +78,21 @@ namespace Sandplay.Core
                     ()=>Change(record.deleted ? "purge" : "delete"));
                 if(record.deleted) ClientButton(row,"cloud.untrash",.52f,.08f,.45f,.36f,()=>Change("restore"));
             }
-            void ListCloud(string after=null)
+            void ListCloud(string after=null, bool append = false)
             {
                 if(!Current() || busy) return; busy=true;
                 status.text=Localization.Get("access.loading");
                 backend.CloudRequest<CloudRecordPage>("records/"+(string.IsNullOrEmpty(after)?"":"?after="+Uri.EscapeDataString(after)),null,page=>
                 {
-                    if(!Current()) return; busy=false; ClearClientChildren(list);
+                    if(!Current()) return;
+                    busy=false;
+                    if (!append)
+                    {
+                        ClearClientChildren(list);
+                        list.parent.GetComponent<ScrollRect>().verticalNormalizedPosition = 1;
+                    }
+                    nextCursor = page.next;
+                    gestures.HasMore = !string.IsNullOrEmpty(nextCursor) && nextCursor != after;
                     status.text=Localization.Get("cloud.library_notice");
                     foreach(var record in page.items ?? new CloudRecordInfo[0])
                     {
@@ -87,12 +101,13 @@ namespace Sandplay.Core
                         if(record.kind=="table") ClientButton(row,"cloud.restore_copy",.03f,.08f,.46f,.36f,()=>Restore(record));
                         ClientButton(row,"cloud.manage",.52f,.08f,.45f,.36f,()=>ManageRecord(record));
                     }
-                    if(!string.IsNullOrEmpty(page.next)) ClientButton(ClientRow(list,"More",60),"cloud.next",.03f,.1f,.94f,.8f,()=>ListCloud(page.next));
+                    if(!gestures.IsMobile && gestures.HasMore) ClientButton(ClientRow(list,"More",60),"cloud.next",.03f,.1f,.94f,.8f,()=>ListCloud(page.next));
                 },Error);
             }
             void ChooseLocal()
             {
                 if(!Current() || busy) return;
+                gestures.HasMore = false;
                 ClearClientChildren(list); status.text=Localization.Get("cloud.select_notice");
                 foreach(var entry in SessionManager.Instance.GetSavedSessions(true))
                 {
@@ -147,8 +162,15 @@ namespace Sandplay.Core
                     });
                 }
             }
-            ClientButton(card,"cloud.backup",.03f,.025f,.46f,.07f,ChooseLocal);
-            ClientButton(card,"cloud.refresh",.51f,.025f,.46f,.07f,()=>ListCloud());
+            var backup = ClientButton(card,"cloud.backup",.03f,.025f,.46f,.07f,ChooseLocal);
+            var refresh = ClientButton(card,"cloud.refresh",.51f,.025f,.46f,.07f,()=>ListCloud());
+            gestures = UseMobileList(list, () => ListCloud(), () => ListCloud(nextCursor, append: true), mobile =>
+            {
+                refresh.gameObject.SetActive(!mobile);
+                ((RectTransform)backup.transform).anchorMax = new Vector2(mobile ? .97f : .49f, .095f);
+                var more = list.Find("More");
+                if (more != null) more.gameObject.SetActive(!mobile);
+            });
             if(Current()) ListCloud(); else status.text=Localization.Get("access.signin");
             StartCoroutine(Watch());
             IEnumerator Watch()

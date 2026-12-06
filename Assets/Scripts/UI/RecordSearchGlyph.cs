@@ -6,7 +6,7 @@ namespace Sandplay.UI
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed class RecordSearchGlyph : MaskableGraphic
     {
-        public enum Kind { DocumentSearch, Document, Search, Filters, Back, Info, Close, Grid, Person, History, More, Archive, ChevronLeft, Check, Refresh }
+        public enum Kind { DocumentSearch, Document, Search, Filters, Back, Info, Close, Grid, Person, History, More, Archive, ChevronLeft, Check, Refresh, Tray, Eye, EyeOff, Chat, Compose, Send }
         public Kind Icon;
         public static void StyleBackButton(Button button, Color tint)
         {
@@ -38,6 +38,61 @@ namespace Sandplay.UI
             {
                 for(int i=0;i<32;i++) { float a=i*Mathf.PI/16,b=(i+1)*Mathf.PI/16;
                     Line(x+Mathf.Cos(a)*radius,y+Mathf.Sin(a)*radius,x+Mathf.Cos(b)*radius,y+Mathf.Sin(b)*radius); }
+            }
+            if (Icon == Kind.Send)
+            {
+                Line(-.41f, .32f, .40f, 0);
+                Line(.40f, 0, -.41f, -.32f);
+                Line(-.41f, -.32f, -.25f, 0);
+                Line(-.25f, 0, -.41f, .32f);
+                Line(-.25f, 0, .40f, 0);
+                return;
+            }
+            if (Icon == Kind.Compose)
+            {
+                Line(.06f, .34f, -.34f, .34f);
+                Line(-.34f, .34f, -.34f, -.35f);
+                Line(-.34f, -.35f, .34f, -.35f);
+                Line(.34f, -.35f, .34f, .03f);
+                Line(-.08f, -.07f, .31f, .42f);
+                Line(.31f, .42f, .46f, .30f);
+                Line(.46f, .30f, .07f, -.18f);
+                Line(.07f, -.18f, -.13f, -.23f);
+                Line(-.13f, -.23f, -.08f, -.07f);
+                return;
+            }
+            if (Icon == Kind.Chat)
+            {
+                Line(-.41f, -.22f, -.41f, .31f);
+                Line(-.41f, .31f, .41f, .31f);
+                Line(.41f, .31f, .41f, -.22f);
+                Line(.41f, -.22f, -.12f, -.22f);
+                Line(-.12f, -.22f, -.31f, -.4f);
+                Line(-.31f, -.4f, -.31f, -.22f);
+                Line(-.31f, -.22f, -.41f, -.22f);
+                return;
+            }
+            if (Icon == Kind.Eye || Icon == Kind.EyeOff)
+            {
+                for (int i = 0; i < 12; i++)
+                {
+                    float start = i / 12f, end = (i + 1) / 12f;
+                    float x = Mathf.Lerp(-.43f, .43f, start), u = Mathf.Lerp(-.43f, .43f, end);
+                    float y = Mathf.Sin(Mathf.PI * start) * .24f, v = Mathf.Sin(Mathf.PI * end) * .24f;
+                    Line(x, y, u, v);
+                    Line(x, -y, u, -v);
+                }
+                Ring(0, 0, .095f);
+                if (Icon == Kind.EyeOff) Line(-.39f, .32f, .39f, -.32f);
+                return;
+            }
+            if (Icon == Kind.Tray)
+            {
+                Line(-.47f, -.10f, -.29f, .24f); Line(-.29f, .24f, .29f, .24f);
+                Line(.29f, .24f, .47f, -.10f); Line(.47f, -.10f, .47f, -.27f);
+                Line(.47f, -.27f, -.47f, -.27f); Line(-.47f, -.27f, -.47f, -.10f);
+                Line(-.47f, -.10f, .47f, -.10f);
+                return;
             }
             if(Icon==Kind.Refresh)
             {

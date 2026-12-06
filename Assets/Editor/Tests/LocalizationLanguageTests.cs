@@ -31,6 +31,22 @@ namespace Sandplay.Tests
             typeof(Localization).GetField("_initialized",Static).SetValue(null,initialized);
         }
         private static string Placeholders(string s) => string.Join(",",Regex.Matches(s,@"\{\d+(?::[^}]+)?\}").Cast<Match>().Select(m=>m.Value).OrderBy(v=>v));
+
+        [Test]
+        public void SessionRecoveryStringsUseTheSelectedLanguage()
+        {
+            var translations = Resources.Load<TextAsset>("Localization/EntryWorkspace").text.Split('\n')
+                .Where(line => line.StartsWith("recovery.", StringComparison.Ordinal))
+                .Select(line => line.TrimEnd('\r').Split('|')).ToArray();
+            Assert.That(translations.Select(row => row[0]), Does.Contain("recovery.end"));
+            foreach (var language in Localization.SupportedLanguages)
+            {
+                Localization.SetLanguage(language);
+                foreach (var row in translations)
+                    Assert.That(Localization.Get(row[0]), Is.EqualTo(row[(int)language + 1]), $"{language}: {row[0]}");
+            }
+        }
+
         [Test]
         public void AllFiveLanguages_CoverEveryEnglishKeyAndPreserveFormats()
         {
@@ -45,6 +61,31 @@ namespace Sandplay.Tests
                     Assert.DoesNotThrow(()=>string.Format(table[pair.Key],12.5,2,3),language+" "+pair.Key);
                 }
             }
+        }
+        [Test]
+        public void ReportTemplateUsesTheSelectedLanguage()
+        {
+            var reportWords = new[]
+            {
+                "Observed events", "观察记录", "Hechos observados", "Eventos observados",
+                "Faits observés", "Beobachtungen", "観察した出来事", "Pozorované události",
+            };
+            foreach (var language in Localization.SupportedLanguages)
+            {
+                Localization.SetLanguage(language);
+                var headings = Sandplay.Data.RichReportDocument.LocalizedTemplateHeadings();
+                Assert.That(headings.Select(heading => heading.key),
+                    Is.EqualTo(new[] { "report.observations", "report.client_voice", "report.next_steps" }));
+                Assert.AreEqual(reportWords[(int)language], headings[0].title);
+                var html = System.Net.WebUtility.HtmlDecode(Sandplay.Data.RichReportDocument.PublicHtml(null));
+                foreach (var heading in headings)
+                {
+                    Assert.That(heading.translations, Does.Contain(heading.title));
+                    StringAssert.Contains($"<h2 data-report-section=\"{heading.key}\">{heading.title}</h2>", html);
+                }
+                Assert.AreNotEqual("report.snip", Localization.Get("report.snip"));
+            }
+            Assert.IsNotNull(Resources.Load<Texture2D>("UI/report-snip"));
         }
         [Test]
         public void TranslationResource_HasValidColumnsAndUniqueKeys()
@@ -101,6 +142,27 @@ namespace Sandplay.Tests
             Assert.IsTrue(SceneBootstrapper.CatalogMatchesSearch(new Sandplay.Objects.NetworkCatalogItem
                 { display_name = "Tree", category = "nature" }, "příroda"));
         }
+        [Test]
+        public void ChineseCatalogLocalizesEveryBundledObjectAndKeepsOriginalNamesSearchable()
+        {
+            var items = Sandplay.Objects.SmartLinearCatalog.WithDefaults(Sandplay.Objects.BundledCatalog.Items);
+            Localization.SetLanguage(Language.Chinese);
+            foreach (var item in items)
+            {
+                string localized = Localization.CatalogObjectName(item.id, item.display_name);
+                Assert.That(localized, Does.Match(@"[\u3400-\u9fff]"), item.display_name);
+                Assert.IsTrue(SceneBootstrapper.CatalogMatchesSearch(item, localized), item.display_name);
+                Assert.IsTrue(SceneBootstrapper.CatalogMatchesSearch(item, item.display_name), item.display_name);
+            }
+            foreach (var category in items.Select(item => item.category).Distinct().Concat(new[] { "custom", "general" }))
+                Assert.That(SceneBootstrapper.CatalogCategoryLabel(category), Does.Match(@"[\u3400-\u9fff]"), category);
+
+            Assert.AreEqual("My uploaded object", Localization.CatalogObjectName("custom-id", "My uploaded object"));
+            Localization.SetLanguage(Language.English);
+            foreach (var item in items)
+                Assert.AreEqual(item.display_name, Localization.CatalogObjectName(item.id, item.display_name));
+        }
+
         [Test]
         public void CzechResource_CoversLegacyKeysAndHasUniqueValidRows()
         {

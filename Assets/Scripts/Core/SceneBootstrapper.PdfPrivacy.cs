@@ -11,9 +11,15 @@ namespace Sandplay.Core
         private void ShowPrivatePdfReview(AnalysisReport report, Action<string, bool, bool> confirm)
         {
             var current = CaptureSavedReportGuard(report);
-            string fingerprint = ReportSharingText.Fingerprint(report);
             var box = ClientDialog(Localization.Get("reports.review_title"), 760, 720);
             var dialog = _clientDialog;
+            BuildPrivatePdfReview(box, report, () => box != null && _clientDialog == dialog && current(), CloseClientDialog, confirm);
+        }
+
+        private void BuildPrivatePdfReview(Transform box, AnalysisReport report, Func<bool> current, Action close,
+            Action<string, bool, bool> confirm)
+        {
+            string fingerprint = ReportSharingText.Fingerprint(report);
             float previewBottom=ReportSharingText.HasAI(report)?.21f:.13f;
             var preview = ClientInput(box, "", "", .04f, previewBottom, .92f, .85f-previewBottom, 0);
             preview.name = "PdfRecipientPreview"; StyleReportInput(preview);
@@ -39,8 +45,8 @@ namespace Sandplay.Core
                     formattedPreview.Initialize(area,
                         new Sandplay.UI.RichReportEditor.Document {
                             html=RichReportDocument.ExportHtml(report,notes),readOnly=true,light=true },
-                        ()=>box!=null&&_clientDialog==dialog&&current(),null,null,
-                        message=>{if(box!=null&&_clientDialog==dialog)approve.interactable=false;});
+                        ()=>box!=null&&current(),null,null,
+                        message=>{if(box!=null&&current())approve.interactable=false;});
                 }
                 if (approve != null) approve.interactable = !string.IsNullOrWhiteSpace(preview.text);
                 if (aiButton != null) aiButton.GetComponentInChildren<TMP_Text>().text = Localization.Get(ai ? "sharing.ai_included" : "sharing.ai_excluded");
@@ -51,12 +57,12 @@ namespace Sandplay.Core
                 aiButton = ClientButton(box, "sharing.ai_excluded", .04f, .115f, .92f, .075f, () => { ai = !ai; Refresh(); });
                 preview.GetComponent<RectTransform>().anchorMin=new Vector2(.04f,.21f);
             }
-            ClientButton(box, "dialog.cancel", .04f, .025f, .30f, .075f, CloseClientDialog);
+            ClientButton(box, "dialog.cancel", .04f, .025f, .30f, .075f, close);
             approve = ClientButton(box, "reports.review_confirm", .37f, .025f, .59f, .075f, () =>
             {
-                if (submitted || box == null || _clientDialog != dialog || !current() || ReportSharingText.Fingerprint(report) != fingerprint || string.IsNullOrWhiteSpace(preview.text)) return;
+                if (submitted || box == null || !current() || ReportSharingText.Fingerprint(report) != fingerprint || string.IsNullOrWhiteSpace(preview.text)) return;
                 submitted = true;
-                string text = preview.text; CloseClientDialog(); confirm(text, ai, notes);
+                string text = preview.text; close(); confirm(text, ai, notes);
             }, true);
             Refresh();
         }

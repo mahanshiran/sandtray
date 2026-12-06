@@ -55,7 +55,7 @@ namespace Sandplay.UI
 
 #if UNITY_IOS && !UNITY_EDITOR
         [System.Runtime.InteropServices.DllImport("__Internal")]
-        private static extern void _SandplayQR_Start(string callbackObject, string callbackMethod);
+        private static extern void _SandplayQR_Start(string callbackObject, string callbackMethod, int chinese);
 
         [System.Runtime.InteropServices.DllImport("__Internal")]
         private static extern void _SandplayQR_Stop();
@@ -67,7 +67,7 @@ namespace Sandplay.UI
             // On iOS device, use the native AVFoundation scanner. We keep this
             // GameObject alive (invisible) so UnitySendMessage can reach us.
             gameObject.name = "SandplayQRScanner_" + GetInstanceID();
-            _SandplayQR_Start(gameObject.name, nameof(_OnNativeQRResult));
+            _SandplayQR_Start(gameObject.name, nameof(_OnNativeQRResult), Localization.Current == Language.Chinese ? 1 : 0);
             return;
 #else
             BuildOverlayUI();
@@ -85,7 +85,7 @@ namespace Sandplay.UI
 
             // Black background (visible before camera starts)
             var bg = gameObject.AddComponent<Image>();
-            bg.color = Color.black;
+            bg.color = new Color32(16, 25, 28, 255);
 
             // Camera preview - full screen, will be scaled to cover
             var previewGo = new GameObject("CameraPreview");
@@ -129,7 +129,7 @@ namespace Sandplay.UI
             // Corner brackets on the viewfinder
             float bracketLen = 0.18f;
             float bracketThick = 3f;
-            Color bracketColor = new Color(0.3f, 0.8f, 1f);
+            Color bracketColor = Color.white;
             CreateBracket(vfGo.transform, bracketColor, bracketThick, vfSide,
                 true, 0, 1, bracketLen);       // top-left H
             CreateBracket(vfGo.transform, bracketColor, bracketThick, vfSide,
@@ -216,7 +216,36 @@ namespace Sandplay.UI
             cancelLblRT.offsetMin = Vector2.zero;
             cancelLblRT.offsetMax = Vector2.zero;
 
-            // Start camera
+            titleGo.transform.SetParent(controls.transform, false);
+            WorkspaceLayout.Top(titleRT, 0, 1, 4, 48, 60, 16);
+            titleTxt.alignment = TextAnchor.MiddleLeft;
+            titleTxt.fontSize = 19;
+            WorkspaceLayout.Top(cancelRT, 0, 0, 4, 48, 5, -53);
+            cancelImg.color = Color.clear;
+
+            var manual = new GameObject("ManualRoomCode", typeof(RectTransform), typeof(Image), typeof(Button));
+            manual.transform.SetParent(controls.transform, false);
+            var manualRect = (RectTransform)manual.transform;
+            manualRect.anchorMin = Vector2.zero;
+            manualRect.anchorMax = Vector2.right;
+            manualRect.offsetMin = new Vector2(24, 16);
+            manualRect.offsetMax = new Vector2(-24, 64);
+            var manualSurface = manual.GetComponent<Image>();
+            manualSurface.color = new Color32(24, 40, 44, 255);
+            manualSurface.sprite = LoginScreen.GetRoundedFillSprite();
+            manualSurface.type = Image.Type.Sliced;
+            manual.GetComponent<Button>().onClick.AddListener(Close);
+            var manualLabel = new GameObject("Label", typeof(RectTransform), typeof(Text));
+            manualLabel.transform.SetParent(manual.transform, false);
+            WorkspaceLayout.Body(manualLabel.transform, 0, 1, 0);
+            var manualText = manualLabel.GetComponent<Text>();
+            manualText.font = font;
+            manualText.fontSize = 17;
+            manualText.color = Color.white;
+            manualText.alignment = TextAnchor.MiddleCenter;
+            manualText.text = Localization.Current == Language.Chinese ? "手动输入房间码" : "Enter room code manually";
+            manualText.raycastTarget = false;
+
             StartCamera();
         }
 

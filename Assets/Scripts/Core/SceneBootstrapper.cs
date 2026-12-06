@@ -98,8 +98,8 @@ namespace Sandplay.Core
         private readonly Color _defaultWallInnerColor = new Color(0.15f, 0.45f, 0.75f);
         private readonly Color _defaultFloorColor = new Color(0.15f, 0.45f, 0.75f);
 
-        // Color row slider references for restore defaults
-        private System.Collections.Generic.Dictionary<string, (Slider r, Slider g, Slider b, Image preview, System.Action<Color> callback)> _colorRows = new System.Collections.Generic.Dictionary<string, (Slider, Slider, Slider, Image, System.Action<Color>)>();
+        private readonly System.Collections.Generic.Dictionary<string, (System.Action<Color> apply, System.Action<Color> refresh)> _colorRows
+            = new System.Collections.Generic.Dictionary<string, (System.Action<Color>, System.Action<Color>)>();
 
         /// <summary>
         /// Initialize with runtime-created config and catalog (for AutoBootstrap).
@@ -121,25 +121,37 @@ namespace Sandplay.Core
 
         internal GameConfig WorkspaceConfig => _config;
         internal Sandplay.Objects.ObjectCatalog WorkspaceCatalog => _catalog;
+        private System.Action<NetworkRoleAssignedEvent> _onSessionRoleChanged;
+        private BackendClient _accountStatusBackend;
 
         private void OnDestroy()
         {
+            if (_onSessionRoleChanged != null) EventBus.Unsubscribe(_onSessionRoleChanged);
+            if (NetworkBootstrapper.Instance != null)
+                NetworkBootstrapper.Instance.OnScheduledRoomClosed -= HandleScheduledRoomClosed;
+                NetworkBootstrapper.Instance.OnRelayInterrupted -= HandleGuestRelayInterruption;
             if(!string.IsNullOrEmpty(_runningTestId)) Sandplay.UI.LiveSessionTimer.EndTestCountdown();
             if (_windowSunlightCookie != null) Destroy(_windowSunlightCookie);
             if (_roomFloorTexture != null) Destroy(_roomFloorTexture);
             ClearJoinedSessionLoadingHandlers();
             Localization.OnLanguageChanged -= RefreshAllLocalizedTexts;
-            if (BackendClient.Instance != null)
-                BackendClient.Instance.OnAccountStatusChanged -= OnAccountStatusChanged;
+            if (_accountStatusBackend != null)
+                _accountStatusBackend.OnAccountStatusChanged -= OnAccountStatusChanged;
             UnwireNotificationHeadsUp();
+            UnwireChatNotifications();
             if (AgoraManager.Instance != null)
             {
                 AgoraManager.Instance.OnRemoteUserJoined -= AddAgoraRemoteTile;
                 AgoraManager.Instance.OnRemoteUserLeft -= RemoveAgoraRemoteTile;
                 AgoraManager.Instance.OnStateChanged -= UpdateAgoraControlState;
+                AgoraManager.Instance.OnChannelJoined -= RefreshAllAgoraTileVideos;
+                AgoraManager.Instance.OnChannelJoined -= AgoraLiveChannelJoined;
+                AgoraManager.Instance.OnChannelFailed -= AgoraLiveConnectionFailed;
                 AgoraManager.Instance.OnTokenPrivilegeWillExpire -= RenewAgoraToken;
+                AgoraManager.Instance.OnTokenRenewalResult -= AgoraLiveRenewalResult;
                 AgoraManager.Instance.OnLocalVideoReady -= RefreshLocalAgoraTileVideo;
                 AgoraManager.Instance.OnRemoteVideoReady -= RefreshRemoteAgoraTileVideo;
+                AgoraManager.Instance.OnRemoteVideoUnavailable -= RefreshRemoteAgoraTileVideo;
             }
         }
 
@@ -211,13 +223,15 @@ namespace Sandplay.Core
             CreateAIManager();
             CreateUndoManager();
             CreateRevenueCatManager();
-            BackendClient.Instance.OnAccountStatusChanged += OnAccountStatusChanged;
+            _accountStatusBackend = BackendClient.Instance;
+            _accountStatusBackend.OnAccountStatusChanged += OnAccountStatusChanged;
             CreateAgoraManager();
 
             try { CreateEnvironment(); }
             catch (System.Exception e) { Debug.LogWarning($"[Sandplay] CreateEnvironment failed: {e.Message}"); }
 
             CreateUI();
+            WireChatNotifications();
 
             Localization.OnLanguageChanged += RefreshAllLocalizedTexts;
 
@@ -249,8 +263,11 @@ namespace Sandplay.Core
             UpdateAccessUsage();
             UpdateHostingWallet();
             UpdateHostingWarning();
+            TickEntryWorkspace();
             RefreshScheduleBadgeClock();
+            RefreshScheduleRowActions();
             UpdatePendingTestSubmissions();
+            UpdateAgoraLiveConnection();
             UpdateTherapistReportWork();
             UpdateTestReviewReopenButton();
             // Update replay HUD time/seek bar (no-op when not replaying)
@@ -1141,7 +1158,6 @@ namespace Sandplay.Core
             var matBtn = CreateVerticalToolButton(sandRow.transform, "Btn_SandMaterial", Localization.Get("tool.sand_material"),
                 toolbarWidth, btnSize, ref sy, btnPad);
             TrackLocalized(matBtn.GetComponentInChildren<TextMeshProUGUI>(), "tool.sand_material");
-            float matButtonTop = sy + btnSize + btnPad;
 
             // Build flyout panel (hidden by default, anchored right of toolbar)
             var matPanel = new GameObject("SandMaterialPanel");
@@ -1153,7 +1169,6 @@ namespace Sandplay.Core
             matPanelRT.anchorMin = new Vector2(0, 1);
             matPanelRT.anchorMax = new Vector2(0, 1);
             matPanelRT.pivot = new Vector2(0, 1);
-            matPanelRT.anchoredPosition = new Vector2(toolbarWidth + 8f, matButtonTop);
             int materialRows = Mathf.CeilToInt(Sandplay.Sand.SandMaterialController.PresetNames.Length / 2f);
             matPanelRT.sizeDelta = new Vector2(228f, 26f + materialRows * 44f + 6f);
             matPanel.SetActive(false);
@@ -1338,31 +1353,6 @@ namespace Sandplay.Core
             TrackLocalized(settingsBtn.GetComponentInChildren<TextMeshProUGUI>(), "tool.settings");
             settingsBtn.onClick.AddListener(() => ToggleSettingsPanel());
 
-            // Separator
-            sy -= 8;
-
-            var analyzeBtn = CreateVerticalToolButton(sandRow.transform, "Btn_Analyze", Localization.Get("tool.ai_analysis"),
-                toolbarWidth, btnSize, ref sy, btnPad);
-            _scheduledAnalyzeButton=analyzeBtn.gameObject;
-            TrackLocalized(analyzeBtn.GetComponentInChildren<TextMeshProUGUI>(), "tool.ai_analysis");
-            analyzeBtn.onClick.AddListener(() =>
-            {
-                if (_scheduledTableMode) return;
-                if (BackendClient.Instance == null || !BackendClient.Instance.IsLoggedIn)
-                    OpenLoginScreen();
-                else
-                    EventBus.Publish(new AnalysisRequestedEvent());
-            });
-
-            // Separator
-            sy -= 8;
-
-            var manualBtn = CreateVerticalToolButton(sandRow.transform, "Btn_ManualReport", Localization.Get("report.reports"),
-                toolbarWidth, btnSize, ref sy, btnPad);
-            _scheduledReportsButton=manualBtn.gameObject;
-            TrackLocalized(manualBtn.GetComponentInChildren<TextMeshProUGUI>(), "report.reports");
-            manualBtn.onClick.AddListener(() => { if(!_scheduledTableMode) ToggleManualReportPanel(); });
-
             // Center the complete group in the available sidebar height, retaining
             // existing spacing between controls and adapting to window resizing.
             float toolbarGroupHeight = -sy;
@@ -1374,7 +1364,6 @@ namespace Sandplay.Core
             }
 
             ApplyHomeRoundedCorners(sandRow.GetComponent<Image>(), 12f);
-            sandRow.AddComponent<ContentSizedToolDock>().Initialize(toolbarWidth, toolbarGroupHeight);
 
             // Forward-declare so the lambdas below can capture them
             GameObject brushPanel = null;
@@ -1394,30 +1383,32 @@ namespace Sandplay.Core
             exitBtnImg.color = new Color(0.82f, 0.18f, 0.20f, 1f);
             ApplyRoundedCorners(exitBtnImg);
             var exitBtn = exitBtnGo.AddComponent<Button>();
-            exitBtn.onClick.AddListener(() => RequestGamePaneNavigation(()=>ShowSandboxExitConfirmation(ReturnToMenu)));
+            exitBtn.onClick.AddListener(OpenSandboxExit);
             var exitBtnTxtGo = new GameObject("Label");
             exitBtnTxtGo.transform.SetParent(exitBtnGo.transform, false);
             var exitBtnTxt = exitBtnTxtGo.AddComponent<TextMeshProUGUI>();
             exitBtnTxt.text = Localization.Get("tool.exit");
-            TrackLocalized(exitBtnTxt, "tool.exit");
+            _sandboxExitLabel = exitBtnTxt;
             exitBtnTxt.fontSize = 14;
             exitBtnTxt.alignment = TextAlignmentOptions.Center;
             exitBtnTxt.color = Color.white;
             exitBtnTxt.font = GetUIFont();
+            exitBtnTxt.enableWordWrapping = false;
+            exitBtnTxt.raycastTarget = false;
             var exitBtnTxtRT = exitBtnTxtGo.GetComponent<RectTransform>();
             exitBtnTxtRT.anchorMin = Vector2.zero;
             exitBtnTxtRT.anchorMax = Vector2.one;
-            exitBtnTxtRT.offsetMin = Vector2.zero;
-            exitBtnTxtRT.offsetMax = Vector2.zero;
+            exitBtnTxtRT.offsetMin = new Vector2(8, 0);
+            exitBtnTxtRT.offsetMax = new Vector2(-8, 0);
 
             // === Undo / Redo bar (top-left, after exit button) ===
             var undoRedoBar = new GameObject("UndoRedoBar");
             undoRedoBar.transform.SetParent(_sandboxUI.transform, false);
             var undoRedoRT = undoRedoBar.AddComponent<RectTransform>();
+            _sandboxHistoryToolbar = undoRedoRT;
             undoRedoRT.anchorMin = new Vector2(0, 1);
             undoRedoRT.anchorMax = new Vector2(0, 1);
             undoRedoRT.pivot = new Vector2(0, 1);
-            undoRedoRT.anchoredPosition = new Vector2(toolbarWidth + 78, -4);
             undoRedoRT.sizeDelta = new Vector2(134, 36);
             var undoRedoBg = undoRedoBar.AddComponent<Image>();
             undoRedoBg.color = new Color(0.15f, 0.15f, 0.15f, 0.9f);
@@ -1460,6 +1451,8 @@ namespace Sandplay.Core
 
             // Orientation cube replaces the old home/reset button.
             undoRedoRT.sizeDelta = new Vector2(90, 36);
+            CreateScheduledTestSubmitButton(undoRedoRT);
+            UpdateHostingExitButton();
             var viewCubeGo = new GameObject("ViewCube", typeof(RectTransform), typeof(CanvasRenderer));
             viewCubeGo.transform.SetParent(_sandboxUI.transform, false);
             var viewCubeRT = viewCubeGo.GetComponent<RectTransform>();
@@ -1473,6 +1466,12 @@ namespace Sandplay.Core
             viewCubeCanvas.overrideSorting = true;
             viewCubeCanvas.sortingOrder = 50;
             viewCubeGo.AddComponent<GraphicRaycaster>();
+
+            var toolDock = sandRow.AddComponent<ContentSizedToolDock>();
+            toolDock.Initialize(toolbarWidth, toolbarGroupHeight, viewCubeRT);
+#if !UNITY_IOS || UNITY_EDITOR
+            toolDock.AttachFlyout(matBtn.GetComponent<RectTransform>(), matPanelRT);
+#endif
 
             // Exit, Undo/Redo, and Reset View are high-priority — ensure they always render and receive input
             // on top of any overlapping panels (e.g. BrushSettings, CatalogPanel) by giving
@@ -1636,10 +1635,12 @@ namespace Sandplay.Core
             sessionTimer.AddComponent<LiveSessionTimer>().Initialize(GetUIFont());
 
             // Listen for network role changes to show/hide spectator elements
-            EventBus.Subscribe<NetworkRoleAssignedEvent>(evt =>
+            _onSessionRoleChanged = evt =>
             {
+                // Disconnect can publish while Unity is tearing down the session controls.
+                if (sandRow == null || undoRedoBar == null) return;
                 bool isSpec = evt.Role != PlayerRole.Patient;
-                _spectatorBadge?.SetActive(isSpec);
+                if (_spectatorBadge != null) _spectatorBadge.SetActive(isSpec);
                 // Editing tools remain hidden, while the catalog stays discoverable and
                 // explains how to obtain editing permission when tapped.
                 sandRow.SetActive(!isSpec);
@@ -1651,7 +1652,8 @@ namespace Sandplay.Core
                 if (isSpec && _catalogPanel != null) CloseCatalogPanel();
                 // Ensure exit button stays visible for spectators
                 if (exitBtnGo != null) exitBtnGo.SetActive(true);
-            });
+            };
+            EventBus.Subscribe(_onSessionRoleChanged);
 
             // Update network status display
             if (NetworkBootstrapper.Instance != null)
@@ -1677,55 +1679,32 @@ namespace Sandplay.Core
                 };
                 NetworkBootstrapper.Instance.OnConnected += () =>
                 {
-                    HideReconnectOverlay();
+                    if (_guestReconnect == null) HideReconnectOverlay();
                 };
 
                 // Show room code when cloud session is created (live update)
                 NetworkBootstrapper.Instance.OnRoomCreated += code =>
                 {
+                    if (_hostingRecovery != null)
+                    {
+                        _hostingRecovery.Connected = true;
+                        StoreRecovery(_hostingRecovery);
+                    }
                     UpdateRoomCodeDisplay();
                     HandleScheduledRoomCreated(code);
                 };
                 NetworkBootstrapper.Instance.OnConnected += () => UpdateRoomCodeDisplay();
                 NetworkBootstrapper.Instance.OnConnectionError += ShowConnectionError;
                 NetworkBootstrapper.Instance.OnHostingLeaseStatus += ReceiveHostingDeadline;
+                NetworkBootstrapper.Instance.OnScheduledRoomClosed += HandleScheduledRoomClosed;
+                NetworkBootstrapper.Instance.OnRelayInterrupted += HandleGuestRelayInterruption;
 
-                // Agora: auto-join when 2+ users are in the session.
-                // OnClientCountChanged fires on the host side (count = remote clients).
-                // OnConnected fires on the client side (they've connected to a host = 2 people total).
-                NetworkBootstrapper.Instance.OnClientCountChanged += count =>
-                {
-                    bool multiUser = count >= 1; // host + at least one client = 2+ people
-                    if (multiUser && !AgoraManager.Instance.IsInChannel)
-                    {
-                        string ch = NetworkBootstrapper.Instance.RoomCode
-                                    ?? System.Guid.NewGuid().ToString("N").Substring(0, 8);
-                        JoinAgoraWithToken(ch);
-                    }
-                    else if (!multiUser)
-                    {
-                        LeaveAgoraSession();
-                        if (_agoraPanelGo != null) _agoraPanelGo.SetActive(false);
-                        if (_agoraToggleGo != null) _agoraToggleGo.SetActive(false);
-                    }
-                };
-                NetworkBootstrapper.Instance.OnSnapshotReady += () =>
-                {
-                    // A client joins live media only after the complete scene is ready.
-                    if (!NetworkBootstrapper.Instance.IsHost)
-                    {
-                        string ch = NetworkBootstrapper.Instance.RoomCode
-                                    ?? System.Guid.NewGuid().ToString("N").Substring(0, 8);
-                        JoinAgoraWithToken(ch);
-                    }
-                };
                 NetworkBootstrapper.Instance.OnDisconnected += () =>
                 {
                     PauseActiveScheduledSession();
                     UpdateRoomCodeDisplay();
                     LeaveAgoraSession();
-                    if (_agoraPanelGo != null) _agoraPanelGo.SetActive(false);
-                    if (_agoraToggleGo != null) _agoraToggleGo.SetActive(false);
+                    HandleHostRelayInterruption();
                 };
             }
 
@@ -2239,10 +2218,22 @@ namespace Sandplay.Core
 
             var btn = go.AddComponent<Button>();
             btn.targetGraphic = img; // Explicitly set the target graphic
-            var colors = btn.colors;
-            colors.highlightedColor = bgColor * 1.2f;
-            colors.pressedColor = bgColor * 0.8f;
-            btn.colors = colors;
+            if (HomeIsLight)
+            {
+                var colors = btn.colors;
+                colors.highlightedColor = bgColor * 1.2f;
+                colors.pressedColor = bgColor * 0.8f;
+                btn.colors = colors;
+            }
+            else
+            {
+                DarkActionStyle.ApplyTint(btn);
+                if (img.color == HomeChromeButton || img.color == WorkspaceCard)
+                {
+                    img.color = HomeChromeButton;
+                    DarkActionStyle.ApplyBorder(img);
+                }
+            }
 
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = anchorMin;

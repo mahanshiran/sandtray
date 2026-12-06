@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using UnityEngine;
 using Sandplay.Objects;
 
@@ -64,6 +65,8 @@ namespace Sandplay.Core
         SessionProfilesRequest = 40,
         SessionProfiles = 41,
         HostingLeaseStatus = 42, // relay → host only: failure flag + Int32 seconds
+        ScheduledRoomClosed = 43, // relay → participants only
+        RoomInterrupted = 44,
     }
 
     /// <summary>
@@ -485,8 +488,27 @@ namespace Sandplay.Core
             return BitConverter.ToUInt32(data, 0);
         }
 
-        // startX/Y are pixel coords. Legacy payloads contain one RGBA map (4 B/px);
-        // current payloads contain primary + extra RGBA maps (8 B/px).
+        // A negative X distinguishes the negotiated full-snapshot encoding from any paint region.
+        private const int CompressedPaintSnapshot = -1;
+
+        internal static bool IsCompressedSplatmapSnapshot(byte[] data) =>
+            data != null && data.Length >= sizeof(int) && BitConverter.ToInt32(data, 0) == CompressedPaintSnapshot;
+
+        public static byte[] WriteSplatmapSnapshot(byte[] pixels, bool supportsCompression)
+        {
+            const int size = Sandplay.Sand.SandMaterialController.SplatResolution;
+            if (supportsCompression && pixels.Length == size * size * 8)
+            {
+                using var compressed = new MemoryStream();
+                using (var deflate = new DeflateStream(compressed, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true))
+                    deflate.Write(pixels, 0, pixels.Length);
+                if (compressed.Length < pixels.Length)
+                    return WriteSplatmapRegion(CompressedPaintSnapshot, 0, size, size, compressed.ToArray());
+            }
+            return WriteSplatmapRegion(0, 0, size, size, pixels);
+        }
+
+        // Legacy regions contain one RGBA map (4 B/px), current regions contain two (8 B/px).
         public static byte[] WriteSplatmapRegion(int startX, int startY, int width, int height, byte[] pixels)
         {
             if (pixels == null) pixels = Array.Empty<byte>();
@@ -501,7 +523,7 @@ namespace Sandplay.Core
         }
 
         public static void ReadSplatmapRegion(byte[] data, out int startX, out int startY,
-            out int width, out int height, out byte[] pixels)
+            out int width, out int height, out byte[] pixels, bool allowCompressedSnapshot = false)
         {
             RequireBytes(data, 16, nameof(ReadSplatmapRegion));
             using var ms = new MemoryStream(data);
@@ -510,6 +532,26 @@ namespace Sandplay.Core
             startY = r.ReadInt32();
             width = r.ReadInt32();
             height = r.ReadInt32();
+            if (startX == CompressedPaintSnapshot)
+            {
+                const int size = Sandplay.Sand.SandMaterialController.SplatResolution;
+                if (!allowCompressedSnapshot || startY != 0 || width != size || height != size ||
+                    data.Length <= 16 || data.Length >= 16 + size * size * 8)
+                    throw new InvalidDataException("Compressed paint snapshot dimensions or length are invalid.");
+                using var deflate = new DeflateStream(ms, CompressionMode.Decompress);
+                pixels = new byte[size * size * 8];
+                int offset = 0;
+                while (offset < pixels.Length)
+                {
+                    int count = deflate.Read(pixels, offset, pixels.Length - offset);
+                    if (count == 0) throw new InvalidDataException("Compressed paint snapshot ended early.");
+                    offset += count;
+                }
+                if (deflate.ReadByte() != -1)
+                    throw new InvalidDataException("Compressed paint snapshot exceeded its expected size.");
+                startX = 0;
+                return;
+            }
             if (width <= 0 || height <= 0)
                 throw new InvalidDataException("Splatmap region dimensions must be positive.");
             long legacy = (long)width * height * 4;
@@ -633,20 +675,35 @@ namespace Sandplay.Core
         }
 
         public static string ReadRoomCreated(byte[] data)
+            => ReadRoomCreated(data, out _);
+
+        internal static string ReadRoomCreated(byte[] data, out string hostedSessionId)
         {
             RequireBytes(data, 1, nameof(ReadRoomCreated));
             using var ms = new MemoryStream(data);
             using var r = new BinaryReader(ms);
-            return r.ReadString();
+            string code = r.ReadString();
+            hostedSessionId = ReadOptionalSessionId(r);
+            return code;
         }
 
         public static void ReadJoinResult(byte[] data, out bool success, out string reason)
+            => ReadJoinResult(data, out success, out reason, out _, out _);
+
+        internal static void ReadJoinResult(byte[] data, out bool success, out string reason,
+            out string hostedSessionId, out string scheduledSessionId)
         {
             RequireBytes(data, 2, nameof(ReadJoinResult));
             using var ms = new MemoryStream(data);
             using var r = new BinaryReader(ms);
             success = r.ReadBoolean();
             reason = r.ReadString();
+            hostedSessionId = success ? ReadOptionalSessionId(r) : null;
+            scheduledSessionId = success ? ReadOptionalSessionId(r) : null;
         }
+
+        private static string ReadOptionalSessionId(BinaryReader reader) =>
+            reader.BaseStream.Position < reader.BaseStream.Length && Guid.TryParseExact(reader.ReadString(), "D", out var id)
+                ? id.ToString("D") : null;
     }
 }

@@ -196,6 +196,33 @@ namespace Sandplay.Tests
             CollectionAssert.AreEqual(pixels, rPx);
         }
 
+        [Test]
+        public void JoinPaintSnapshotCompressesBothLayersAndKeepsLegacyEncodingAvailable()
+        {
+            const int size = Sandplay.Sand.SandMaterialController.SplatResolution;
+            var pixels = new byte[size * size * 8];
+            pixels[3] = 193;
+            pixels[pixels.Length - 3] = 41;
+
+            var legacy = NetSerializer.WriteSplatmapSnapshot(pixels, false);
+            Assert.AreEqual(pixels.Length + 16, legacy.Length);
+            NetSerializer.ReadSplatmapRegion(legacy, out _, out _, out _, out _, out var legacyPixels);
+            Assert.IsTrue(System.Linq.Enumerable.SequenceEqual(pixels, legacyPixels));
+
+            var compact = NetSerializer.WriteSplatmapSnapshot(pixels, true);
+            Assert.Less(compact.Length, 16 * 1024, $"Encoded {pixels.Length} bytes as {compact.Length} bytes.");
+            TestContext.WriteLine($"Paint snapshot {legacy.Length} bytes raw, {compact.Length} bytes compressed.");
+            NetSerializer.ReadSplatmapRegion(compact, out int x, out int y, out int w, out int h,
+                out var decoded, allowCompressedSnapshot: true);
+            Assert.AreEqual((0, 0, size, size), (x, y, w, h));
+            Assert.IsTrue(System.Linq.Enumerable.SequenceEqual(pixels, decoded));
+            Assert.Throws<System.IO.InvalidDataException>(() => NetSerializer.ReadSplatmapRegion(
+                compact, out _, out _, out _, out _, out _));
+            Array.Resize(ref compact, compact.Length / 2);
+            Assert.Throws<System.IO.InvalidDataException>(() => NetSerializer.ReadSplatmapRegion(
+                compact, out _, out _, out _, out _, out _, allowCompressedSnapshot: true));
+        }
+
         // ── Composite payloads ──────────────────────────────────────────────
 
         [Test]

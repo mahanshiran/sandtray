@@ -25,7 +25,7 @@ namespace Sandplay.Core
             public RelayLoginRequiredException(string message) : base(message) { }
         }
 
-        private string FetchRelayTicket(string roomCode, int attempt)
+        private string FetchRelayTicket(string roomCode, int attempt, string clientCodeAccess = null, string hostedSessionId = null)
         {
             var completion = new TaskCompletionSource<string>();
             EnqueueMain(() =>
@@ -41,11 +41,24 @@ namespace Sandplay.Core
                     error => completion.TrySetException(
                         error.IndexOf("sign in", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         error.IndexOf("account changed", StringComparison.OrdinalIgnoreCase) >= 0
-                            ? new RelayLoginRequiredException(error) : new IOException(error)));
+                            ? new RelayLoginRequiredException(error) : new IOException(error)), clientCodeAccess, hostedSessionId);
             });
             if (Task.WaitAny(new Task[] { completion.Task }, 15000) < 0)
                 throw new IOException("Session authentication timed out.");
             return completion.Task.GetAwaiter().GetResult();
+        }
+
+        internal static string RelayJoinFailureKey(string reason)
+        {
+            switch (reason)
+            {
+                case "Room not found": return "join.room_missing";
+                case "This live room has closed.": return "join.room_closed";
+                case "Room code: This room belongs to another account region.": return "join.room_region";
+                case "This room code is not available to your client account.":
+                case "Join a session from your schedules.": return "join.client_room_access";
+                default: return null;
+            }
         }
 
         private Stream OpenRelayStream(TcpClient socket, string address)

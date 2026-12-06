@@ -146,14 +146,12 @@ namespace Sandplay.Tests
             Assert.Throws<UnauthorizedAccessException>(()=>reply());
             Assert.IsFalse(written);
         }
-        [Test] public void ReportIdentitySurvivesRenameButUnreservedChangesAreBlocked()
+        [Test] public void LegacyReportSlotIdentitySurvivesRename()
         {
-            var a=new SessionData{BoardHistoryId="stable",SessionName="Before",Reports=new System.Collections.Generic.List<AnalysisReport>{new AnalysisReport{ReportId="a"}}};
-            string before=UnityEngine.JsonUtility.ToJson(a);a.SessionName="After";
-            Assert.AreEqual("Boards/stable",AggregateCapacityStore.ReportAggregate(a));
-            AggregateCapacityStore.RequireSameReports(before,UnityEngine.JsonUtility.ToJson(a));
-            a.Reports.Add(new AnalysisReport{ReportId="b"});
-            Assert.Throws<InvalidOperationException>(()=>AggregateCapacityStore.RequireSameReports(before,UnityEngine.JsonUtility.ToJson(a)));
+            var board = new SessionData { BoardHistoryId = "stable", SessionName = "Before" };
+            string aggregate = AggregateCapacityStore.ReportAggregate(board);
+            board.SessionName = "After";
+            Assert.AreEqual(aggregate, AggregateCapacityStore.ReportAggregate(board));
         }
         [Test] public void AbandonedCommittedBatchCanReleaseEverySlotAfterRestart()
         {
@@ -236,36 +234,38 @@ namespace Sandplay.Tests
             new ClientRecordStore(Path.Combine(root,"Clients"),Guard).Save(new ClientRecord{Name="Existing client"});
             return json;
         }
-        [Test] public void InventoryMigrationPreservesContentsAndRegistersEachRecordOnce()
+        [Test] public void InventoryMigrationPreservesReportsAndRegistersOnlyTablesAndClients()
         {
             string original=WriteInventory();var migration=Migration();var plan=migration.Review();
             Assert.AreEqual(1,plan.Tables);Assert.AreEqual(1,plan.Reports);Assert.AreEqual(1,plan.Clients);
             Assert.AreEqual(original,File.ReadAllText(Path.Combine(root,"Sessions/a.json")));
-            bool done=false;migration.Run(()=>done=true,e=>Assert.Fail(e));Assert.IsTrue(done);Assert.AreEqual(3,allocations);
+            bool done=false;migration.Run(()=>done=true,e=>Assert.Fail(e));Assert.IsTrue(done);Assert.AreEqual(2,allocations);
             var json=Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(root,"Sessions/a.json")));
             Assert.AreEqual("preserved",(string)json["FutureField"]);Assert.IsNotEmpty((string)json["BoardHistoryId"]);
+            Assert.AreEqual("original report",(string)json["Reports"][0]["ResultText"]);
+            CollectionAssert.AreEquivalent(new[] { "tables.capacity", "clients.capacity" }, journal.Read().Select(op => op.Capability));
             Assert.AreEqual(original,plan.Entries.First(e=>e.Path=="Sessions/a.json").Original);
-            Migration().Review();Migration().Run(()=>{},e=>Assert.Fail(e));Assert.AreEqual(3,allocations);
+            Migration().Review();Migration().Run(()=>{},e=>Assert.Fail(e));Assert.AreEqual(2,allocations);
         }
         [Test] public void InterruptedMigrationResumesWithSameIdentitiesAndSlots()
         {
             WriteInventory();Migration().Review();bool failOnce=true;string error=null;
             var interrupted=new LocalInventoryMigration(root,journal,Guard,(request,ok,fail)=>
             {
-                if(request.action=="allocate" && request.capability=="reports.capacity" && failOnce){failOnce=false;fail("quota or network");}
+                if(request.action=="allocate" && request.capability=="clients.capacity" && failOnce){failOnce=false;fail("quota or network");}
                 else Transport(request,ok,fail);
             });
             interrupted.Run(()=>Assert.Fail(),e=>error=e);Assert.IsNotNull(error);
             var before=journal.Read().Select(x=>x.Id).ToArray();string normalized=File.ReadAllText(Path.Combine(root,"Sessions/a.json"));
             Migration().Run(()=>{},e=>Assert.Fail(e));
-            Assert.IsTrue(before.All(id=>journal.Read().Any(x=>x.Id==id)));Assert.AreEqual(3,allocations);
+            Assert.IsTrue(before.All(id=>journal.Read().Any(x=>x.Id==id)));Assert.AreEqual(2,allocations);
             Assert.AreEqual(normalized,File.ReadAllText(Path.Combine(root,"Sessions/a.json")));
         }
         [Test] public void ExplicitNewReviewResumesAfterReducingInterruptedInventory()
         {
             WriteInventory();Migration().Review();
             var interrupted=new LocalInventoryMigration(root,journal,Guard,(request,ok,fail)=>
-            { if(request.action=="allocate" && request.capability=="reports.capacity")fail("quota"); else Transport(request,ok,fail); });
+            { if(request.action=="allocate" && request.capability=="clients.capacity")fail("quota"); else Transport(request,ok,fail); });
             interrupted.Run(()=>Assert.Fail(),e=>{});
             string path=Path.Combine(root,"Sessions/a.json");
             var json=Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(path));
@@ -322,7 +322,7 @@ namespace Sandplay.Tests
             new MissingAggregateRecovery(root,journal,Guard,Transport).Restore(records,review,()=>saved=true,e=>Assert.Fail(e));
             Assert.AreEqual(1,allocations);
         }
-        [Test] public void MissingTableRecoveryReservesReportsBeforeTable()
+        [Test] public void MissingTableRecoveryPreservesReportsWithoutReservingSlots()
         {
             string sessions=Path.Combine(root,"Sessions");Directory.CreateDirectory(sessions);
             var data=new SessionData{SessionName="Recovered",BoardHistoryId=Guid.NewGuid().ToString("N"),SandboxWidth=10,SandboxDepth=10,HeightmapResolution=1,
@@ -330,8 +330,11 @@ namespace Sandplay.Tests
             File.WriteAllText(Path.Combine(sessions,"lost.json.interrupted-test"),UnityEngine.JsonUtility.ToJson(data));
             var records=new LocalRecordRecovery(root,Guard);var review=records.Preview("Sessions/lost.json.interrupted-test");
             new MissingAggregateRecovery(root,journal,Guard,Transport).Restore(records,review,()=>{},e=>Assert.Fail(e));
-            Assert.AreEqual(2,allocations);Assert.IsTrue(File.Exists(Path.Combine(sessions,"lost.json")));
-            Assert.AreEqual("tables.capacity",journal.Read().Last(x=>x.State=="active").Capability);
+            new MissingAggregateRecovery(root,journal,Guard,Transport).Restore(records,review,()=>{},e=>Assert.Fail(e));
+            Assert.AreEqual(1,allocations);
+            var restored = UnityEngine.JsonUtility.FromJson<SessionData>(File.ReadAllText(Path.Combine(sessions,"lost.json")));
+            Assert.AreEqual("text",restored.Reports.Single().ResultText);
+            Assert.AreEqual("tables.capacity",journal.Read().Single(x=>x.State=="active").Capability);
         }
         [Test] public void MissingAggregateDoesNotOverwriteBackupOrNewPrimary()
         {

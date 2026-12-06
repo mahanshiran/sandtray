@@ -7,6 +7,7 @@ project=$(mktemp -d /tmp/sandtray-mac-clipboard-test.XXXXXX)
 mkdir -p "$project/Assets/Editor" "$project/Assets/StreamingAssets/ReportEditor" "$project/Packages" "$project/ProjectSettings"
 cp "$root/ProjectSettings/ProjectVersion.txt" "$project/ProjectSettings/"
 cp "$root/Assets/Scripts/UI/RichReportEditor.cs" "$here/NativeRichHarness.cs" "$project/Assets/"
+cp "$root/Assets/Scripts/Core/UnityRequestLifetime.cs" "$project/Assets/"
 cp "$here/NativeRichCheck.cs" "$project/Assets/Editor/"
 cp "$root/Assets/StreamingAssets/ReportEditor/index.html" "$project/Assets/StreamingAssets/ReportEditor/"
 cp "$here/clipboard-image.png" "$project/"

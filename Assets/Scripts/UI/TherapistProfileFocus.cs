@@ -120,7 +120,7 @@ namespace Sandplay.UI
 
         private void HandleEscape()
         {
-            var capture = GetComponent<ShortcutKeyCapture>();
+            var capture = GetComponentInParent<ShortcutKeyCapture>();
             if (capture != null && capture.IsListening) return;
             var selected = EventSystem.current.currentSelectedGameObject;
             var input = selected != null ? selected.GetComponentInParent<TMP_InputField>() : null;

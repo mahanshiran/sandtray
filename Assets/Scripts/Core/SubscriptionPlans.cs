@@ -6,14 +6,14 @@ namespace Sandplay.Core
         public static readonly string[] Codes = { "personal_basic", "personal_pro", "therapist_basic", "therapist_plus", "therapist_pro" };
         // Presentation only: retain all product mappings for existing subscribers and restores.
         public static string[] VisibleCodes(string userType) => userType == "psychologist"
-            ? new[] { "therapist_plus", "therapist_pro" }
-            : new[] { "personal_pro" };
+            ? new[] { "free", "therapist_plus", "therapist_pro" }
+            : new[] { "free", "personal_pro" };
 
         public static string DisplayName(string code)
         {
             switch (code)
             {
-                case "free": return "Free";
+                case "free": return Localization.Get("sub.plan_free");
                 case "personal_basic": return "Basic";
                 case "personal_pro": return "Plus";
                 case "therapist_basic": return "Basic";

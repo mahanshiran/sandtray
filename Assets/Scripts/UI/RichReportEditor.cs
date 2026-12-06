@@ -13,11 +13,17 @@ namespace Sandplay.UI
     public sealed class RichReportEditor : MonoBehaviour
     {
         [Serializable] public sealed class Document
-        { public string html,text,privateHtml,privateText; public bool readOnly,light,hasContent; }
+        {
+            public string html,text,privateHtml,privateText,language;
+            public bool readOnly,light,hasContent,drawCaret,hideImagePicker,nativeClipboard;
+            public int zoom;
+            public Sandplay.Data.RichReportDocument.TemplateHeading[] templateHeadings;
+        }
         [Serializable] private sealed class Message
         { public string type,id,data,request,html,text,privateHtml,privateText; public int length;public bool focused,hasContent; }
         private WebViewObject web;
         [Serializable] private class StatusMessage { public string text; }
+        [Serializable] private class TraySnip { public string src, alt; }
         private string statusText="", sentStatus;
         private Document document;
         private RectTransform area;
@@ -33,11 +39,23 @@ namespace Sandplay.UI
         private StringBuilder transfer;
         private readonly Vector3[] corners=new Vector3[4];
         public bool Ready=>ready;
+        public bool CanInsertTraySnip=>ready && !suspended && !document.readOnly && Valid();
         public Document Value=>document;
         public static bool HasKeyboardFocus {get;private set;}
 
         public void Initialize(RectTransform bounds,Document initial,Func<bool> isCurrent,Action onDirty,Action<Document> onChange,Action<string> onError)
-        {area=bounds;document=initial;current=isCurrent;dirty=onDirty;changed=onChange;error=onError;StartCoroutine(Load());}
+        {
+            area=bounds;document=initial;current=isCurrent;dirty=onDirty;changed=onChange;error=onError;
+            // The macOS WebView delegate does not implement a native file chooser.
+            document.hideImagePicker = Application.platform == RuntimePlatform.OSXEditor ||
+                Application.platform == RuntimePlatform.OSXPlayer;
+#if UNITY_STANDALONE_OSX || UNITY_EDITOR_OSX
+            // The macOS plugin displays snapshots of an offscreen WKWebView.
+            document.drawCaret=true;
+            document.nativeClipboard=true;
+#endif
+            StartCoroutine(Load());
+        }
         private IEnumerator Load()
         {
             string path=Path.Combine(Application.streamingAssetsPath,"ReportEditor/index.html");
@@ -52,6 +70,12 @@ namespace Sandplay.UI
             {
                 var host=new GameObject("ReportWebView_"+Guid.NewGuid().ToString("N"));host.transform.SetParent(transform,false);
                 web=host.AddComponent<WebViewObject>();
+                web.ScrollOnHover = document.readOnly;
+                web.PageContextClick = (x,y) =>
+                {
+                    if (ready && !suspended && Valid())
+                        web.EvaluateJS(FormattableString.Invariant($"window.SandtrayReport.contextMenuAt({x},{y});"));
+                };
                 web.Init(cb:Receive,err:_=>{if(Valid())error?.Invoke("The report editor stopped. Your last draft is preserved; reopen to retry.");},ld:_=>
                 {
                     if(!Valid())return;loaded=true;
@@ -94,6 +118,21 @@ namespace Sandplay.UI
                 if(message.type=="ready"){ready=true;return;}
                 if(message.type=="dirty"){dirty?.Invoke();return;}
                 if(message.type=="focus"){SetFocused(message.focused);return;}
+#if UNITY_STANDALONE_OSX || UNITY_EDITOR_OSX
+                if (message.type == "clipboardImage" && ready && !suspended)
+                {
+                    if (!CopyMacClipboardImage(message.data, message.html)) web.SendMacEditingKey("c", 8, 1);
+                    return;
+                }
+                if (message.type == "clipboard" && ready && !suspended)
+                {
+                    // Use WKWebView's native clipboard responder, including image pasteboard data.
+                    if (message.data == "copy") web.SendMacEditingKey("c", 8, 1);
+                    else if (!document.readOnly && message.data == "cut") web.SendMacEditingKey("x", 7, 1);
+                    else if (!document.readOnly && message.data == "paste") web.SendMacEditingKey("v", 9, 1);
+                    return;
+                }
+#endif
                 if(message.type!="snapshot")return;
                 document.hasContent=message.hasContent;document.html=message.html;document.text=message.text;document.privateHtml=message.privateHtml;document.privateText=message.privateText;
                 changed?.Invoke(document);
@@ -101,12 +140,36 @@ namespace Sandplay.UI
             }
             catch(Exception ex){error?.Invoke("Could not read the report: "+ex.Message);}
         }
+#if UNITY_STANDALONE_OSX || UNITY_EDITOR_OSX
+        private bool CopyMacClipboardImage(string source, string html)
+        {
+            const int maxBytes = 2 * 1024 * 1024;
+            int separator = source?.IndexOf(',') ?? -1;
+            if (separator < 0 || source.Length - separator - 1 > 4 * ((maxBytes + 2) / 3)) return false;
+            string contentType;
+            switch (source.Substring(0, separator).ToLowerInvariant())
+            {
+                case "data:image/png;base64": contentType = "image/png"; break;
+                case "data:image/jpeg;base64": contentType = "image/jpeg"; break;
+                case "data:image/webp;base64": contentType = "image/webp"; break;
+                default: return false;
+            }
+            byte[] image = Convert.FromBase64String(source.Substring(separator + 1));
+            return image.Length <= maxBytes && web.CopyMacImage(image, contentType, html);
+        }
+#endif
         public void Snapshot(Action<Document> completed)
         {
             if(!ready||!Valid()){error?.Invoke("Wait for the report editor to finish loading.");return;}
             if(pendingSnapshot!=null)return;
             pendingSnapshot=completed;snapshotDeadline=Time.unscaledTime+10;
             web.EvaluateJS("window.SandtrayReport.snapshot('save');");
+        }
+        public void InsertTraySnip(byte[] jpeg, string description)
+        {
+            if(!CanInsertTraySnip)return;
+            var image=new TraySnip {src="data:image/jpeg;base64,"+Convert.ToBase64String(jpeg),alt=description};
+            web.EvaluateJS("window.SandtrayReport.insertTraySnip("+JsonUtility.ToJson(image)+");");
         }
         public void SetStatus(string text)
         {
@@ -130,7 +193,8 @@ namespace Sandplay.UI
             UpdateBounds();
             if(pendingSnapshot!=null&&Time.unscaledTime>snapshotDeadline){pendingSnapshot=null;error?.Invoke("The editor did not respond. Your last draft is preserved; try saving again.");}
             // Clicking the tray releases native editing focus so camera shortcuts work again.
-            if(focused&&Input.GetMouseButtonDown(0)&&!RectTransformUtility.RectangleContainsScreenPoint(area,Input.mousePosition))
+            if(focused&&(Input.GetMouseButtonDown(0)||Input.GetMouseButtonDown(1))&&
+                !RectTransformUtility.RectangleContainsScreenPoint(area,Input.mousePosition))
             {web.EvaluateJS("window.SandtrayReport.blur();");SetFocused(false);}
         }
         private void UpdateBounds()

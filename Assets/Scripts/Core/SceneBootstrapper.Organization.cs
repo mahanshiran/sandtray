@@ -69,16 +69,10 @@ namespace Sandplay.Core
 
         private void ApplyOrganizationTabVisuals()
         {
-            ApplyOrganizationTabVisual(_organizationTherapistsTab, _organizationTab == "therapists");
-            ApplyOrganizationTabVisual(_organizationUsageTab, _organizationTab == "usage");
-            ApplyOrganizationTabVisual(_organizationActivityTab, _organizationTab == "activity");
-            ApplyOrganizationTabVisual(_organizationSettingsTab, _organizationTab == "settings");
-        }
-
-        private void ApplyOrganizationTabVisual(Button button, bool selected)
-        {
-            if (button == null) return;
-            StyleContentTab(button, selected);
+            StyleContentTab(_organizationTherapistsTab, _organizationTab == "therapists");
+            StyleContentTab(_organizationUsageTab, _organizationTab == "usage");
+            StyleContentTab(_organizationActivityTab, _organizationTab == "activity");
+            StyleContentTab(_organizationSettingsTab, _organizationTab == "settings");
         }
 
         private void RefreshOrganizationPage()
@@ -343,25 +337,60 @@ namespace Sandplay.Core
                 .05f,.79f,.90f,.045f,HomeMuted);
             var list = ClientScroll(box, "TherapistUsage", .04f,.12f,.92f,.65f);
             string month = summary.period_start;
-            ClientButton(box, F("Refresh", "刷新"), .63f,.025f,.32f,.065f,
-                () => ShowOrganizationTherapistUsage(workspace, summary, member, offset));
-            BackendClient.Instance.FetchOrganizationUsageMember(workspace.id, month,
-                member.membership_id, offset, usage =>
+            bool loading = false;
+            int nextOffset = 0;
+            MobileListGestures gestures = null;
+            var refresh = ClientButton(box, F("Refresh", "刷新"), .63f,.025f,.32f,.065f, null);
+            var previous = ClientButton(box, "‹", .05f,.025f,.2f,.065f,
+                () => ShowOrganizationTherapistUsage(workspace,summary,member,Math.Max(0,offset-50)));
+            var next = ClientButton(box, "›", .29f,.025f,.2f,.065f,
+                () => ShowOrganizationTherapistUsage(workspace,summary,member,offset+50));
+            refresh.onClick.AddListener(() => Load(false));
+            bool hasMore = false;
+            bool Current() => dialog != null && dialog == _clientDialog;
+            void SetControls(bool mobile)
+            {
+                refresh.gameObject.SetActive(!mobile);
+                previous.gameObject.SetActive(!mobile && offset > 0);
+                next.gameObject.SetActive(!mobile && hasMore);
+                ((RectTransform)list.parent).anchorMin = new Vector2(.04f, mobile ? .035f : .12f);
+            }
+            void Load(bool append)
+            {
+                if (loading || !Current()) return;
+                loading = true;
+                bool mobile = gestures.IsMobile;
+                int requestedOffset = mobile ? (append ? nextOffset : 0) : offset;
+                status.text = append ? F("Loading more…", "正在加载更多…") : F("Loading…", "正在加载…");
+                BackendClient.Instance.FetchOrganizationUsageMember(workspace.id, month, member.membership_id, requestedOffset, usage =>
                 {
-                    if (dialog == null || dialog != _clientDialog) return;
-                    status.text = usage.is_current
-                        ? F("Monthly organization allowance", "机构每月额度")
+                    if (!Current()) return;
+                    loading = false;
+                    status.text = usage.is_current ? F("Monthly organization allowance", "机构每月额度")
                         : F("Recorded organization usage", "机构历史用量");
-                    RenderOrganizationTherapistUsageDetail(
-                        box, list, workspace, summary, member, usage, offset);
-                }, error => { if (dialog != null && dialog == _clientDialog) status.text = error; });
+                    if (!append)
+                    {
+                        ClearClientChildren(list);
+                        list.parent.GetComponent<ScrollRect>().verticalNormalizedPosition = 1;
+                        RenderOrganizationTherapistUsageDetail(list, usage);
+                    }
+                    var detail = usage.selected_member;
+                    RenderOrganizationUsageSessions(list, detail, append);
+                    hasMore = detail.has_more;
+                    nextOffset = requestedOffset + 50;
+                    gestures.HasMore = hasMore && detail.sessions?.Length > 0;
+                    SetControls(gestures.IsMobile);
+                }, error =>
+                {
+                    loading = false;
+                    if (Current()) status.text = error;
+                });
+            }
+            gestures = UseMobileList(list, () => Load(false), () => Load(true), SetControls);
+            Load(false);
         }
 
-        private void RenderOrganizationTherapistUsageDetail(Transform box, Transform list,
-            BackendClient.OrganizationWorkspace workspace,
-            BackendClient.OrganizationUsage summary,
-            BackendClient.OrganizationUsageMember member,
-            BackendClient.OrganizationUsage usage, int offset)
+        private void RenderOrganizationTherapistUsageDetail(Transform list, BackendClient.OrganizationUsage usage)
         {
             var detail = usage.selected_member;
             var totals = ClientRow(list, "UsageSummary", 92);
@@ -427,7 +456,11 @@ namespace Sandplay.Core
 
             ClientText(ClientRow(list, "History heading", 44),
                 F("Session history", "会话记录"), 16,.02f,.05f,.96f,.9f,HomeText);
-            if (detail.sessions == null || detail.sessions.Length == 0)
+        }
+
+        private void RenderOrganizationUsageSessions(Transform list, BackendClient.OrganizationUsageMemberDetail detail, bool append)
+        {
+            if (!append && (detail.sessions == null || detail.sessions.Length == 0))
                 ClientText(ClientRow(list, "No sessions", 44),
                     F("No sessions recorded.", "暂无会话记录。"), 13,.02f,.05f,.96f,.9f,HomeMuted);
             foreach (var session in detail.sessions ?? Array.Empty<BackendClient.OrganizationUsageSession>())
@@ -442,10 +475,6 @@ namespace Sandplay.Core
                     13,.68f,.10f,.29f,.80f,HomeText);
                 duration.alignment = TextAlignmentOptions.MidlineRight;
             }
-            if (offset > 0) ClientButton(box,"‹",.05f,.025f,.2f,.065f,
-                () => ShowOrganizationTherapistUsage(workspace,summary,member,Math.Max(0,offset-50)));
-            if (detail.has_more) ClientButton(box,"›",.29f,.025f,.2f,.065f,
-                () => ShowOrganizationTherapistUsage(workspace,summary,member,offset+50));
         }
 
         private void RenderOrganizationDailyUsage(BackendClient.OrganizationUsage usage)

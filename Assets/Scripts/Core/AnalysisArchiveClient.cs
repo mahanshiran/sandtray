@@ -70,7 +70,7 @@ namespace Sandplay.Core
         private void RecoverUnbackedReports()
         {
             if (!WorkspaceReady) return;
-            foreach (var board in SessionManager.Instance.GetSavedSessions(includeArchived: true))
+            foreach (var board in SessionManager.Instance.GetSavedSessions(includeArchived: true, includeScheduledReviews: true))
             {
                 SessionData data;
                 try { data = SessionManager.Instance.LoadSessionData(board.SessionName); }

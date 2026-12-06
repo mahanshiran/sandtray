@@ -36,8 +36,6 @@ namespace Sandplay.Data
                     paths.Add(relative);
                 }
             }
-            var reports=Safe("Reports");
-            if(Directory.Exists(reports) && Directory.GetFiles(reports,"*.json").Length>0)throw new InvalidDataException("Standalone reports require a reviewed format migration.");
             return paths.OrderBy(x=>x,StringComparer.Ordinal).ToArray();
         }
         private void Verify(Plan plan)
@@ -132,8 +130,6 @@ namespace Sandplay.Data
                             try{Verify(plan);journal.ConfirmInventoryTable(op.Id);sync.Retry(op.Id,next,Fail);}catch(Exception ex){Fail(ex.Message);}
                         },Fail);
                     });
-                    var data=JsonUtility.FromJson<SessionData>(entry.Proposed);
-                    foreach(var report in data.Reports??new List<AnalysisReport>())AddSlot(AggregateCapacityStore.ReportAggregate(data),"reports.capacity",report.ReportId);
                 }
                 else foreach(string id in ClientRecordStore.RecordIds(entry.Proposed))AddSlot("Clients/clients.json","clients.capacity",id);
             }

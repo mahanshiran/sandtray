@@ -43,10 +43,6 @@ namespace Sandplay.UI
         private string _lastResultText;
         private int _resultGeneration;
         private AnalysisReport _localReport;
-        private AnalysisReport _pendingReport;
-        private string _pendingReportBoard;
-        private bool _reportSavePending;
-        private int _reportSaveEpoch;
         private string _localReportBoard;
         public System.Action<Image> RoundReflectionCard;
         public System.Action OpenHistory;
@@ -291,8 +287,7 @@ namespace Sandplay.UI
         {
             var boardName = Sandplay.Data.SessionManager.Instance?.CurrentBoardName;
             if (string.IsNullOrEmpty(boardName)) return false;
-            if (_reportSavePending && _reportSaveEpoch == LocalAccountStorage.Epoch) return false;
-            var report = _pendingReport != null && _pendingReportBoard == boardName && _pendingReport.ResultText == resultText && _reportSaveEpoch == LocalAccountStorage.Epoch ? _pendingReport : new Sandplay.Data.AnalysisReport
+            var report = new AnalysisReport
             {
                 ReportId = System.Guid.NewGuid().ToString(),
                 CreatedAt = System.DateTime.UtcNow.ToString("o"),
@@ -300,26 +295,6 @@ namespace Sandplay.UI
                 Source = "ai",
                 ModelUsed = AIAnalysisManager.Instance?.LastModelUsed ?? ""
             };
-            if (SessionManager.Instance != null && SessionManager.Instance.CapacityEnforced)
-            {
-                int epoch=LocalAccountStorage.Epoch;
-                _pendingReport=report;_pendingReportBoard=boardName;_reportSaveEpoch=epoch;_reportSavePending=true;
-                SessionManager.Instance.AppendAnalysisReportAsync(boardName,report,()=>
-                {
-                    if(this==null || epoch!=LocalAccountStorage.Epoch)return;
-                    _reportSavePending=false;
-                    if (_lastResultText != resultText) return;
-                    FinishLocalArchive(report, boardName);
-                },error=>
-                {
-                    if(this==null || epoch!=LocalAccountStorage.Epoch)return;
-                    _reportSavePending=false;
-                    Debug.LogWarning("[AnalysisUI] Local reflection history could not be updated: " + error);
-                });
-                // Local-first AI persistence can complete synchronously. Otherwise
-                // remain pending and wait for the callback before enabling exports.
-                return !_reportSavePending && _localReport != null && _localReport.ReportId == report.ReportId;
-            }
             if (Sandplay.Data.SessionManager.Instance?.AppendAnalysisReport(boardName, report) != true) return false;
             if (SessionManager.Instance != null && SessionManager.Instance.IsCurrentReportText(boardName, report.ReportId, resultText))
             {
@@ -596,7 +571,7 @@ namespace Sandplay.UI
             if (string.IsNullOrWhiteSpace(_lastResultText)) return;
             if (_localReport == null && !SaveLocalReport(_lastResultText))
             {
-                SetStatus(Localization.Get(_reportSavePending ? "records.capacity_pending" : "report.local_failed"));
+                SetStatus(Localization.Get("report.local_failed"));
                 return;
             }
             if (_localReport == null || !SessionManager.CanEditReport(_localReport))
@@ -928,7 +903,7 @@ namespace Sandplay.UI
 
         private TMP_InputField AddReflectionEditor(Transform parent, string value)
         {
-            var editorGo = new GameObject("Editor", typeof(RectTransform), typeof(Image), typeof(TMP_InputField));
+            var editorGo = new GameObject("Editor", typeof(RectTransform), typeof(Image));
             editorGo.transform.SetParent(parent, false);
             var editorRect = editorGo.GetComponent<RectTransform>();
             editorRect.anchorMin = Vector2.zero; editorRect.anchorMax = Vector2.one;
@@ -953,10 +928,7 @@ namespace Sandplay.UI
             textRect.anchorMin = Vector2.zero; textRect.anchorMax = Vector2.one;
             textRect.offsetMin = textRect.offsetMax = Vector2.zero;
 
-            var editor = editorGo.GetComponent<TMP_InputField>();
-            editor.targetGraphic = editorImage;
-            editor.textViewport = viewportRect;
-            editor.textComponent = text;
+            var editor = RuntimeTextInput.Add(editorRect, viewportRect, text);
             editor.lineType = TMP_InputField.LineType.MultiLineNewline;
             editor.contentType = TMP_InputField.ContentType.Standard;
             editor.text = value;

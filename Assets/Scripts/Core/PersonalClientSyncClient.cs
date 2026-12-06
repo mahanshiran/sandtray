@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -86,10 +87,15 @@ namespace Sandplay.Core
         bool Current(int request) => this != null && request == generation && Ready && user == BackendClient.Instance.UserId &&
             token == BackendClient.Instance.AccessToken && epoch == LocalAccountStorage.Epoch;
         void Notify() => Changed?.Invoke();
-        public void Refresh()
+        private bool CurrentWorkspace => user == BackendClient.Instance.UserId && token == BackendClient.Instance.AccessToken &&
+            epoch == LocalAccountStorage.Epoch;
+
+        public void Refresh() => RefreshDirectory(null);
+
+        private void RefreshDirectory(IReadOnlyCollection<string> priorityClients)
         {
             if (!Ready || Busy || editHolds > 0) return;
-            if (user != BackendClient.Instance.UserId || token != BackendClient.Instance.AccessToken || epoch != LocalAccountStorage.Epoch) { next = 0; return; }
+            if (!CurrentWorkspace) { next = 0; return; }
             if (Application.internetReachability == NetworkReachability.NotReachable)
             { Status = Text("Offline · changes will sync when connected.", "离线 · 联网后将同步更改。"); next = Time.unscaledTime + 15; Notify(); return; }
             int request = ++generation;
@@ -104,7 +110,7 @@ namespace Sandplay.Core
                     store = new ClientRecordStore(directory, guard);
                 }
                 Busy = true; Status = Text("Syncing clients…", "正在同步来访者…"); Notify(); remote.Clear(); Conflicts.Clear();
-                FetchPage(request, "");
+                FetchPage(request, "", priorityClients);
             }
             catch (Exception ex) { Fail(request, ex.Message); }
         }
@@ -114,7 +120,7 @@ namespace Sandplay.Core
             Busy = false; next = Time.unscaledTime + 45;
             Status = Text("Client sync paused: ", "来访者同步暂停：") + error; Notify();
         }
-        void FetchPage(int request, string cursor)
+        void FetchPage(int request, string cursor, IReadOnlyCollection<string> priorityClients)
         {
             BackendClient.Instance.CloudRequest<PersonalClientSyncPage>("personal-clients/" + (cursor == "" ? "" : "?after=" + Uri.EscapeDataString(cursor)), null, page =>
             {
@@ -125,10 +131,10 @@ namespace Sandplay.Core
                     if (!string.IsNullOrEmpty(page.next))
                     {
                         if (string.CompareOrdinal(page.next, cursor) <= 0) throw new InvalidDataException("Invalid client sync cursor.");
-                        FetchPage(request, page.next); return;
+                        FetchPage(request, page.next, priorityClients); return;
                     }
                     var ids = store.GetAll().Select(c => c.Id).Union(remote.Keys).Union(state.items.Select(i => i.id)).Distinct().ToArray();
-                    Process(request, new Queue<string>(ids));
+                    Process(request, new Queue<string>(priorityClients == null ? ids : ids.OrderByDescending(priorityClients.Contains)));
                 }
                 catch (Exception ex) { Fail(request, ex.Message); }
             }, error => Fail(request, error));
@@ -191,12 +197,93 @@ namespace Sandplay.Core
                     if (result.item == null || result.item.id != id) throw new InvalidDataException("Invalid client sync response.");
                     if (result.conflict)
                         Conflicts.Add(new Conflict { id = id, local = PersonalClientSync.Snapshot(store, store.GetAll().Find(c => c.Id == id)), remote = result.item });
-                    else Acknowledge(result.item);
+                    else
+                    {
+                        Acknowledge(result.item);
+                        remote[id] = result.item;
+                    }
                     done();
                 }
                 catch (Exception ex) { Fail(request, ex.Message); }
             }, error => Fail(request, error));
         }
+
+        internal IEnumerator ConfirmProfilesForScheduling(IReadOnlyCollection<string> ids, bool notifyReceiver, bool force,
+            Func<bool> formCurrent, Action<string> completed)
+        {
+            if (!Ready)
+            {
+                completed(!LocalAccountStorage.IsIsolated
+                    ? Text("Set up client sync in Clients before scheduling.", "请先在来访者页面设置同步，再安排会话。")
+                    : Text("Client sync is unavailable. Reopen the app and try again.", "来访者同步暂不可用，请重新打开应用后重试。"));
+                yield break;
+            }
+
+            const float timeout = 30f;
+            double deadline = Time.realtimeSinceStartupAsDouble + timeout;
+            string timedOut = Text("Client sync is taking longer than expected. Try Schedule again shortly.",
+                "同步来访者用时较长，请稍后再次安排会话。");
+            if (!force && CurrentWorkspace && HasSyncedProfiles(ids, notifyReceiver))
+            {
+                completed(null);
+                yield break;
+            }
+            while (formCurrent() && Ready && (!CurrentWorkspace || Busy || editHolds > 0) &&
+                Time.realtimeSinceStartupAsDouble < deadline) yield return null;
+            if (!formCurrent()) yield break;
+            if (!force && Ready && CurrentWorkspace && HasSyncedProfiles(ids, notifyReceiver))
+            {
+                completed(null);
+                yield break;
+            }
+            if (!Ready || !CurrentWorkspace || Busy || editHolds > 0)
+            {
+                completed(timedOut);
+                yield break;
+            }
+            int before = generation;
+            RefreshDirectory(ids);
+            bool refreshed = before != generation;
+            deadline = Time.realtimeSinceStartupAsDouble + timeout;
+            while (formCurrent() && CurrentWorkspace && Ready && Busy &&
+                Time.realtimeSinceStartupAsDouble < deadline) yield return null;
+            if (!formCurrent()) yield break;
+
+            if (refreshed && Ready && CurrentWorkspace && HasSyncedProfiles(ids, notifyReceiver)) completed(null);
+            else if (Conflicts.Any(conflict => ids.Contains(conflict.id)))
+                completed(Text("Review the selected clients’ sync conflicts in Clients, then try again.",
+                    "请在来访者页面核对所选来访者的同步冲突，然后重试。"));
+            else if (Busy) completed(timedOut);
+            else completed(Text("Could not sync the selected clients.", "无法同步所选来访者。") +
+                (string.IsNullOrWhiteSpace(Status) ? "" : "\n" + Status));
+        }
+
+        internal static bool MatchesSchedulingDetails(ClientRecord before, ClientRecord after, bool notifyReceiver)
+        {
+            if (before == null || after == null || before.Archived != after.Archived ||
+                before.Account?.UserId != after.Account?.UserId ||
+                before.Account?.Backend != after.Account?.Backend ||
+                !string.Equals(before.Email, after.Email, StringComparison.OrdinalIgnoreCase)) return false;
+
+            string ReceiverEmail(ClientRecord client) => client.ReportReceiver?.ClientSelf == true ? client.Email : client.ReportReceiver?.Email;
+            return !notifyReceiver || string.Equals(ReceiverEmail(before), ReceiverEmail(after), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool HasSyncedProfiles(IReadOnlyCollection<string> ids, bool notifyReceiver)
+        {
+            if (store == null) return false;
+            try
+            {
+                var clients = store.GetAll();
+                return ids.All(id => remote.TryGetValue(id, out var cloud) && !cloud.deleted &&
+                    MatchesSchedulingDetails(clients.Find(client => client.Id == id),
+                        JsonUtility.FromJson<ClientRecord>(cloud.record_json), notifyReceiver));
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException ||
+                error is ArgumentException || error is Newtonsoft.Json.JsonException)
+            { return false; }
+        }
+
         public void Resolve(Conflict conflict, bool useLocal)
         {
             if (!Ready || Busy || !Conflicts.Contains(conflict)) return;

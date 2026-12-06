@@ -16,9 +16,6 @@ namespace Sandplay.Core
             if (manager == null) return;
             int user = account.UserId; string token = account.AccessToken;
             var box = ClientDialog(Localization.Get("versions.title"), 780, 760);
-            var card = (RectTransform)box;
-            card.anchorMin = Vector2.zero; card.anchorMax = Vector2.one;
-            card.offsetMin = new Vector2(8, 8); card.offsetMax = new Vector2(-8, -8);
             var dialog = _clientDialog;
             bool Current() => dialog != null && _clientDialog == dialog && manager == SessionManager.Instance &&
                 account == BackendClient.Instance && user == account.UserId && token == account.AccessToken;

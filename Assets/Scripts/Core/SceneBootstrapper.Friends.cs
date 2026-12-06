@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using Sandplay.UI;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -29,7 +30,7 @@ namespace Sandplay.Core
             var requests=ClientButton(box,F("Requests","请求"),.04f,.025f,.62f,.12f,()=>OpenFriendsTab("requests"));
             StyleSidebarFriendButton(requests);
             var requestBadge=CreateRequestBadge(requests.transform);
-            var add=ClientButton(box,"+",.77f,.86f,.20f,.12f,()=>OpenFriendsWindow());
+            var add=ClientButton(box,"⋯",.77f,.86f,.20f,.12f,()=>OpenFriendsWindow());
             StyleSidebarFriendButton(add);
             var list=ClientScroll(box,"Friends",.02f,.17f,.96f,.68f);
             var status=ClientText(box,"",10,.69f,.025f,.29f,.13f,HomeSidebarMuted);
@@ -69,9 +70,10 @@ namespace Sandplay.Core
                 status.text=service.Error??(state==null?F("Sign in / connecting…","登录 / 连接中…"):FriendStatus(state.visibility));
                 if(state==null){var row=ClientRow(list,"Open friends",44);row.GetComponent<Image>().color=HomeSidebarRow;ClientButton(row,F("Open friends","打开好友"),0,0,1,1,()=>OpenFriendsWindow());return;}
                 title.text=F("Friends","好友");
+                var records = LoadScheduleClientRecords();
                 foreach(var person in state.people.Where(p=>p.state=="accepted").OrderBy(p=>p.presence=="offline").ThenBy(p=>p.name))
-                    CreateFriendRow(list,person,true);
-                if(!state.people.Any(p=>p.state=="accepted")){var row=ClientRow(list,"Empty",64);row.GetComponent<Image>().color=HomeSidebarRow;ClientText(row,F("Add a friend by ID to get started.","通过 ID 添加好友。"),12,.04f,.04f,.92f,.92f,HomeSidebarMuted);}
+                    CreateFriendRow(list,person,true,FindAvatarClient(records, person.id));
+                if(!state.people.Any(p=>p.state=="accepted")){var row=ClientRow(list,"Empty",64);row.GetComponent<Image>().color=HomeSidebarRow;ClientText(row,F("No contacts yet.","暂无联系人。"),12,.04f,.04f,.92f,.92f,HomeSidebarMuted);}
             }
             service.Changed+=Render;box.gameObject.AddComponent<FriendViewLifetime>().Released=()=>service.Changed-=Render;Render();
             StartCoroutine(Watch());
@@ -153,6 +155,12 @@ namespace Sandplay.Core
             if (image == null) return;
             image.color = fill;
             ApplyHomeRoundedCorners(image, 10f);
+            if (!HomeIsLight && (fill == HomeCard || fill == HomeChromeButton))
+            {
+                image.color = HomeChromeButton;
+                DarkActionStyle.ApplyBorder(image);
+                return;
+            }
             var outline = button.gameObject.GetComponent<Outline>() ?? button.gameObject.AddComponent<Outline>();
             outline.effectColor = HomeCardBorder;
             outline.effectDistance = new Vector2(1f, -1f);
@@ -168,29 +176,9 @@ namespace Sandplay.Core
             var box=ClientDialog(F("Friends","好友"),740,700);StyleFriendDialog(box);var dialog=_clientDialog;int generation=service.Generation;
             bool Current()=>dialog!=null && _clientDialog==dialog && generation==service.Generation;
             if(MobilePushClient.Instance.Supported)ClientButton(box,F("Notifications","通知"),.57f,.87f,.29f,.065f,()=>OpenPushSettings());
-            var identityRow=ClientRect(box,"MyFriendId",.04f,.765f,.92f,.095f);
-            var identityImage=identityRow.gameObject.AddComponent<Image>();
-            identityImage.color=HomeTeal;
-            ApplyHomeRoundedCorners(identityImage,12f);
-            var identityBorder=identityRow.gameObject.AddComponent<Outline>();
-            identityBorder.effectColor=HomePrimary;
-            identityBorder.effectDistance=new Vector2(1f,-1f);
-            var info=ClientText(identityRow,F("My ID: —","我的 ID：—"),14,.025f,.05f,.72f,.90f,Color.white);
-            info.enableAutoSizing=false;info.enableWordWrapping=true;
-            info.overflowMode=TextOverflowModes.Overflow;
-            Button copy=null,searchButton=null;
-            var code=ClientInput(box,"",F("6-letter friend ID","6 位字母好友 ID"),.04f,.68f,.68f,.07f,6);StyleReportInput(code);
-            code.onValueChanged.AddListener(value=>code.SetTextWithoutNotify(value.ToUpperInvariant()));
-            var result=ClientText(box,"",12,.04f,.59f,.92f,.08f,HomeGold);
-            var list=ClientScroll(box,"People",.04f,.13f,.92f,.44f);
-            copy=ClientButton(identityRow,F("Copy","复制"),.78f,.13f,.20f,.74f,()=>
-            {
-                if(!Current() || service.State?.me==null)return;
-                GUIUtility.systemCopyBuffer=service.State.me.friend_code;
-                result.text=F("ID copied. Share it with a friend.","ID 已复制，可分享给好友。");
-            });
-            copy.interactable=false;
-            bool busy=false,searching=false;string tab=initialTab;
+            var result=ClientText(box,"",12,.04f,.105f,.92f,.04f,HomeGold);
+            var list=ClientScroll(box,"People",.04f,.15f,.92f,.625f);
+            bool busy=false;string tab=initialTab;
             var tabButtons = new List<Button>();
             bool showClients=BackendClient.Instance.UserType=="psychologist" ||
                 BackendClient.Instance.UserType=="organization" || BackendClient.Instance.IsOrganizationTherapist;
@@ -202,10 +190,22 @@ namespace Sandplay.Core
             BackendClient.OrganizationClient[] organizationClients=Array.Empty<BackendClient.OrganizationClient>();
             TMP_Text requestsBadge=null;
             void Error(string error){if(Current()){busy=false;result.text=error;}}
+            void InviteToCurrentSession(SessionInviteTarget target)
+            {
+                if(!Current()||busy)return;
+                busy=true;
+                result.text=F("Sending invitation…","正在发送邀请…");
+                SendRoomInvitation(target,()=>
+                {
+                    if(!Current())return;
+                    busy=false;
+                    result.text=F("Invitation sent.","邀请已发送。");
+                },Error);
+            }
             void Action(FriendPerson person,string action)
             {
                 if(busy)return;busy=true;
-                service.Request<FriendResult>("relationship/",new FriendAction{code=person.code,action=action},_=>{if(!Current())return;busy=false;searching=false;result.text=F("Updated.","已更新。");service.Refresh();},Error);
+                service.Request<FriendResult>("relationship/",new FriendAction{code=person.code,action=action},_=>{if(!Current())return;busy=false;result.text=F("Updated.","已更新。");service.Refresh();},Error);
             }
             void Render()
             {
@@ -214,12 +214,7 @@ namespace Sandplay.Core
                     StyleContentTab(tabButtons[i], tabs[i] == tab);
                 var state=service.State;
                 UpdateRequestBadge(requestsBadge,state);
-                copy.interactable=state?.me!=null && !string.IsNullOrEmpty(state.me.friend_code);
-                info.text=F("My ID: ","我的 ID：")+(copy.interactable?state.me.friend_code:"—");
-                if(searching)return;
                 ClearClientChildren(list);
-                code.gameObject.SetActive(tab!="clients");
-                if(searchButton!=null)searchButton.gameObject.SetActive(tab!="clients");
                 if(tab=="clients")
                 {
                     if(!clientsLoaded)
@@ -229,62 +224,62 @@ namespace Sandplay.Core
                         return;
                     }
                     int shown=0;
-                    void ClientInviteRow(string name,int accountId,string organizationClientId=null)
+                    void ClientInviteRow(SessionInviteTarget target, Sandplay.Data.ClientRecord record = null)
                     {
                         shown++;
                         var person=(state?.people??Array.Empty<FriendPerson>()).FirstOrDefault(item=>
-                            item!=null && item.id==accountId && item.state=="accepted");
-                        bool organizationInvite=!string.IsNullOrEmpty(organizationClientId) && clientWorkspace!=null &&
+                            item!=null && item.id==target.UserId && item.state=="accepted");
+                        bool organizationInvite=target.IsOrganization &&
                             ((BackendClient.Instance.IsOrganizationTherapist && BackendClient.Instance.ManagedCanHostSessions) ||
                              (BackendClient.Instance.UserType=="psychologist" && clientWorkspace.can_host_sessions));
                         var row=ClientRow(list,"Client",66);
-                        ClientText(row,name??"",15,.03f,.48f,.65f,.40f,HomeText);
-                        ClientText(row,organizationInvite?F("Organization client","机构来访者"):person==null?F("Not connected as a friend","尚未建立好友连接"):
-                            FriendStatus(person.presence),12,.03f,.10f,.65f,.30f,HomeMuted);
-                        bool available=organizationInvite||person!=null;
-                        Button invite=null;
-                        invite=ClientButton(row,available?F("Invite","邀请"):F("Unavailable","不可邀请"),
+                        AddScheduleAvatar(row, target.UserId, target.AvatarUrl, target.Name, 0, .5f, 34, record)
+                            .GetComponent<RectTransform>().anchoredPosition = new Vector2(24, 0);
+                        var name = ClientText(row,target.Name??"",15,0,.48f,.65f,.40f,HomeText);
+                        name.rectTransform.offsetMin = new Vector2(49, 0);
+                        var presence = ClientText(row,target.IsOrganization?F("Organization client","机构来访者"):person==null?
+                            (target.HasAccount?F("Linked account","已关联账号"):F("Link an account to invite","关联账号后即可邀请")):
+                            FriendStatus(person.presence),12,0,.10f,.65f,.30f,HomeMuted);
+                        presence.rectTransform.offsetMin = new Vector2(49, 0);
+                        bool available=target.IsOrganization?organizationInvite:target.HasAccount;
+                        var invite=ClientButton(row,available?F("Invite","邀请"):F("Unavailable","不可邀请"),
                             .71f,.15f,.26f,.70f,()=>
                             {
-                                if(organizationInvite)
+                                if(!Current()||busy)return;
+                                if(!target.IsOrganization&&!TryGetInvitationRoom(out _))
                                 {
-                                    var net=NetworkBootstrapper.Instance;
-                                    if(net==null||!net.IsOnline||!IsValidJoinRoomCode(net.RoomCode))
-                                    {result.text=F("Host a session first, then invite the client.","请先主持会话，然后邀请来访者。");return;}
-                                    invite.interactable=false;result.text=F("Sending invitation…","正在发送邀请…");
-                                    BackendClient.Instance.InviteOrganizationClientToSession(clientWorkspace.id,
-                                        organizationClientId,net.RoomCode,()=>
-                                        {if(Current()){result.text=F("Invitation sent.","邀请已发送。");invite.interactable=true;}},
-                                        error=>{if(Current()){result.text=error;invite.interactable=true;}});
+                                    ShowNewBoardDialog("Table "+DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
+                                        hostOnline:true,inviteTarget:target);
+                                    return;
                                 }
-                                else if(person!=null)InviteFriendFromRow(person);
+                                InviteToCurrentSession(target);
                             },true);
                         invite.interactable=available;
                     }
                     if(BackendClient.Instance.UserType=="psychologist")
                     {
                         foreach(var client in ClientStore.GetAll().Where(c=>c!=null&&!c.Archived).OrderBy(c=>c.Name))
-                            ClientInviteRow(client.Name,client.Account!=null &&
-                                client.Account.Backend==BackendClient.BaseUrl?client.Account.UserId:0);
+                            ClientInviteRow(InviteTargetForClient(client), client);
                     }
                     else foreach(var client in organizationClients.Where(c=>c!=null&&!c.archived).OrderBy(c=>c.name))
-                        ClientInviteRow(client.name,client.linked_user_id,client.id);
+                        ClientInviteRow(InviteTargetForOrganizationClient(clientWorkspace,client));
                     if(shown==0)ClientText(ClientRow(list,"Empty",60),F("No clients available.","暂无可用来访者。"),14,.04f,.05f,.92f,.90f,HomeMuted);
-                    result.text=F("Invite a connected client to the current session.","邀请已连接的来访者加入当前会话。");
+                    result.text=F("Choose a client to invite to your session.","选择要邀请加入会话的来访者。");
                     return;
                 }
                 if(state==null)
                 {
-                    result.text=service.Error??F("Loading your friend ID…","正在加载你的好友 ID…");
+                    result.text=service.Error??F("Loading contacts…","正在加载联系人…");
                     return;
                 }
-                result.text=service.Error??F("Find friends using their friend ID.","使用好友 ID 搜索并添加好友。");
+                result.text=service.Error??"";
+                var avatarRecords = tab == "friends" ? LoadScheduleClientRecords() : Array.Empty<Sandplay.Data.ClientRecord>();
                 foreach(var person in state.people.Where(p=>tab=="friends"?p.state=="accepted":
                     tab=="requests"?p.state=="pending":false))
                 {
                     if(person.state=="accepted")
                     {
-                        CreateFriendRow(list,person,false,()=>
+                        CreateFriendRow(list,person,false,FindAvatarClient(avatarRecords, person.id),()=>
                         {
                             if(box.Find("Friend menu")!=null)return;
                             var menu=ClientRect(box,"Friend menu",.42f,.38f,.54f,.22f);menu.gameObject.AddComponent<Image>().color=new Color(.08f,.12f,.18f);
@@ -312,7 +307,7 @@ namespace Sandplay.Core
                     var row=ClientRow(list,"Blocked",50);ClientText(row,person.name,13,.02f,.05f,.6f,.9f,HomeMuted);
                     ClientButton(row,F("Unblock","取消屏蔽"),.65f,.06f,.33f,.88f,()=>Action(person,"unblock"));
                 }
-                if(tab=="friends" && !state.people.Any(p=>p.state=="accepted"))ClientText(ClientRow(list,"Empty",60),F("No friends yet. Search by ID above.","暂无好友。在上方通过 ID 搜索。"),14,.04f,.05f,.92f,.90f,HomeMuted);
+                if(tab=="friends" && !state.people.Any(p=>p.state=="accepted"))ClientText(ClientRow(list,"Empty",60),F("No contacts yet.","暂无联系人。"),14,.04f,.05f,.92f,.90f,HomeMuted);
                 if(tab=="requests" && !state.people.Any(p=>p.state=="pending"))ClientText(ClientRow(list,"Empty",60),F("No friend requests.","暂无好友请求。"),14,.04f,.05f,.92f,.90f,HomeMuted);
                 if(tab=="blocked" && (state.blocked==null || state.blocked.Length==0))ClientText(ClientRow(list,"Empty",60),F("No blocked users.","暂无已屏蔽用户。"),14,.04f,.05f,.92f,.90f,HomeMuted);
             }
@@ -338,34 +333,10 @@ namespace Sandplay.Core
             {
                 string choice=tabs[i];
                 float width=.92f/tabs.Length;
-                var tabButton=ClientButton(box,captions[i],.04f+i*width,.575f,width,.05f,()=>{tab=choice;searching=false;Render();});
+                var tabButton=ClientButton(box,captions[i],.04f+i*width,.79f,width,.065f,()=>{tab=choice;Render();});
                 tabButtons.Add(tabButton);
                 if(choice=="requests")requestsBadge=CreateRequestBadge(tabButton.transform);
             }
-            list.parent.GetComponent<RectTransform>().anchorMax=new Vector2(.96f,.56f);
-            result.rectTransform.anchorMin=new Vector2(.04f,.63f);result.rectTransform.anchorMax=new Vector2(.96f,.675f);
-            searchButton=ClientButton(box,F("Search","搜索"),.75f,.68f,.21f,.07f,()=>
-            {
-                if(busy)return;
-                string id=code.text.Trim().ToUpperInvariant();
-                if(id.Length!=6 || id.Any(c=>c<'A' || c>'Z')){result.text=F("Enter the 6-letter friend ID.","请输入 6 位字母好友 ID。");return;}
-                busy=true;searching=true;service.Request<FriendPerson>("search/?code="+id,null,person=>
-                {
-                    if(!Current())return;busy=false;ClearClientChildren(list);result.text=person.name;
-                    if(person.id==BackendClient.Instance.UserId){result.text=F("This is your ID.","这是你的 ID。");return;}
-                    var row=ClientRow(list,"Search result",64);
-                    var avatar=ClientRect(row,"Avatar",0,.5f,0,0);
-                    avatar.pivot=new Vector2(0,.5f);avatar.anchoredPosition=new Vector2(6,0);avatar.sizeDelta=new Vector2(34,34);
-                    var circle=avatar.gameObject.AddComponent<Image>();circle.sprite=Sandplay.UI.SessionAvatars.Circle();circle.color=new Color(.28f,.39f,.52f);
-                    var initial=string.IsNullOrWhiteSpace(person.name)?"?":System.Globalization.StringInfo.GetNextTextElement(person.name.Trim()).ToUpperInvariant();
-                    var label=ClientText(avatar,initial,16,0,0,1,1,Color.white);label.alignment=TextAlignmentOptions.Center;
-                    avatar.gameObject.AddComponent<Sandplay.UI.AccountAvatar>().SetPerson(person.id,person.avatar_url,label);
-            avatar.gameObject.AddComponent<Button>().onClick.AddListener(() => OpenFriendProfile(person));
-                    var nameLabel=ClientText(row,person.name,14,0,.08f,.62f,.84f,HomeText);
-                    nameLabel.rectTransform.offsetMin=new Vector2(46,0);
-                    ClientButton(row,F("Add friend","添加好友"),.64f,.1f,.34f,.8f,()=>Action(person,"request"));
-                },Error);
-            });
             var statsButton=ClientButton(box,F("My stats","我的统计"),.04f,.035f,.44f,.065f,()=>
             {
                 if(busy || service.State==null || box.Find("Presence choices")!=null)return;
@@ -383,10 +354,16 @@ namespace Sandplay.Core
                 }
             });
             StyleFriendActionButton(statsButton,HomeTeal);
-            var refreshButton=ClientButton(box,F("Refresh","刷新"),.52f,.035f,.44f,.065f,()=>{searching=false;Render();service.Refresh();});
+            void RefreshFriends(){if(busy)return;Render();service.Refresh();}
+            var refreshButton=ClientButton(box,F("Refresh","刷新"),.52f,.035f,.44f,.065f,RefreshFriends);
             StyleFriendActionButton(refreshButton,HomeChromeButton);
+            UseMobileList(list, RefreshFriends, layout: mobile =>
+            {
+                refreshButton.gameObject.SetActive(!mobile);
+                ((RectTransform)statsButton.transform).anchorMax = new Vector2(mobile ? .96f : .48f, .1f);
+            });
             service.Changed+=Render;box.gameObject.AddComponent<FriendViewLifetime>().Released=()=>service.Changed-=Render;Render();service.Refresh();
-            StartCoroutine(Watch());
+            if (Application.isPlaying) StartCoroutine(Watch());
             IEnumerator Watch(){while(Current())yield return new WaitForSeconds(.5f);service.Changed-=Render;if(dialog!=null && _clientDialog==dialog)CloseClientDialog();}
         }
 
@@ -404,13 +381,27 @@ namespace Sandplay.Core
         int _friendDraftGeneration=-1;
         void OpenFriendConversation(FriendPerson person)
         {
-            if(!BackendClient.Instance.ExternalContactsAllowed)return;
+            if (IsHomeMenuActive && _chatsPage != null && CanShowChats)
+            {
+                OpenWorkspaceConversation(person);
+                return;
+            }
+            BuildFriendConversation(person);
+        }
+
+        private void BuildFriendConversation(FriendPerson person, RectTransform host = null)
+        {
+            if (person == null || !BackendClient.Instance.ExternalContactsAllowed) return;
             var service=FriendsClient.Instance;service.EnsureAccount();
             if(!BackendClient.Instance.IsLoggedIn){OpenLoginScreen();return;}
             if(_friendDraftGeneration!=service.Generation){_friendDrafts.Clear();_friendDraftGeneration=service.Generation;}
             if(_friendChatWindow!=null && _friendChatCode==person.code){_friendChatWindow.transform.SetAsLastSibling();return;}
-            var box=CreateFloatingFriendChat(person);var dialog=_friendChatWindow;int generation=service.Generation;
-            bool Current()=>dialog!=null && _friendChatWindow==dialog && generation==service.Generation;
+            bool workspace = host != null;
+            var box = workspace ? CreateWorkspaceConversation(host, person) : CreateFloatingFriendChat(person);
+            var dialog = _friendChatWindow;
+            int generation = service.Generation;
+            bool Current() => dialog != null && dialog.activeInHierarchy &&
+                _friendChatWindow == dialog && generation == service.Generation;
             var notice=ClientRect(box,"StorageNotice",0,.79f,1,.065f);
             notice.gameObject.AddComponent<Image>().color=HomeIsLight?new Color(.965f,.975f,.974f):new Color(.055f,.12f,.14f);
             var noticeIcon=ClientText(notice,"ⓘ",18,.04f,0,.08f,1,HomeMuted);noticeIcon.alignment=TextAlignmentOptions.Center;
@@ -425,6 +416,7 @@ namespace Sandplay.Core
             var messages=new SortedDictionary<long,FriendMessage>();long before=0,receivedThrough=0,acknowledgedThrough=0;bool loading=false,sending=false,canSend=true,historyInitialized=false;float retryAt=0;int failures=0;
             string lastJson="";Button send=null,invite=null,older=null,newMessages=null;
             bool hasUnreadBelow=false;
+            MobileListGestures historyGestures = null;
             void RefreshActions()
             {
                 if(send!=null)send.interactable=canSend&&!sending;
@@ -433,10 +425,11 @@ namespace Sandplay.Core
                     invite.interactable=canSend&&!sending;
                     var net=NetworkBootstrapper.Instance;
                     bool hosting=net!=null&&net.IsOnline&&net.IsHost&&IsValidJoinRoomCode(net.RoomCode);
-                    invite.GetComponentInChildren<TMP_Text>().text=hosting
+                    invite.GetComponentInChildren<TMP_Text>(true).text=hosting
                         ?F("Invite to session","邀请加入会话"):F("Host session","主持会话");
                 }
                 if(older!=null)older.interactable=before>0&&!loading;
+                if (historyGestures != null) historyGestures.HasMore = before > 0 && !loading;
             }
             void LoadError(string error)
             {
@@ -448,14 +441,42 @@ namespace Sandplay.Core
             {
                 if(!Current())return;sending=false;status.text=error;RefreshActions();
             }
-            bool CanMarkRead()=>Current() && Application.isFocused && dialog.transform.GetSiblingIndex()==dialog.transform.parent.childCount-1 &&
-                dialog.transform.Find("ReportMessageOverlay")==null && !hasUnreadBelow;
+            bool CanMarkRead() => Current() && Application.isFocused &&
+                (workspace ? IsHomeMenuActive && _activeHomeNav == "chats" && (_clientDialog == null || !_clientDialog.activeInHierarchy) :
+                    dialog.transform.GetSiblingIndex() == dialog.transform.parent.childCount - 1) &&
+                dialog.transform.Find("ReportMessageOverlay") == null && !hasUnreadBelow;
+            _canReadCurrentChat = () => CanMarkRead() && scroll.verticalNormalizedPosition < .05f;
             void MarkRead()
             {
                 if(!CanMarkRead() || receivedThrough<=acknowledgedThrough)return;
                 long cursor=receivedThrough;
                 service.Request<FriendResult>("conversation/"+person.code+"/read/",new FriendRead{id=cursor},_=>
                 {if(Current()){acknowledgedThrough=Math.Max(acknowledgedThrough,cursor);service.Refresh();}},_=>{});
+            }
+            void AddReportMenu(Transform row, FriendMessage message, float left, float top)
+            {
+                var options = ClientButton(row, "⋯", 1, 1, 0, 0, () => OpenFriendMessageReport(message, blocked =>
+                {
+                    if (!Current()) return;
+                    if (blocked)
+                    {
+                        canSend = false;
+                        input.readOnly = true;
+                        RefreshActions();
+                    }
+                    status.text = F("Report submitted.", "举报已提交。");
+                }));
+                if (workspace)
+                {
+                    options.GetComponent<Image>().color = Color.clear;
+                    WorkspaceLayout.Top(options.transform, 0, 0, top, 40, left, -left - 42);
+                }
+                else
+                {
+                    var rect = (RectTransform)options.transform;
+                    rect.offsetMin = new Vector2(-44, -43);
+                    rect.offsetMax = new Vector2(-4, -3);
+                }
             }
             void Render(bool bottom)
             {
@@ -475,6 +496,49 @@ namespace Sandplay.Core
                         var rightLine=ClientRect(dayRow,"Line",.65f,.49f,.32f,.015f);rightLine.gameObject.AddComponent<Image>().color=HomeCardBorder;
                         var dayText=ClientText(dayRow,localDate.ToString("MMMM d, yyyy",Localization.Culture),11,.36f,0,.28f,1,HomeMuted);
                         dayText.alignment=TextAlignmentOptions.Center;
+                    }
+                    if (workspace && message.invitation)
+                    {
+                        var inviteRow = ClientRow(list, "LiveRoomInvitation", 112);
+                        inviteRow.GetComponent<Image>().color = Color.clear;
+                        float inviteWidth = Mathf.Min(350, Mathf.Max(180, ((RectTransform)box).rect.width * .74f));
+                        bool actions = !mine && (message.state == "pending" || message.state == "accepted");
+                        var inviteCard = ClientRect(inviteRow, "InvitationCard", mine ? 1 : 0, 1, 0, 0);
+                        inviteCard.pivot = new Vector2(mine ? 1 : 0, 1);
+                        inviteCard.anchoredPosition = new Vector2(mine ? -8 : 8, 0);
+                        inviteCard.sizeDelta = new Vector2(inviteWidth, actions ? 108 : 70);
+                        var surface = inviteCard.gameObject.AddComponent<Image>();
+                        StyleWorkspaceCard(surface, HomeIsLight ? new Color32(249, 241, 223, 255) : new Color32(43, 42, 34, 255));
+                        inviteCard.GetComponent<Outline>().effectColor = HomeIsLight ? new Color32(148, 111, 56, 255) : new Color32(194, 153, 100, 255);
+                        var icon = ClientRect(inviteCard, "RoomIcon", 0, 0, 0, 0);
+                        WorkspaceLayout.Top(icon, 0, 0, 14, 24, 11, -35);
+                        AddHomeIconGraphic(icon, "host", Vector2.zero, Vector2.one, EntryInk);
+                        var headline = ClientText(inviteCard, F("Live room invite", "在线会话邀请"), 16, 0, 0, 1, 0, EntryInk);
+                        headline.fontStyle = FontStyles.Bold;
+                        WorkspaceLayout.Top(headline.transform, 0, 1, 8, 26, 42, 12);
+                        var details = ClientText(inviteCard, message.state == "pending" ?
+                            F("Room open · Valid for 10 minutes", "房间已开启 · 10 分钟内有效") : InvitationStatus(message.state),
+                            14, 0, 0, 1, 0, EntryMuted);
+                        WorkspaceLayout.Top(details.transform, 0, 1, 32, 20, 42, 12);
+                        if (actions)
+                        {
+                            bool pending = message.state == "pending";
+                            var accept = WorkspaceAction(inviteCard, pending ? F("Accept & join", "接受并加入") :
+                                F("Join again", "再次加入"), () => HandleInvite(message, "accept"), true);
+                            WorkspaceLayout.Bottom(accept.transform, 0, pending ? .60f : 1, 9, 44, 10, pending ? 4 : 10);
+                            if (pending)
+                            {
+                                var decline = WorkspaceAction(inviteCard, F("Decline", "拒绝"), () => HandleInvite(message, "decline"));
+                                WorkspaceLayout.Bottom(decline.transform, .60f, 1, 9, 44, 4, 10);
+                            }
+                        }
+                        float cardHeight = actions ? 108 : 70;
+                        var inviteTime = ClientText(inviteRow, stamp, 12, 0, 0, 1, 0, EntryMuted);
+                        inviteTime.alignment = mine ? TextAlignmentOptions.Right : TextAlignmentOptions.Left;
+                        WorkspaceLayout.Top(inviteTime.transform, 0, 1, cardHeight + 2, 18, 8, 8);
+                        inviteRow.GetComponent<LayoutElement>().preferredHeight = cardHeight + 23;
+                        if (!mine) AddReportMenu(inviteRow, message, inviteWidth + 13, 2);
+                        continue;
                     }
                     string body=message.invitation?F("Session invitation · ","会话邀请 · ")+InvitationStatus(message.state):message.text;
                     float maxBubble=Mathf.Max(190,((RectTransform)box).rect.width*.67f);
@@ -496,31 +560,23 @@ namespace Sandplay.Core
                     float bubbleWidth=Mathf.Clamp(preferred.x+26,54,maxBubble);
                     float bubbleHeight=Mathf.Max(38,preferred.y+18);
                     bubble.sizeDelta=new Vector2(bubbleWidth,bubbleHeight);
-                    bubble.anchoredPosition=new Vector2(mine?-8:8,-21);
+                    float bubbleY = workspace ? 4 : 21;
+                    bubble.anchoredPosition=new Vector2(mine?-8:8,-bubbleY);
                     text.rectTransform.offsetMin=new Vector2(13,8);text.rectTransform.offsetMax=new Vector2(-13,-8);
                     var sender=ClientText(row,mine?F("You","你"):person.name,11,0,0,1,1,HomeMuted);
                     sender.rectTransform.anchorMin=sender.rectTransform.anchorMax=new Vector2(mine?1:0,1);
                     sender.rectTransform.pivot=new Vector2(mine?1:0,1);sender.rectTransform.sizeDelta=new Vector2(maxBubble,18);
                     sender.rectTransform.anchoredPosition=new Vector2(mine?-8:8,-1);
                     sender.alignment=mine?TextAlignmentOptions.Right:TextAlignmentOptions.Left;
-                    var time=ClientText(row,stamp,10,0,0,1,1,HomeMuted);
+                    sender.gameObject.SetActive(!workspace);
+                    var time=ClientText(row,stamp,workspace ? 12 : 10,0,0,1,1,HomeMuted);
                     time.rectTransform.anchorMin=time.rectTransform.anchorMax=new Vector2(mine?1:0,1);
                     time.rectTransform.pivot=new Vector2(mine?1:0,1);time.rectTransform.sizeDelta=new Vector2(100,17);
-                    time.rectTransform.anchoredPosition=new Vector2(mine?-8:8,-bubbleHeight-24);
+                    time.rectTransform.anchoredPosition=new Vector2(mine?-8:8,-bubbleHeight-bubbleY-3);
                     time.alignment=mine?TextAlignmentOptions.Right:TextAlignmentOptions.Left;
-                    if(!mine)
-                    {
-                        var options=ClientButton(row,"⋯",1,1,0,0,()=>OpenFriendMessageReport(message,blocked=>
-                        {
-                            if(!Current())return;
-                            if(blocked){canSend=false;send.interactable=false;invite.interactable=false;}
-                            status.text=F("Report submitted.","举报已提交。");
-                        }));
-                        var optionsRect=(RectTransform)options.transform;
-                        optionsRect.offsetMin=new Vector2(-44,-43);optionsRect.offsetMax=new Vector2(-4,-3);
-                    }
+                    if (!mine) AddReportMenu(row, message, workspace ? bubbleWidth + 12 : 0, workspace ? 3 : 0);
                     bool actionable=message.invitation && !mine && (message.state=="pending" || message.state=="accepted");
-                    float height=bubbleHeight+43+(actionable?42:0);
+                    float height=bubbleHeight+(workspace ? 27 : 43)+(actionable?42:0);
                     row.GetComponent<LayoutElement>().preferredHeight=height;
                     if(actionable)
                     {
@@ -536,7 +592,8 @@ namespace Sandplay.Core
             }
             void Load(bool previous=false)
             {
-                if(!Current() || loading || Time.unscaledTime<retryAt)return;loading=true;RefreshActions();
+                if(!Current() || loading || previous && before<=0 || Time.unscaledTime<retryAt)return;loading=true;RefreshActions();
+                if (previous) status.text = F("Loading earlier messages…", "正在加载更早的消息…");
                 string path="conversation/"+person.code+"/"+(previous?"?before="+before:receivedThrough>0?"?after="+receivedThrough:"");
                 service.Request<FriendHistory>(path,null,history=>
                 {
@@ -566,7 +623,9 @@ namespace Sandplay.Core
                         if(!previous)lastJson=json;
                     }
                     loading=false;RefreshActions();
-                    status.text=canSend?F("Messages are stored on the server.","消息保存在服务器上。"):F("Read only. Add this person again to chat.","只读。重新添加为好友后可聊天。");
+                    if (workspace && messages.Count > 0) RecordChatSummary(person.code, messages.Values.Last());
+                    input.readOnly = !canSend;
+                    status.text=canSend?F("Messages are stored on the server.","消息保存在服务器上。"):F("This conversation is read-only.","此聊天为只读。");
                     if(!previous && history.after==0 && atBottom)MarkRead();
                     if(!previous && history.after>0)Load();
                 },LoadError);
@@ -597,7 +656,9 @@ namespace Sandplay.Core
                 service.Request<FriendMessage>("conversation/"+person.code+"/",payload,value=>
                 {
                     if(!Current())return;sending=false;RefreshActions();service.ConfirmMessage(person.code,payload.nonce);
-                    if(input.text.Trim()==text)input.text="";messages[value.id]=value;Render(true);Load();service.Refresh();
+                    if(input.text.Trim()==text)input.text="";messages[value.id]=value;
+                    if (workspace) RecordChatSummary(person.code, value);
+                    Render(true);Load();service.Refresh();
                 },SendError);
             },true);
             send.GetComponentInChildren<TMP_Text>().text="➤";
@@ -605,6 +666,7 @@ namespace Sandplay.Core
             older=ClientButton(box,"↑  "+F("Earlier messages","更早的消息"),.34f,.735f,.32f,.045f,()=>Load(true));
             older.GetComponent<Image>().color=Color.clear;
             older.GetComponentInChildren<TMP_Text>().color=HomePrimary;
+            historyGestures = UseMobileList(list, null, () => Load(true), mobile => older.gameObject.SetActive(!mobile), moreAtTop: true);
             invite=ClientButton(box,F("Invite to session","邀请加入会话"),.04f,.135f,.34f,.05f,()=>
             {
                 var net=NetworkBootstrapper.Instance;
@@ -618,7 +680,7 @@ namespace Sandplay.Core
                 }
                 sending=true;RefreshActions();service.Request<FriendMessage>("conversation/"+person.code+"/",new FriendSend{nonce=Guid.NewGuid().ToString(),room=net.RoomCode},value=>{if(Current()){sending=false;RefreshActions();messages[value.id]=value;Render(true);Load();}},SendError);
             });
-            ClientButton(box,F("Friends","好友"),.70f,.135f,.26f,.05f,()=>OpenFriendsWindow());
+            if (!workspace) ClientButton(box,F("Friends","好友"),.70f,.135f,.26f,.05f,()=>OpenFriendsWindow());
             var composerHint=ClientText(box,F("Enter to send · Shift + Enter for a new line","按 Enter 发送 · Shift + Enter 换行"),10,.04f,.008f,.76f,.03f,HomeMuted);
             newMessages=ClientButton(box,F("New messages ↓","新消息 ↓"),.55f,.675f,.41f,.045f,()=>
             {
@@ -631,6 +693,65 @@ namespace Sandplay.Core
                 if(hasUnreadBelow && !loading && scroll.verticalNormalizedPosition<.01f)
                 {hasUnreadBelow=false;newMessages.gameObject.SetActive(false);MarkRead();}
             });
+            if (workspace)
+            {
+                var avatar = ClientRect(box, "Avatar", 0, 0, 0, 0);
+                AddWorkspaceAvatar(avatar, person, FindAvatarClient(LoadScheduleClientRecords(), person.id));
+                avatar.gameObject.AddComponent<Button>().onClick.AddListener(() => OpenFriendProfile(person));
+                var heading = ClientText(box, person.name, 20, 0, 0, 1, 0, EntryInk);
+                heading.fontStyle = FontStyles.Bold;
+                heading.enableWordWrapping = false;
+                var online = ClientText(box, FriendStatus(person.presence), 13, 0, 0, 1, 0, EntryMuted);
+                var back = WorkspaceAction(box, "", BackFromWorkspaceConversation);
+                back.name = "BackToChats";
+                RecordSearchGlyph.StyleBackButton(back, EntryInk);
+                var more = WorkspaceAction(box, "⋯", () => OpenConversationActions(person, invite,
+                    messages.Values.LastOrDefault(message => message.sender != BackendClient.Instance.UserId)));
+                more.name = "ConversationActions";
+                StyleWorkspaceAction(invite);
+                StyleWorkspaceAction(send, true);
+                send.GetComponentInChildren<TMP_Text>().gameObject.SetActive(false);
+                AddChatGlyph(ClientRect(send.transform, "SendIcon", .23f, .23f, .54f, .54f), Color.white,
+                    RecordSearchGlyph.Kind.Send);
+                if (input.placeholder is TMP_Text composerPlaceholder)
+                {
+                    composerPlaceholder.alignment = TextAlignmentOptions.MidlineLeft;
+                    composerPlaceholder.enableAutoSizing = false;
+                    composerPlaceholder.fontSize = 15;
+                }
+                var inviteIcon = AddHomeIconGraphic(invite.transform, "calendar", new Vector2(.22f, .22f),
+                    new Vector2(.78f, .78f), EntryInk);
+                var inviteLabel = invite.GetComponentInChildren<TMP_Text>(true);
+                composerHint.gameObject.SetActive(false);
+                notice.GetComponent<Image>().color = Color.clear;
+                noticeIcon.gameObject.SetActive(false);
+                status.rectTransform.anchorMin = Vector2.zero;
+                status.rectTransform.anchorMax = Vector2.one;
+                status.rectTransform.offsetMin = Vector2.zero;
+                status.rectTransform.offsetMax = Vector2.zero;
+                ((RectTransform)input.transform).gameObject.name = "MessageComposer";
+                ((RectTransform)box).gameObject.AddComponent<KeyboardAwareLayout>().Configure(input, (size, keyboard) =>
+                {
+                    bool narrow = _chatsCompact || size.x < 495;
+                    float avatarX = _chatsCompact ? 54 : 16;
+                    float titleX = avatarX + 53;
+                    back.gameObject.SetActive(_chatsCompact);
+                    WorkspaceLayout.Top(back.transform, 0, 0, 7, 42, 7, -49);
+                    WorkspaceLayout.Top(avatar, 0, 0, 8, 43, avatarX, -avatarX - 43);
+                    WorkspaceLayout.Top(heading.transform, 0, 1, 7, 27, titleX, narrow ? 107 : 228);
+                    WorkspaceLayout.Top(online.transform, 0, 1, 34, 21, titleX, narrow ? 107 : 228);
+                    WorkspaceLayout.Top(more.transform, 1, 1, 8, 42, -51, 9);
+                    inviteLabel.gameObject.SetActive(!narrow);
+                    inviteIcon.gameObject.SetActive(narrow);
+                    WorkspaceLayout.Top(invite.transform, 1, 1, 8, 42, narrow ? -103 : -224, 61);
+                    WorkspaceLayout.Top(notice, 0, 1, 59, 24, 13, 13);
+                    WorkspaceLayout.Top(older.transform, .22f, .78f, 84, 32);
+                    WorkspaceLayout.Body(list.parent, 0, 1, historyGestures.IsMobile ? 84 : 117, keyboard + 65, 6, 6);
+                    WorkspaceLayout.Top(input.transform, 0, 1, size.y - keyboard - 55, 45, 10, 62);
+                    WorkspaceLayout.Top(send.transform, 1, 1, size.y - keyboard - 55, 45, -54, 9);
+                    WorkspaceLayout.Top(newMessages.transform, .46f, 1, size.y - keyboard - 101, 37, 0, 13);
+                });
+            }
             Load();StartCoroutine(Poll());
             IEnumerator Poll()
             {

@@ -20,7 +20,7 @@ namespace Sandplay.Core
     public partial class SceneBootstrapper : MonoBehaviour
     {
         // Relay server address (change to your Aliyun ECS public IP)
-        private const string RelayAddress = "api.sandtraypro.com";
+        private static string RelayAddress => AccountRegion.Host;
 
         private void UpdateRoomCodeDisplay()
         {
@@ -51,11 +51,14 @@ namespace Sandplay.Core
             public int UserId;
             public string Name;
             public string AvatarUrl;
-            public string FriendCode;
+            public string IdentityCode;
+            public string AccountCode;
             public string OrganizationId;
             public string OrganizationClientId;
             public bool IsOrganization => !string.IsNullOrEmpty(OrganizationId) &&
                 !string.IsNullOrEmpty(OrganizationClientId);
+            public bool HasAccount => UserId > 0 &&
+                (Guid.TryParse(IdentityCode, out _) || !string.IsNullOrWhiteSpace(AccountCode));
         }
         private GameObject _contextInviteCard;
         private Coroutine _contextInviteRoutine;
@@ -68,7 +71,7 @@ namespace Sandplay.Core
         private SessionInviteTarget InviteTargetForClient(ClientRecord client)
         {
             if (client == null) return null;
-            var account = client.Account;
+            var account = client.Account?.Backend == BackendClient.BaseUrl ? client.Account : null;
             var person = account == null ? null : Array.Find(
                 FriendsClient.Instance.State?.people ?? Array.Empty<FriendPerson>(),
                 item => item != null && item.id == account.UserId);
@@ -77,7 +80,8 @@ namespace Sandplay.Core
                 UserId = account?.UserId ?? 0,
                 Name = client.Name,
                 AvatarUrl = person?.avatar_url,
-                FriendCode = person?.code ?? account?.IdentityCode,
+                IdentityCode = person?.code ?? account?.IdentityCode,
+                AccountCode = account?.AccountCode,
             };
         }
 
@@ -85,7 +89,7 @@ namespace Sandplay.Core
             new SessionInviteTarget
             {
                 UserId = person.id, Name = person.name, AvatarUrl = person.avatar_url,
-                FriendCode = person.code,
+                IdentityCode = person.code,
             };
 
         private static SessionInviteTarget InviteTargetForOrganizationClient(
@@ -168,31 +172,64 @@ namespace Sandplay.Core
         }
 
         private void EnterAuthorizedSandbox(string boardName, bool isNew, float width, float depth,
-            string clientId, string organizationId, string organizationClientId, SessionInviteTarget inviteTarget, bool circularTray = false)
+            string clientId, string organizationId, string organizationClientId, SessionInviteTarget inviteTarget,
+            bool circularTray = false, Action openBoardReport = null, Action exitBoardReview = null, SessionData reviewSnapshot = null)
         {
             if (LocalAccountStorage.RequiresRestart) { LocalAccountStorage.ShowRestartShield(); return; }
             EndTestTableReview();
-            SetScheduledTableMode(!string.IsNullOrEmpty(_pendingScheduleStartId) || !string.IsNullOrEmpty(_activeScheduleId) || !string.IsNullOrEmpty(_runningTestId));
             if (_enterSandboxRoutine != null)
                 StopCoroutine(_enterSandboxRoutine);
             if (isNew && SessionManager.Instance != null)
                 boardName = SessionManager.Instance.GetAvailableSessionName(boardName);
             _enterSandboxRoutine = StartCoroutine(EnterSandboxRoutine(boardName, isNew, width, depth,
-                clientId, organizationId, organizationClientId, inviteTarget, circularTray));
+                clientId, organizationId, organizationClientId, inviteTarget, circularTray,
+                openBoardReport: openBoardReport, exitBoardReview: exitBoardReview, reviewSnapshot: reviewSnapshot));
+        }
+
+        private void StartGuestDemo()
+        {
+            if (BackendClient.Instance.IsLoggedIn || _enterSandboxRoutine != null) return;
+            if (LocalAccountStorage.RequiresRestart) { LocalAccountStorage.ShowRestartShield(); return; }
+            _pendingHostMode = HostMode.None;
+            _pendingScheduleStartId = null;
+            _enterSandboxRoutine = StartCoroutine(EnterSandboxRoutine(Localization.Get("entry.demo_title"),
+                true, 10f, 10f, null, null, null, null, demo: true));
+        }
+
+        private string HostedClientCodeAccess()
+        {
+            var backend = BackendClient.Instance;
+            var board = SessionManager.Instance;
+            if (backend == null || !backend.IsTherapistAccount || backend.IsOrganizationTherapist || board == null ||
+                !string.IsNullOrEmpty(_pendingScheduleStartId) || !string.IsNullOrEmpty(backend.ActiveHostingOrganizationId) ||
+                !string.IsNullOrEmpty(board.CurrentOrganizationId) || !string.IsNullOrEmpty(board.CurrentOrganizationClientId))
+                return null;
+            if (string.IsNullOrEmpty(board.CurrentClientId)) return "linked";
+            try
+            {
+                var client = ClientStore.GetAll().Find(item => item.Id == board.CurrentClientId && !item.Archived);
+                var account = client?.Account;
+                return account != null && account.UserId > 0 && account.Backend == BackendClient.BaseUrl
+                    ? account.UserId.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
+            }
+            catch (Exception error) when (error is InvalidDataException || error is IOException || error is UnauthorizedAccessException)
+            { return null; }
         }
 
         private IEnumerator EnterSandboxRoutine(string boardName, bool isNew, float width, float depth,
-            string clientId, string organizationId, string organizationClientId, SessionInviteTarget inviteTarget, bool circularTray = false)
+            string clientId, string organizationId, string organizationClientId, SessionInviteTarget inviteTarget,
+            bool circularTray = false, bool demo = false, Action openBoardReport = null, Action exitBoardReview = null,
+            SessionData reviewSnapshot = null)
         {
             // Game pattern: veil first so players never see a half-built board hitch.
             ShowBoardLoadingOverlay(boardName, isNew);
             SetBoardLoadingProgress(0.08f, Localization.Get(isNew ? "board.loading_new" : "board.loading"));
             yield return null;
 
-            _currentBoardName = boardName;
+            _currentBoardName = demo ? null : boardName;
             if (SessionManager.Instance != null)
             {
-                SessionManager.Instance.PrepareBoard(boardName, isNew ? clientId : null,
+                SessionManager.Instance.PrepareBoard(_currentBoardName, isNew ? clientId : null,
                     isNew ? organizationId : null, isNew ? organizationClientId : null);
             }
             if (_mainMenuPanel != null) _mainMenuPanel.SetActive(false);
@@ -240,7 +277,8 @@ namespace Sandplay.Core
                 }
                 else
                 {
-                    SessionManager.Instance?.LoadSession(boardName);
+                    if (reviewSnapshot != null) SessionManager.Instance?.ApplyLiveReview(reviewSnapshot);
+                    else SessionManager.Instance?.LoadSession(boardName);
                     // Saved boards can have different dimensions from the menu's
                     // default tray. Keep the room and its light ranges in sync.
                     BuildTherapyRoom();
@@ -252,7 +290,7 @@ namespace Sandplay.Core
                 Debug.LogWarning($"[Sandbox] Board preparation failed: {ex.Message}");
             }
 
-            if (isNew && newScenePrepared && SessionManager.Instance != null)
+            if (!demo && isNew && newScenePrepared && SessionManager.Instance != null)
             {
                 bool completed = false;
                 SessionManager.Instance.SaveNewSession(boardName, () => completed = true,
@@ -261,7 +299,7 @@ namespace Sandplay.Core
                 if (createError != null) Debug.LogWarning("[Sandbox] New table save failed: " + createError);
             }
 
-            if (SessionManager.Instance == null || !SessionManager.Instance.BoardReady)
+            if (demo ? !newScenePrepared : SessionManager.Instance == null || !SessionManager.Instance.BoardReady)
             {
                 if (LocalAccountStorage.RequiresRestart) { LocalAccountStorage.ShowRestartShield(); yield break; }
                 HideBoardLoadingOverlay();
@@ -274,7 +312,7 @@ namespace Sandplay.Core
                 _enterSandboxRoutine = null;
                 yield break;
             }
-            SessionManager.Instance.BeginAutoSave();
+            if (!demo && openBoardReport == null) SessionManager.Instance.BeginAutoSave();
 
             SetBoardLoadingProgress(0.62f, Localization.Get("board.loading_objects"));
             yield return null;
@@ -307,7 +345,16 @@ namespace Sandplay.Core
                     _roomCodeText.text = Localization.Get("net.connecting");
                 if (_netOverlayGo != null)
                     _netOverlayGo.SetActive(true);
-                NetworkBootstrapper.Instance?.StartHostRelay(RelayAddress, _hostTherapistMode);
+                try
+                {
+                    PrepareHostRecovery(boardName);
+                    NetworkBootstrapper.Instance?.StartHostRelay(RelayAddress, _hostTherapistMode, HostedClientCodeAccess(),
+                        _hostingRecovery?.Scheduled == false ? _hostingRecovery.Id : null);
+                }
+                catch (Exception error) when (error is IOException || error is InvalidDataException || error is UnauthorizedAccessException)
+                {
+                    ShowConnectionError(F("The recovery record could not be saved. Try hosting again.", "无法保存会话恢复记录，请重新主持。"));
+                }
             }
             else if (_pendingHostMode == HostMode.LAN)
             {
@@ -317,11 +364,20 @@ namespace Sandplay.Core
 
             // Local recording is available to every account, including offline use.
             // Plan checks apply when playing a saved replay, not when capturing it.
-            string reviewId=isNew?null:SessionManager.Instance.LoadSessionData(boardName)?.ScheduledReviewId;
-            if(string.IsNullOrEmpty(reviewId))StartLocalReplayRecording(boardName);
+            string reviewId=isNew||reviewSnapshot!=null?null:SessionManager.Instance.LoadSessionData(boardName)?.ScheduledReviewId;
+            if(!demo && openBoardReport == null && string.IsNullOrEmpty(reviewId))StartLocalReplayRecording(boardName);
 
             if (_sandboxUI != null) _sandboxUI.SetActive(true);
-            if(!string.IsNullOrEmpty(reviewId))BeginTestTableReview(boardName,reviewId);
+            if (openBoardReport != null)
+            {
+                _exitBoardReportReview = exitBoardReview;
+                BeginReadOnlyTrayReview(F("Exit review", "退出查看"), () =>
+                {
+                    if (_requestTestReportNavigation != null) _requestTestReportNavigation(exitBoardReview);
+                    else exitBoardReview();
+                });
+            }
+            else if(!string.IsNullOrEmpty(reviewId))BeginTestTableReview(boardName,reviewId);
             ShowContextInviteCard(inviteTarget);
 
             // Hold the door-outside view under the veil so the tray overview never flashes first.
@@ -345,6 +401,7 @@ namespace Sandplay.Core
                 OpenCatalogPanel();
 
             _enterSandboxRoutine = null;
+            openBoardReport?.Invoke();
         }
 
         private void StartLocalReplayRecording(string boardName)
@@ -385,8 +442,8 @@ namespace Sandplay.Core
                 System.Globalization.StringInfo.GetNextTextElement(target.Name.Trim()).ToUpperInvariant();
             var avatarLabel = ClientText(avatar, initial, 20, 0, 0, 1, 1, Color.white);
             avatarLabel.alignment = TextAlignmentOptions.Center;
-            if (target.UserId > 0 || !string.IsNullOrWhiteSpace(target.AvatarUrl))
-                avatar.gameObject.AddComponent<AccountAvatar>().SetPerson(target.UserId, target.AvatarUrl, avatarLabel);
+            var localClient = target.IsOrganization ? null : FindAvatarClient(LoadScheduleClientRecords(), target.UserId);
+            SetContactAvatar(avatar, target.UserId, target.AvatarUrl, avatarLabel, localClient);
 
             var name = ClientText(rect, target.Name ?? F("Client", "来访者"), 15, 0, .46f, 1, .34f, Color.white);
             name.rectTransform.offsetMin = new Vector2(74, 0);
@@ -414,41 +471,75 @@ namespace Sandplay.Core
         {
             while (_contextInviteCard != null)
             {
-                var network = NetworkBootstrapper.Instance;
-                bool roomReady = network != null && network.IsOnline && network.IsHost &&
-                    IsValidJoinRoomCode(network.RoomCode);
-                bool recipientReady = target.IsOrganization || IsAcceptedFriend(target);
+                bool roomReady = TryGetInvitationRoom(out _);
+                bool recipientReady = target.IsOrganization || target.HasAccount;
                 if (!_contextInviteSending && !_contextInviteSent && _contextInviteButton != null)
                     _contextInviteButton.interactable = roomReady && recipientReady;
                 if (!_contextInviteSending && !_contextInviteSent && _contextInviteStatus != null &&
                     string.IsNullOrEmpty(_contextInviteError))
                     _contextInviteStatus.text = !roomReady ? F("Connecting…", "连接中…") :
                         recipientReady ? F("Ready to invite", "可以邀请") :
-                        F("Friend connection required", "需要先建立好友连接");
+                        F("Link a client account to invite them", "请先关联来访者账号");
                 yield return new WaitForSecondsRealtime(.35f);
             }
         }
 
-        private static bool IsAcceptedFriend(SessionInviteTarget target)
+        private bool TryGetInvitationRoom(out string room)
         {
-            var people = FriendsClient.Instance.State?.people ?? Array.Empty<FriendPerson>();
-            return Array.Exists(people, person => person != null && person.state == "accepted" &&
-                ((target.UserId > 0 && person.id == target.UserId) ||
-                 (!string.IsNullOrEmpty(target.FriendCode) && person.code == target.FriendCode)));
+            var network = NetworkBootstrapper.Instance;
+            room = network?.RoomCode;
+            return network != null && network.IsOnline && network.IsHost && IsValidJoinRoomCode(room);
+        }
+
+        private void SendRoomInvitation(SessionInviteTarget target, Action sent, Action<string> failed)
+        {
+            if (!TryGetInvitationRoom(out var room))
+            {
+                failed(F("Host a session first, then invite the client.", "请先主持会话，然后邀请来访者。"));
+                return;
+            }
+            if (target.IsOrganization)
+            {
+                BackendClient.Instance.InviteOrganizationClientToSession(target.OrganizationId,
+                    target.OrganizationClientId, room, sent, failed);
+                return;
+            }
+            if (!target.HasAccount)
+            {
+                failed(F("Link a client account to invite them.", "请先关联来访者账号。"));
+                return;
+            }
+            var service = FriendsClient.Instance;
+            void Send(string identity)
+            {
+                if (!TryGetInvitationRoom(out var currentRoom) || currentRoom != room)
+                {
+                    failed(F("The hosted session changed. Try inviting again.", "主持的会话已更改，请重新邀请。"));
+                    return;
+                }
+                service.Request<FriendMessage>("conversation/" + identity + "/",
+                    new FriendSend { nonce = Guid.NewGuid().ToString(), room = room }, _ => sent(), failed);
+            }
+            if (Guid.TryParse(target.IdentityCode, out var identityCode)) Send(identityCode.ToString());
+            else service.Request<FriendPerson>("search/?code=" + Uri.EscapeDataString(target.AccountCode), null, person =>
+            {
+                if (person?.id == target.UserId && Guid.TryParse(person.code, out var resolvedCode))
+                    Send(resolvedCode.ToString());
+                else failed(F("This linked account could not be found.", "找不到此关联账号。"));
+            }, failed);
         }
 
         private void SendContextInvitation(SessionInviteTarget target)
         {
-            var network = NetworkBootstrapper.Instance;
-            if (_contextInviteSending || _contextInviteSent || network == null || !network.IsOnline ||
-                !network.IsHost || !IsValidJoinRoomCode(network.RoomCode)) return;
+            if (_contextInviteSending || _contextInviteSent || !TryGetInvitationRoom(out _)) return;
+            var card = _contextInviteCard;
             _contextInviteSending = true;
             _contextInviteError = null;
             _contextInviteButton.interactable = false;
             _contextInviteStatus.text = F("Sending invitation…", "正在发送邀请…");
             void Sent()
             {
-                if (_contextInviteCard == null) return;
+                if (card == null || _contextInviteCard != card) return;
                 _contextInviteSending = false;
                 _contextInviteSent = true;
                 _contextInviteStatus.text = F("Invitation sent", "邀请已发送");
@@ -456,24 +547,12 @@ namespace Sandplay.Core
             }
             void Failed(string error)
             {
-                if (_contextInviteCard == null) return;
+                if (card == null || _contextInviteCard != card) return;
                 _contextInviteSending = false;
                 _contextInviteError = string.IsNullOrWhiteSpace(error) ? F("Could not send", "发送失败") : error;
                 _contextInviteStatus.text = _contextInviteError;
             }
-            if (target.IsOrganization)
-            {
-                BackendClient.Instance.InviteOrganizationClientToSession(target.OrganizationId,
-                    target.OrganizationClientId, network.RoomCode, Sent, Failed);
-                return;
-            }
-            var person = Array.Find(FriendsClient.Instance.State?.people ?? Array.Empty<FriendPerson>(), item =>
-                item != null && item.state == "accepted" &&
-                ((target.UserId > 0 && item.id == target.UserId) || item.code == target.FriendCode));
-            if (person == null) { Failed(F("Friend connection required", "需要先建立好友连接")); return; }
-            FriendsClient.Instance.Request<FriendMessage>("conversation/" + person.code + "/",
-                new FriendSend { nonce = Guid.NewGuid().ToString(), room = network.RoomCode },
-                _ => Sent(), Failed);
+            SendRoomInvitation(target, Sent, Failed);
         }
 
         private void ClearContextInviteCard()
@@ -685,8 +764,10 @@ namespace Sandplay.Core
                 float progress = total <= 0 ? 0f : (float)loaded / total;
                 string status = total <= 0
                     ? Localization.Get("session.loading_receiving")
-                    : Localization.Get("session.loading_objects", loaded, total, Mathf.RoundToInt(progress * 100f));
-                SetBoardLoadingProgress(progress, status);
+                    : loaded == total
+                        ? F("Syncing sand and session state…", "正在同步沙盘和会话状态…")
+                        : Localization.Get("session.loading_objects", loaded, total, Mathf.RoundToInt(progress * 100f));
+                SetBoardLoadingProgress(progress * .95f, status);
             };
             _sessionLoadReadyHandler = () =>
             {
@@ -710,7 +791,6 @@ namespace Sandplay.Core
                     (_sessionLoadingNetwork != null ? _sessionLoadingNetwork.RoomCode : ""));
             SetBoardLoadingProgress(1f, Localization.Get("session.loading_success"));
             if (_boardLoadingSpinner != null) _boardLoadingSpinner.SetActive(false);
-            yield return new WaitForSecondsRealtime(0.35f);
             ClearJoinedSessionLoadingHandlers();
             if (_sandboxUI != null) _sandboxUI.SetActive(true);
             UpdateRoomCodeDisplay();
@@ -820,29 +900,43 @@ namespace Sandplay.Core
 
         private void ShowSandboxExitConfirmation(Action confirmed)
         {
-            var box = ClientDialog(Localization.Get("exit.title"), 480, 280);
-            // Short dialogs need enough title height for the CJK font's line metrics.
-            var title = box.GetComponentInChildren<TMP_Text>();
-            title.rectTransform.anchorMin = new Vector2(.05f, .78f);
-            title.rectTransform.anchorMax = new Vector2(.83f, .96f);
+            var box = WorkspaceDialog(Localization.Get("exit.title"), 395, 207, false, centerOnPhone: true);
             var dialog = _clientDialog;
             string board = _currentBoardName;
             int epoch = LocalAccountStorage.Epoch;
-            // Sandbox toolbar controls have their own canvas at order 50.
-            // Keep both the modal and its blocking backdrop above those controls.
-            var canvas = dialog.AddComponent<Canvas>();
-            canvas.overrideSorting = true;
-            canvas.sortingOrder = 60;
-            dialog.AddComponent<GraphicRaycaster>();
-            ClientText(box, Localization.Get("exit.confirm"), 18, .07f, .35f, .86f, .40f, HomeText);
-            ClientButton(box, "dialog.cancel", .07f, .09f, .40f, .18f, CloseClientDialog);
-            ClientButton(box, "tool.exit", .53f, .09f, .40f, .18f, () =>
+            RaiseAboveSandboxToolbar(dialog);
+            var message = ClientText(box, Localization.Get("exit.confirm"), 16, 0, 0, 1, 0, EntryMuted);
+            message.enableWordWrapping = true;
+            WorkspaceLayout.Top(message.transform, 0, 1, 58, 78, 18, 18);
+            var cancel = WorkspaceAction(box, Localization.Get("dialog.cancel"), CloseClientDialog);
+            var exit = WorkspaceAction(box, Localization.Get("tool.exit"), () =>
             {
                 if (dialog == null || _clientDialog != dialog) return;
                 CloseClientDialog();
                 if (epoch != LocalAccountStorage.Epoch || board != _currentBoardName) return;
                 confirmed?.Invoke();
             }, true);
+            WorkspaceLayout.Bottom(cancel.transform, 0, .5f, 16, 46, 18, 5);
+            WorkspaceLayout.Bottom(exit.transform, .5f, 1, 16, 46, 5, 18);
+        }
+
+        private static void RaiseAboveSandboxToolbar(GameObject dialog)
+        {
+            // Sandbox toolbar controls have their own canvas at order 50.
+            var canvas = dialog.AddComponent<Canvas>();
+            canvas.overrideSorting = true;
+            canvas.sortingOrder = 60;
+            dialog.AddComponent<GraphicRaycaster>();
+        }
+
+        private void OpenSandboxExit()
+        {
+            RequestGamePaneNavigation(() =>
+            {
+                if (!string.IsNullOrEmpty(_runningTestId)) ReturnToMenu();
+                else if (_hostingRecovery != null) ConfirmHostedSessionEnd(_hostingRecovery);
+                else ShowSandboxExitConfirmation(ReturnToMenu);
+            });
         }
 
         private void ReturnToMenu()
@@ -850,16 +944,28 @@ namespace Sandplay.Core
         {
             if (!string.IsNullOrEmpty(_runningTestId))
             {
-                var box=ClientDialog(F("End this test?", "结束测试？"),560,330);
-                ClientText(box,F("Leaving submits your current sandtray and ends this test. The original deadline continues while this dialog is open.",
-                    "离开将提交当前沙盘并结束测试。此窗口打开期间计时仍继续。"),16,.06f,.35f,.88f,.38f,HomeText);
-                ClientButton(box,F("Continue test", "继续测试"),.06f,.08f,.42f,.17f,CloseClientDialog);
-                ClientButton(box,F("Submit and exit", "提交并退出"),.52f,.08f,.42f,.17f,()=>{_finishTestRequested=true;CloseClientDialog();},true);
+                if (_finishTestRequested) return;
+                var box = WorkspaceDialog(F("End this test?", "结束测试？"), 404, 219, false, centerOnPhone: true);
+                RaiseAboveSandboxToolbar(_clientDialog);
+                var message = ClientText(box, F("Leaving submits your current sandtray and ends this test. The timer keeps running.",
+                    "离开将提交当前沙盘并结束测试。计时仍会继续。"), 16, 0, 0, 1, 0, EntryMuted);
+                message.enableWordWrapping = true;
+                WorkspaceLayout.Top(message.transform, 0, 1, 58, 88, 18, 18);
+                var cancel = WorkspaceAction(box, F("Continue test", "继续测试"), CloseClientDialog);
+                var exit = WorkspaceAction(box, F("Submit and exit", "提交并退出"), RequestScheduledTestSubmission, true);
+                exit.GetComponent<Image>().color = WorkspaceDanger;
+                WorkspaceLayout.Bottom(cancel.transform, 0, .5f, 16, 46, 18, 5);
+                WorkspaceLayout.Bottom(exit.transform, .5f, 1, 16, 46, 5, 18);
                 return;
             }
+            LeaveSandbox();
+        }
+
+        private void LeaveSandbox(bool finalTestSaved = false, bool showEndedSchedules = false)
+        {
             ClearJoinedSessionLoadingHandlers();
             // Keep the board open if persistence fails; do not silently discard this session.
-            if (_currentBoardName != null && SessionManager.Instance != null &&
+            if (!finalTestSaved && _currentBoardName != null && SessionManager.Instance != null &&
                 SessionManager.Instance.AutoSaveActive && !SessionManager.Instance.TrySaveCurrentBoard())
             {
                 ShowLockedFeatureDialog(Localization.Get("save.failed"), "save.title", false);
@@ -871,9 +977,12 @@ namespace Sandplay.Core
                 _enterSandboxRoutine = null;
             }
             HideBoardLoadingOverlay();
+            CancelGuestRecovery();
 
             _pendingHostMode = HostMode.None;
             _pendingScheduleStartId = null;
+            _hostingRecovery = _resumingHost = null;
+            UpdateHostingExitButton();
 
             // Exit walk mode if active
             if (WalkModeController.Instance != null && WalkModeController.Instance.IsActive)
@@ -899,8 +1008,8 @@ namespace Sandplay.Core
             PauseActiveScheduledSession();
 
             // Disconnect from network if online
-            if (NetworkBootstrapper.Instance != null && NetworkBootstrapper.Instance.IsOnline)
-                NetworkBootstrapper.Instance.Disconnect();
+            NetworkBootstrapper.Instance?.Disconnect();
+            LeaveAgoraSession();
 
 
             ClearHostingWarningAfterBoardExit();
@@ -912,6 +1021,15 @@ namespace Sandplay.Core
             if (!string.IsNullOrEmpty(sandlogPath) && !File.Exists(sandlogPath))
                 ScreenshotManager.DeleteReplayPreview(sandlogPath);
 
+            CloseClientDialog();
+            if (showEndedSchedules && BackendClient.Instance.IsLoggedIn)
+            {
+                _scheduleOffset = 0;
+                _scheduleFilter = 2;
+                _activeHomeNav = "schedules";
+            }
+            else if (_activeHomeNav == "multiplayer")
+                _activeHomeNav = "home";
             ShowMainMenu();
         }
 
@@ -1086,350 +1204,252 @@ namespace Sandplay.Core
 
         private void ShowJoinPanel(bool scanImmediately)
         {
+            if (!BackendClient.Instance.CanUseCloudSession && CompactWorkspace)
+            {
+                var gate = WorkspaceDialog(F("Sign in to join", "登录后加入会话"), 388, 207, false, centerOnPhone: true);
+                var signInHint = ClientText(gate, F("Sign in to enter a room code or scan a QR code.", "登录后继续输入房间码或扫描二维码。"),
+                    16, 0, 0, 1, 0, EntryMuted);
+                signInHint.enableWordWrapping = true;
+                WorkspaceLayout.Top(signInHint.transform, 0, 1, 59, 76, 18, 18);
+                var goBack = WorkspaceAction(gate, Localization.Get("dialog.cancel"), CloseClientDialog);
+                var signIn = WorkspaceAction(gate, F("Sign in", "登录"), () =>
+                {
+                    CloseClientDialog();
+                    if (RequireMultiplayerAccount(() => ShowJoinPanel(scanImmediately))) ShowJoinPanel(scanImmediately);
+                }, true);
+                WorkspaceLayout.Bottom(goBack.transform, 0, .5f, 16, 46, 18, 5);
+                WorkspaceLayout.Bottom(signIn.transform, .5f, 1, 16, 46, 5, 18);
+                return;
+            }
             if (!RequireMultiplayerAccount(() => ShowJoinPanel(scanImmediately))) return;
-            if (_networkPanel != null) Destroy(_networkPanel);
+            if (_networkPanel != null) RemoveEntryView((RectTransform)_networkPanel.transform);
 
-            // ── Full-screen dim overlay (or embedded multiplayer page) ───────
-            _networkPanel = new GameObject("JoinPanel");
-            _networkPanel.transform.SetParent(_safeArea.transform, false);
-            var overlay = _networkPanel.AddComponent<Image>();
-            overlay.color = new Color(0.015f, 0.025f, 0.045f, 0.68f);
-            var overlayRT = _networkPanel.GetComponent<RectTransform>();
-            overlayRT.anchorMin = Vector2.zero;
-            overlayRT.anchorMax = Vector2.one;
-            overlayRT.offsetMin = Vector2.zero;
-            overlayRT.offsetMax = Vector2.zero;
+            var overlay = ClientRect(_safeArea.transform, "JoinPanel", 0, 0, 1, 1);
+            _networkPanel = overlay.gameObject;
+            var backdrop = overlay.gameObject.AddComponent<Image>();
+            backdrop.color = new Color(0, 0, 0, HomeIsLight ? .42f : .64f);
+            var card = ClientRect(overlay, "Card", 0, 0, 1, 1);
+            StyleWorkspaceCard(card.gameObject.AddComponent<Image>());
 
-            bool embedded = TryEmbedNetworkPanelInHome(_networkPanel);
-            if (embedded)
-                overlay.color = HomeBg;
-
-            // ── Card ─────────────────────────────────────────────────────────
-            var panel = new GameObject("Card");
-            panel.transform.SetParent(_networkPanel.transform, false);
-            var panelImg = panel.AddComponent<Image>();
-            panelImg.color = HomeCard;
-            ApplyRoundedCorners(panelImg);
-            var panelOutline = panel.AddComponent<Outline>();
-            panelOutline.effectColor = HomeCardBorder;
-            panelOutline.effectDistance = new Vector2(1f, -1f);
-            var panelShadow = panel.AddComponent<Shadow>();
-            panelShadow.effectColor = new Color(0f, 0f, 0f, 0.08f);
-            panelShadow.effectDistance = new Vector2(0f, -10f);
-            var panelRT = panel.GetComponent<RectTransform>();
-            if (embedded)
-            {
-                panelRT.anchorMin = new Vector2(0.04f, 0.04f);
-                panelRT.anchorMax = new Vector2(0.96f, 0.96f);
-            }
-            else
-            {
-                panelRT.anchorMin = new Vector2(0.16f, 0.17f);
-                panelRT.anchorMax = new Vector2(0.84f, 0.83f);
-            }
-            panelRT.offsetMin = Vector2.zero;
-            panelRT.offsetMax = Vector2.zero;
-
-            var f = GetUIFont();
-
-            // ── Header bar ───────────────────────────────────────────────────
-            var headerBg = new GameObject("HeaderBg");
-            headerBg.transform.SetParent(panel.transform, false);
-            headerBg.AddComponent<Image>().color = new Color(0.10f, 0.12f, 0.17f, 1f);
-            var headerBgRT = headerBg.GetComponent<RectTransform>();
-            headerBgRT.anchorMin = new Vector2(0f, 0.82f);
-            headerBgRT.anchorMax = new Vector2(1f, 1.00f);
-            headerBgRT.offsetMin = Vector2.zero;
-            headerBgRT.offsetMax = Vector2.zero;
-
-            // Title
-            var titleGo = new GameObject("Title");
-            titleGo.transform.SetParent(panel.transform, false);
-            var titleTxt = titleGo.AddComponent<TextMeshProUGUI>();
-            titleTxt.text = Localization.Get("join.title");
-            titleTxt.font = f;
-            titleTxt.fontSize = 24;
-            titleTxt.fontStyle = FontStyles.Bold;
-            titleTxt.alignment = TextAlignmentOptions.Center;
-            titleTxt.color = Color.white;
-            var titleRT = titleGo.GetComponent<RectTransform>();
-            titleRT.anchorMin = new Vector2(0.08f, 0.83f);
-            titleRT.anchorMax = new Vector2(embedded ? 0.92f : 0.82f, 0.99f);
-            titleRT.offsetMin = Vector2.zero;
-            titleRT.offsetMax = Vector2.zero;
-
-            // Close only for standalone overlay
-            if (!embedded)
-            {
-                var closeBtn = CreateMenuButton(panel.transform, "Btn_Close", "×",
-                    new Vector2(0.90f, 0.845f), new Vector2(0.975f, 0.975f),
-                    new Color(0.28f, 0.19f, 0.21f, 1f));
-                var closeLabel = closeBtn.GetComponentInChildren<TextMeshProUGUI>();
-                if (closeLabel != null) closeLabel.fontSize = 23;
-                closeBtn.onClick.AddListener(() =>
-                {
-                    if (NetworkBootstrapper.Instance != null && NetworkBootstrapper.Instance.IsOnline)
-                        NetworkBootstrapper.Instance.Disconnect();
-                    Destroy(_networkPanel);
-                    _networkPanel = null;
-                });
-            }
-
-            // Header separator
-            var headerSep = new GameObject("HeaderSep");
-            headerSep.transform.SetParent(panel.transform, false);
-            headerSep.AddComponent<Image>().color = new Color(0.22f, 0.22f, 0.28f, 1f);
-            var headerSepRT = headerSep.GetComponent<RectTransform>();
-            headerSepRT.anchorMin = new Vector2(0f, 0.817f);
-            headerSepRT.anchorMax = new Vector2(1f, 0.822f);
-            headerSepRT.offsetMin = Vector2.zero;
-            headerSepRT.offsetMax = Vector2.zero;
-
-            // ── Section: Cloud ────────────────────────────────────────────────
-            var cloudCaption = new GameObject("CloudCaption");
-            cloudCaption.transform.SetParent(panel.transform, false);
-            var cloudCaptionTxt = cloudCaption.AddComponent<TextMeshProUGUI>();
-            cloudCaptionTxt.text = Localization.Get("join.cloud_label");
-            cloudCaptionTxt.font = f;
-            cloudCaptionTxt.fontSize = 12;
-            cloudCaptionTxt.fontStyle = FontStyles.Bold;
-            cloudCaptionTxt.alignment = TextAlignmentOptions.Left;
-            cloudCaptionTxt.color = new Color(0.44f, 0.76f, 0.88f, 1f);
-            var cloudCaptionRT = cloudCaption.GetComponent<RectTransform>();
-            cloudCaptionRT.anchorMin = new Vector2(0.07f, 0.65f);
-            cloudCaptionRT.anchorMax = new Vector2(0.93f, 0.74f);
-            cloudCaptionRT.offsetMin = Vector2.zero;
-            cloudCaptionRT.offsetMax = Vector2.zero;
-
-            // Room code input (wide)
-            var roomInputBg = new GameObject("RoomCodeInput");
-            roomInputBg.transform.SetParent(panel.transform, false);
-            roomInputBg.AddComponent<Image>().color = new Color(0.035f, 0.045f, 0.065f, 1f);
-            ApplyRoundedCorners(roomInputBg.GetComponent<Image>());
-            var inputOutline = roomInputBg.AddComponent<Outline>();
-            inputOutline.effectColor = new Color(0.40f, 0.60f, 0.72f, 0.28f);
-            inputOutline.effectDistance = new Vector2(1f, -1f);
-            var roomInputRT = roomInputBg.GetComponent<RectTransform>();
-            roomInputRT.anchorMin = new Vector2(0.07f, 0.46f);
-            roomInputRT.anchorMax = new Vector2(0.93f, 0.63f);
-            roomInputRT.offsetMin = Vector2.zero;
-            roomInputRT.offsetMax = Vector2.zero;
-
-            var roomTxtGo = new GameObject("Text");
-            roomTxtGo.transform.SetParent(roomInputBg.transform, false);
-            var roomTxt = roomTxtGo.AddComponent<TextMeshProUGUI>();
-            roomTxt.font = f; roomTxt.fontSize = 27; roomTxt.fontStyle = FontStyles.Bold;
-            roomTxt.characterSpacing = 6f;
-            roomTxt.color = Color.white; roomTxt.alignment = TextAlignmentOptions.Center;
-            var roomTxtRT = roomTxtGo.GetComponent<RectTransform>();
-            roomTxtRT.anchorMin = new Vector2(0.04f, 0f);
-            roomTxtRT.anchorMax = new Vector2(0.96f, 1f);
-            roomTxtRT.offsetMin = Vector2.zero; roomTxtRT.offsetMax = Vector2.zero;
-
-            var roomPhGo = new GameObject("Placeholder");
-            roomPhGo.transform.SetParent(roomInputBg.transform, false);
-            var roomPhTxt = roomPhGo.AddComponent<TextMeshProUGUI>();
-            roomPhTxt.text = Localization.Get("join.placeholder_code");
-            roomPhTxt.font = f; roomPhTxt.fontSize = 25; roomPhTxt.fontStyle = FontStyles.Bold;
-            roomPhTxt.color = new Color(0.30f, 0.33f, 0.39f);
-            roomPhTxt.alignment = TextAlignmentOptions.Center;
-            var roomPhRT = roomPhGo.GetComponent<RectTransform>();
-            roomPhRT.anchorMin = new Vector2(0.04f, 0f);
-            roomPhRT.anchorMax = new Vector2(0.96f, 1f);
-            roomPhRT.offsetMin = Vector2.zero; roomPhRT.offsetMax = Vector2.zero;
-
-            var roomInput = roomInputBg.AddComponent<TMP_InputField>();
-            roomInput.textComponent = roomTxt;
-            roomInput.placeholder = roomPhTxt;
-            roomInput.characterLimit = 6;
+            var title = ClientText(card, F("Enter room code", "输入房间码"), 21, 0, 0, 1, 0, EntryInk);
+            title.fontStyle = FontStyles.Bold;
+            var handle = ClientRect(card, "SheetHandle", .5f, 1, 0, 0);
+            EntryFill(handle, EntryLine, rounded: true).raycastTarget = false;
+            var roomInput = ClientInput(card, "", F("Room code", "房间码"), 0, 0, 1, 0, 6);
+            roomInput.name = "RoomCodeInput";
             roomInput.contentType = TMP_InputField.ContentType.Alphanumeric;
-            roomInput.onValueChanged.AddListener(val =>
+            roomInput.lineType = TMP_InputField.LineType.SingleLine;
+            roomInput.textComponent.richText = false;
+            StyleWorkspaceTextField(roomInput);
+            roomInput.textComponent.fontSize = 19;
+            var fieldBorder = roomInput.GetComponent<Outline>() ?? roomInput.gameObject.AddComponent<Outline>();
+            fieldBorder.effectDistance = new Vector2(1, -1);
+            roomInput.textViewport.offsetMax = new Vector2(-76, roomInput.textViewport.offsetMax.y);
+
+            string hint = F("4–6 letters or numbers", "4–6 位字母或数字");
+            var status = ClientText(card, hint, 14, 0, 0, 1, 0, EntryMuted);
+            status.name = "CloudStatus";
+            status.enableWordWrapping = true;
+            var join = ClientButton(card, F("Join session", "加入会话"), 0, 0, 1, 0, null, true);
+            join.name = "Btn_CloudJoin";
+            var scan = ClientButton(card, F("Scan QR code", "扫描二维码"), 0, 0, 1, 0, null);
+            scan.name = "Btn_ScanQR";
+            var paste = ClientButton(card, F("Paste", "粘贴"), 0, 0, 1, 0, null);
+            paste.name = "PasteRoomCode";
+            var close = ClientButton(card, "×", 0, 0, 1, 0, null);
+            close.name = "Close";
+            var cancel = ClientButton(card, "dialog.cancel", 0, 0, 1, 0, null);
+            cancel.name = "Btn_Cancel";
+            foreach (var button in new[] { join, scan, paste, close, cancel })
+                StyleWorkspaceAction(button, button == join);
+            foreach (var button in new[] { paste, close, cancel })
             {
-                string upper = val.ToUpperInvariant();
-                if (upper != val) { roomInput.text = upper; roomInput.caretPosition = upper.Length; }
-            });
+                button.GetComponent<Image>().color = Color.clear;
+                button.GetComponent<Outline>().enabled = false;
+            }
+            paste.GetComponentInChildren<TMP_Text>().color = HomeIsLight ? WorkspaceAccent : new Color32(116, 220, 199, 255);
+            close.GetComponentInChildren<TMP_Text>().fontSizeMax = 24;
+            var scanLabel = scan.GetComponentInChildren<TMP_Text>();
+            SetScanButtonIcon(scan);
+            scanLabel.gameObject.SetActive(true);
+            scanLabel.rectTransform.offsetMin += new Vector2(26, 0);
+            var scanIcon = (RectTransform)scan.transform.Find("ScanIcon");
+            scanIcon.anchorMin = scanIcon.anchorMax = new Vector2(.5f, .5f);
+            scanIcon.anchoredPosition = new Vector2(Localization.Current == Language.Chinese ? -62 : -68, 0);
+            scanIcon.localScale = Vector3.one * .68f;
+            foreach (var stroke in scanIcon.GetComponentsInChildren<Image>()) stroke.color = EntryInk;
+            var progress = AddHomeIconGraphic(join.transform, "refresh", Vector2.zero, Vector2.one, Color.white);
+            var progressRect = progress.rectTransform;
+            progressRect.anchorMin = progressRect.anchorMax = new Vector2(.5f, .5f);
+            progressRect.sizeDelta = new Vector2(18, 18);
+            progressRect.anchoredPosition = new Vector2(-66, 0);
+            progress.gameObject.AddComponent<LoadingSpinner>();
 
-            // Join Room button
-            TextMeshProUGUI cloudStatusTxt;
-            var cloudJoinBtn = CreateMenuButton(panel.transform, "Btn_CloudJoin",
-                Localization.Get("join.join_room"),
-                new Vector2(0.52f, 0.28f), new Vector2(0.93f, 0.42f),
-                new Color(0.16f, 0.45f, 0.60f, 1f));
-            var cloudJoinLbl = cloudJoinBtn.GetComponentInChildren<TextMeshProUGUI>();
-            cloudJoinLbl.fontSize = 17; cloudJoinLbl.fontStyle = FontStyles.Bold;
-
-            // Cloud status text (below input row)
-            var cloudStatusGo = new GameObject("CloudStatus");
-            cloudStatusGo.transform.SetParent(panel.transform, false);
-            cloudStatusTxt = cloudStatusGo.AddComponent<TextMeshProUGUI>();
-            cloudStatusTxt.font = f; cloudStatusTxt.fontSize = 12;
-            cloudStatusTxt.alignment = TextAlignmentOptions.Left;
-            cloudStatusTxt.color = new Color(0.85f, 0.50f, 0.40f, 1f);
-            var cloudStatusRT = cloudStatusGo.GetComponent<RectTransform>();
-            cloudStatusRT.anchorMin = new Vector2(0.07f, 0.18f);
-            cloudStatusRT.anchorMax = new Vector2(0.93f, 0.27f);
-            cloudStatusRT.offsetMin = Vector2.zero; cloudStatusRT.offsetMax = Vector2.zero;
-
-            var joinPanel = _networkPanel;
-            cloudJoinBtn.onClick.AddListener(() =>
+            bool busy = false;
+            string error = "";
+            GameObject activeScanner = null;
+            NetworkBootstrapper attempt = null;
+            Action connected = null, disconnected = null;
+            var joinLabel = join.GetComponentInChildren<TMP_Text>();
+            bool Current() => overlay != null && overlay.gameObject == _networkPanel;
+            void Refresh()
             {
-                if (joinPanel == null || _networkPanel != joinPanel || !cloudJoinBtn.interactable) return;
-                if (!RequireMultiplayerAccount(() =>
+                var danger = HomeIsLight ? new Color32(157, 54, 38, 255) : new Color32(255, 168, 148, 255);
+                bool failed = !string.IsNullOrEmpty(error);
+                status.text = failed ? error : hint;
+                status.color = failed ? danger : EntryMuted;
+                fieldBorder.effectColor = failed ? danger : roomInput.isFocused ? EntryPrimary : EntryLine;
+                roomInput.readOnly = busy;
+                join.interactable = !busy && IsValidJoinRoomCode(roomInput.text);
+                join.GetComponent<Image>().color = join.interactable || busy ? WorkspaceAccent : EntryLine;
+                joinLabel.text = busy ? Localization.Get("join.joining") : failed ? F("Retry", "重试") : F("Join session", "加入会话");
+                progress.gameObject.SetActive(busy);
+                paste.interactable = scan.interactable = !busy;
+                cancel.gameObject.SetActive(busy);
+            }
+            void Detach()
+            {
+                if (attempt != null)
                 {
-                    if (joinPanel != null && _networkPanel == joinPanel) cloudJoinBtn.onClick.Invoke();
-                })) return;
-                string code = roomInput.text.Trim().ToUpperInvariant();
-                if (!IsValidJoinRoomCode(code))
-                {
-                    cloudStatusTxt.text = Localization.Get("join.invalid_code");
-                    return;
+                    attempt.OnConnected -= connected;
+                    attempt.OnDisconnected -= disconnected;
                 }
+                attempt = null;
+            }
+            overlay.gameObject.AddComponent<FriendViewLifetime>().Released = Detach;
+
+            void Close()
+            {
+                if (!Current()) return;
+                var pending = attempt;
+                _networkPanel = null;
+                Detach();
+                if (activeScanner != null) Destroy(activeScanner);
+                RemoveEntryView(overlay);
+                if (busy) pending?.Disconnect();
+            }
+            overlay.gameObject.AddComponent<KeyboardFocusScope>().Configure(true, Close);
+            close.onClick.AddListener(Close);
+            cancel.onClick.AddListener(Close);
+
+            void Submit()
+            {
+                if (!Current() || busy || !IsValidJoinRoomCode(roomInput.text)) return;
+                if (!RequireMultiplayerAccount(Submit)) return;
+                string code = roomInput.text;
                 var network = NetworkBootstrapper.Instance;
                 if (network == null)
                 {
-                    cloudStatusTxt.text = Localization.Get("join.room_not_found");
+                    error = Localization.Get("join.room_not_found");
+                    Refresh();
                     return;
                 }
-                cloudStatusTxt.text = Localization.Get("join.joining");
-                cloudJoinBtn.interactable = false;
-
-                if (network != null)
+                busy = true;
+                error = "";
+                roomInput.DeactivateInputField();
+                Refresh();
+                attempt = network;
+                network.RequestedRole = PlayerRole.Observer;
+                connected = () =>
                 {
-                    network.RequestedRole = PlayerRole.Observer;
-                    System.Action onConnect = null, onDisconnect = null;
-                    onConnect = () =>
-                    {
-                        network.OnConnected -= onConnect;
-                        network.OnDisconnected -= onDisconnect;
-                        if (joinPanel == null || _networkPanel != joinPanel) return;
-                        Destroy(_networkPanel); _networkPanel = null;
-                        _mainMenuPanel.SetActive(false);
-                        if (_mainMenuBackground != null) _mainMenuBackground.SetActive(false);
-                        _sandboxRoot.SetActive(true);
-                        _sandboxUI.SetActive(false);
-                        BeginJoinedSessionLoading(network);
-                        // Load the API catalog so API objects in FullState can be spawned.
-                        if (_networkCatalogItems == null)
-                            LoadCatalogFromAPI();
-                    };
-                    onDisconnect = () =>
-                    {
-                        network.OnConnected -= onConnect;
-                        network.OnDisconnected -= onDisconnect;
-                        if (joinPanel == null || _networkPanel != joinPanel) return;
-                        cloudStatusTxt.text = BackendClient.Instance.RequiresSignIn
-                            ? F("Your login expired. Please sign in again.", "登录已过期，请重新登录。")
-                            : Localization.Get("join.room_not_found");
-                        cloudJoinBtn.interactable = true;
-                    };
-                    network.OnConnected += onConnect;
-                    network.OnDisconnected += onDisconnect;
-                    RememberSessionSignInRetry(() => cloudJoinBtn.onClick.Invoke(),
-                        () => joinPanel != null && _networkPanel == joinPanel &&
-                            network != null && !network.IsOnline &&
-                            roomInput.text.Trim().ToUpperInvariant() == code);
-                    network.StartClientRelay(RelayAddress, code, PlayerRole.Observer);
-                }
-            });
-
-            var scanQrBtn = CreateMenuButton(panel.transform, "Btn_ScanQR",
-                Localization.Get("join.scan_qr"),
-                new Vector2(0.07f, 0.28f), new Vector2(0.48f, 0.42f),
-                new Color(0.16f, 0.36f, 0.48f, 1f));
-            SetScanButtonIcon(scanQrBtn);
-            GameObject activeScanner = null;
-            scanQrBtn.onClick.AddListener(() =>
-            {
-                if (activeScanner != null) return;
-                if (joinPanel == null || _networkPanel != joinPanel || !cloudJoinBtn.interactable) return;
-                var scannerGo = new GameObject("QRScanner");
-                activeScanner = scannerGo;
-                scannerGo.transform.SetParent(_canvasGo.transform, false);
-                var scanner = scannerGo.AddComponent<Sandplay.UI.QRCodeScannerOverlay>();
-                scanner.OnCodeScanned = code =>
-                {
-                    if (joinPanel == null || _networkPanel != joinPanel || !cloudJoinBtn.interactable) return;
-                    string scannedCode = (code ?? "").Trim().ToUpperInvariant();
-                    // Validate before assigning: the input's character limit must not
-                    // turn an unrelated/oversized QR payload into a valid room code.
-                    if (!IsValidJoinRoomCode(scannedCode))
-                    {
-                        cloudStatusTxt.text = Localization.Get("join.invalid_code");
-                        return;
-                    }
-                    roomInput.text = scannedCode;
-                    cloudJoinBtn.onClick.Invoke();
+                    Detach();
+                    if (!Current()) return;
+                    busy = false;
+                    Close();
+                    _mainMenuPanel.SetActive(false);
+                    if (_mainMenuBackground != null) _mainMenuBackground.SetActive(false);
+                    _sandboxRoot.SetActive(true);
+                    _sandboxUI.SetActive(false);
+                    RememberGuestRecovery(network.RelayScheduledSessionId, network.RelayHostedSessionId, false);
+                    BeginJoinedSessionLoading(network);
+                    if (_networkCatalogItems == null) LoadCatalogFromAPI();
                 };
+                disconnected = () =>
+                {
+                    Detach();
+                    if (!Current()) return;
+                    busy = false;
+                    error = BackendClient.Instance.RequiresSignIn
+                        ? F("Your login expired. Please sign in again.", "登录已过期，请重新登录。")
+                        : network.RelayJoinFailure ?? Localization.Get("join.room_not_found");
+                    Refresh();
+                };
+                network.OnConnected += connected;
+                network.OnDisconnected += disconnected;
+                RememberSessionSignInRetry(Submit, () => Current() && network != null && !network.IsOnline && roomInput.text == code);
+                network.StartClientRelay(RelayAddress, code, PlayerRole.Observer);
+            }
+
+            void ApplySharedCode(string value, bool autoJoin)
+            {
+                if (!Current() || busy) return;
+                string code = (value ?? "").Trim().ToUpperInvariant();
+                if (!IsValidJoinRoomCode(code))
+                {
+                    error = hint;
+                    Refresh();
+                    return;
+                }
+                roomInput.text = code;
+                if (autoJoin) Submit();
+            }
+
+            join.onClick.AddListener(Submit);
+            roomInput.onSubmit.AddListener(_ => Submit());
+            roomInput.onValueChanged.AddListener(value =>
+            {
+                roomInput.SetTextWithoutNotify(value.ToUpperInvariant());
+                error = "";
+                Refresh();
+            });
+            roomInput.onSelect.AddListener(_ => Refresh());
+            roomInput.onDeselect.AddListener(_ => Refresh());
+            paste.onClick.AddListener(() => ApplySharedCode(GUIUtility.systemCopyBuffer, false));
+            scan.onClick.AddListener(() =>
+            {
+                if (!Current() || busy || activeScanner != null) return;
+                roomInput.DeactivateInputField();
+                activeScanner = new GameObject("QRScanner");
+                activeScanner.transform.SetParent(_canvasGo.transform, false);
+                var scanner = activeScanner.AddComponent<QRCodeScannerOverlay>();
+                scanner.OnCodeScanned = code => ApplySharedCode(code, true);
                 scanner.Initialize();
             });
 
-            roomInput.onSubmit.AddListener(_ => cloudJoinBtn.onClick.Invoke());
-            if (scanImmediately) scanQrBtn.onClick.Invoke();
-
-            // ── Bottom cancel ─────────────────────────────────────────────────
-            var cancelBtn = CreateMenuButton(panel.transform, "Btn_Cancel",
-                Localization.Get("dialog.cancel"),
-                new Vector2(0.33f, 0.055f), new Vector2(0.67f, 0.17f),
-                new Color(0.16f, 0.18f, 0.24f, 1f));
-            cancelBtn.onClick.AddListener(() =>
+            overlay.gameObject.AddComponent<KeyboardAwareLayout>().Configure(roomInput, (size, keyboard) =>
             {
-                if (NetworkBootstrapper.Instance != null && NetworkBootstrapper.Instance.IsOnline)
-                    NetworkBootstrapper.Instance.Disconnect();
-                Destroy(_networkPanel);
-                _networkPanel = null;
+                bool phone = WorkspaceLayout.Compact(size);
+                float unit = phone ? Mathf.Min(size.x / 390, Mathf.Max(.44f, (size.y - keyboard) / 310)) : 1;
+                float height = 300 * unit;
+                if (phone)
+                {
+                    WorkspaceLayout.BottomSheet(card, height);
+                    card.offsetMin = new Vector2(0, keyboard);
+                    card.offsetMax = new Vector2(0, keyboard + height);
+                }
+                else
+                {
+                    card.anchorMin = card.anchorMax = card.pivot = new Vector2(.5f, .5f);
+                    card.anchoredPosition = Vector2.zero;
+                    card.sizeDelta = new Vector2(Mathf.Min(440, size.x - 28), height);
+                }
+
+                float pad = 18 * unit;
+                void Row(Transform child, float y, float h) =>
+                    WorkspaceLayout.Top(child, 0, 1, y * unit, h * unit, pad, pad);
+                WorkspaceLayout.Top(handle, .5f, .5f, 8 * unit, 4 * unit, -18 * unit, -18 * unit);
+                handle.gameObject.SetActive(phone);
+                WorkspaceLayout.Top(title.transform, 0, 1, 16 * unit, 44 * unit, pad, 62 * unit);
+                WorkspaceLayout.Top(close.transform, 1, 1, 16 * unit, 44 * unit, -58 * unit, 14 * unit);
+                Row(roomInput.transform, 68, 48);
+                WorkspaceLayout.Top(paste.transform, 1, 1, 68 * unit, 48 * unit, -88 * unit, pad);
+                Row(status.transform, 118, 32);
+                Row(join.transform, 153, 48);
+                Row(scan.transform, 211, 48);
+                Row(cancel.transform, 260, 38);
             });
-            // Use the workspace palette and a compact, centered form in both themes.
-            void Place(RectTransform rect, float x, float y, float w, float h)
-            {
-                rect.anchorMin = new Vector2(x,y); rect.anchorMax = new Vector2(x+w,y+h);
-                rect.offsetMin = rect.offsetMax = Vector2.zero;
-            }
-            Place(panelRT, .19f, .07f, .62f, embedded ? .73f : .86f);
-            headerBg.SetActive(false); headerSep.SetActive(false);
-            if (embedded)
-            {
-                ClientText(_networkPanel.transform, F("YOUR WORKSPACE", "您的工作空间"), 11, .025f,.94f,.65f,.04f,HomeMuted);
-                var pageTitle = ClientText(_networkPanel.transform,F("Join a session", "加入会话"),30,.025f,.865f,.7f,.075f,HomeText);
-                pageTitle.fontStyle = FontStyles.Bold;
-                ClientText(_networkPanel.transform,F("Connect with someone in a shared sandtray.", "与他人连接，共同创作沙盘。"),14,.025f,.815f,.9f,.05f,HomeMuted);
-            }
-            var iconPlate = ClientRect(panel.transform,"JoinIcon",.065f,.805f,.125f,.135f);
-            var iconFill = iconPlate.gameObject.AddComponent<Image>(); iconFill.color=HomeTeal;
-            ApplyHomeRoundedCorners(iconFill,10f);
-            AddHomeIconGraphic(iconPlate,"join",new Vector2(.25f,.25f),new Vector2(.75f,.75f),HomePrimary);
-            titleTxt.text=F("Enter your room code", "输入房间码"); titleTxt.color=HomeText;
-            titleTxt.alignment=TextAlignmentOptions.Left; titleTxt.fontSize=21;
-            Place(titleRT,.24f,.855f,.70f,.065f);
-            ClientText(panel.transform,F("Ask your host for the code to their session.", "请向主持人索取会话房间码。"),13,.24f,.795f,.70f,.06f,HomeMuted);
-            cloudCaptionTxt.text=F("Room code", "房间码"); cloudCaptionTxt.color=HomeMuted;
-            Place(cloudCaptionRT,.065f,.705f,.87f,.04f);
-            roomInputBg.GetComponent<Image>().color=HomeBg; inputOutline.effectColor=HomePrimary;
-            Place(roomInputRT,.065f,.575f,.87f,.115f);
-            roomTxt.color=HomeText; roomTxt.alignment=TextAlignmentOptions.Left;
-            roomPhTxt.color=HomeMuted; roomPhTxt.alignment=TextAlignmentOptions.Left;
-            ClientText(panel.transform,F("Enter the code exactly as shared by your host.", "请输入主持人分享的完整房间码。"),11,.065f,.52f,.87f,.045f,HomeMuted);
-            Place(cloudStatusRT,.065f,.475f,.87f,.04f);
-            Place((RectTransform)cloudJoinBtn.transform,.065f,.365f,.87f,.105f);
-            cloudJoinBtn.GetComponent<Image>().color=HomePrimary;
-            cloudJoinLbl.text=F("Join session", "加入会话");
-            var separator=ClientRect(panel.transform,"OrDivider",.065f,.307f,.87f,.002f);
-            separator.gameObject.AddComponent<Image>().color=HomeCardBorder;
-            var orPlate=ClientRect(panel.transform,"Or",.455f,.275f,.09f,.065f);
-            orPlate.gameObject.AddComponent<Image>().color=HomeCard;
-            ClientText(orPlate,F("or", "或"),13,0,0,1,1,HomeMuted).alignment=TextAlignmentOptions.Center;
-            Place((RectTransform)scanQrBtn.transform,.065f,.145f,.87f,.105f);
-            scanQrBtn.GetComponent<Image>().color=HomeCard;
-            var scanBorder=scanQrBtn.gameObject.AddComponent<Outline>();scanBorder.effectColor=HomePrimary;scanBorder.effectDistance=new Vector2(1,-1);
-            var scanLabel=scanQrBtn.GetComponentInChildren<TextMeshProUGUI>(true);
-            scanLabel.gameObject.SetActive(true);scanLabel.text=F("Scan QR code", "扫描二维码");scanLabel.color=HomePrimary;
-            scanLabel.rectTransform.offsetMin=new Vector2(35,0);
-            var scanIcon=(RectTransform)scanQrBtn.transform.Find("ScanIcon");scanIcon.anchorMin=scanIcon.anchorMax=new Vector2(.20f,.5f);
-            foreach(var stroke in scanIcon.GetComponentsInChildren<Image>())stroke.color=HomePrimary;
-            Place((RectTransform)cancelBtn.transform,.3f,.025f,.4f,.075f);
-            cancelBtn.GetComponent<Image>().color=Color.clear;
-            cancelBtn.GetComponentInChildren<TextMeshProUGUI>().color=HomeMuted;
-            if (embedded) cancelBtn.onClick.AddListener(() => ShowHomeSection("home"));
-
+            Refresh();
+            if (scanImmediately) scan.onClick.Invoke();
         }
 
         /// <summary>
@@ -1454,25 +1474,7 @@ namespace Sandplay.Core
                     break;
             }
 
-            // Update preview if settings panel is open
-            if (_colorRows.ContainsKey(materialName))
-            {
-                var row = _colorRows[materialName];
-                if (row.preview != null)
-                {
-                    row.preview.color = color;
-                    var dropdown = row.preview.transform.parent.GetComponentInChildren<TMPro.TMP_Dropdown>(true);
-                    if (dropdown != null)
-                    {
-                        string hex = "#" + ColorUtility.ToHtmlStringRGB(color);
-                        int current = dropdown.options.Count - 2;
-                        dropdown.options[current].text = hex;
-                        int index = dropdown.options.FindIndex(option => option.text == hex);
-                        dropdown.SetValueWithoutNotify(index >= 0 ? index : current);
-                        dropdown.captionText.text = hex;
-                    }
-                }
-            }
+            if (_colorRows.TryGetValue(materialName, out var row)) row.refresh(color);
         }
 
         // ======================= Reconnection UI =======================
@@ -1512,8 +1514,9 @@ namespace Sandplay.Core
                 var cancelBtn=ClientButton(card,"reconnect.return",.07f,.10f,.86f,.17f,()=>
                 {
                     NetworkBootstrapper.Instance?.StopReconnection();
-                    HideReconnectOverlay();
-                    ReturnToMenu();
+                    CancelGuestRecovery();
+                    NetworkBootstrapper.Instance?.Disconnect();
+                    if (!IsHomeMenuActive) ReturnToMenu();
                 });
                 cancelBtn.GetComponentInChildren<TMP_Text>().fontSize=14;
             }
@@ -1523,6 +1526,13 @@ namespace Sandplay.Core
             if(_reconnectStatus!=null)_reconnectStatus.text=message.Length>1?message[1]:message[0];
             _reconnectOverlay.SetActive(true);
             _reconnectOverlay.transform.SetAsLastSibling();
+        }
+
+        private void ShowRecoveryStatus(string key)
+        {
+            ShowReconnectOverlay(1);
+            if (_reconnectTitle != null) _reconnectTitle.text = Localization.Get("recovery.interrupted");
+            if (_reconnectStatus != null) _reconnectStatus.text = Localization.Get(key);
         }
 
         private void HideReconnectOverlay()

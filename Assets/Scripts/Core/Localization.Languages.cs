@@ -15,6 +15,27 @@ namespace Sandplay.Core
         public static string LanguageCode => Codes[(int)Current];
         public static CultureInfo Culture => CultureInfo.GetCultureInfo(Cultures[(int)Current]);
         private static readonly Dictionary<Language, Dictionary<string,string>> Translations = new Dictionary<Language, Dictionary<string,string>>();
+        private static Dictionary<string, string[]> _entryTranslations;
+
+        private static bool TryGetEntryTranslation(string key, out string value)
+        {
+            if (_entryTranslations == null)
+            {
+                _entryTranslations = new Dictionary<string, string[]>(StringComparer.Ordinal);
+                var source = Resources.Load<TextAsset>("Localization/EntryWorkspace");
+                if (source != null)
+                {
+                    foreach (string row in source.text.Split('\n'))
+                    {
+                        string[] columns = row.TrimEnd('\r').Split('|');
+                        if (columns.Length == SupportedLanguages.Length + 1)
+                            _entryTranslations[columns[0]] = columns;
+                    }
+                }
+            }
+            value = _entryTranslations.TryGetValue(key, out var texts) ? texts[(int)_current + 1] : null;
+            return value != null;
+        }
 
         public static Language FromSystemLanguage(SystemLanguage language)
         {

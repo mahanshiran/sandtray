@@ -10,21 +10,21 @@ namespace Sandplay.Core
         private const string AppFilingNumber = "浙ICP备2024093930号-17A";
         private const string GovernmentFilingUrl = "https://beian.miit.gov.cn/";
 
-        private void BuildSupportSettingsRows(Transform list)
+        private void BuildSupportSettingsRows(Transform list, bool grouped = false)
         {
             if (!BackendClient.Instance.IsClientAccount) SettingsAction(list, "support.delete_account", "Btn_AccountDeletion", "support.request",
-                ShowAccountDeletion);
+                ShowAccountDeletion, grouped);
             SettingsAction(list, "support.title", "Btn_HelpSupport", "settings.view", () =>
             {
                 CloseHomeSettingsSheet();
                 ShowHelpSupport();
-            });
+            }, grouped);
             SettingsAction(list, "sub.privacy", "Btn_SettingsPrivacy", "settings.view",
-                () => Application.OpenURL(PrivacyPolicyUrl));
+                () => Application.OpenURL(PrivacyPolicyUrl), grouped);
             SettingsAction(list, "sub.terms_link", "Btn_SettingsTerms", "settings.view",
-                () => Application.OpenURL(TermsOfUseUrl));
+                () => Application.OpenURL(TermsOfUseUrl), grouped);
             SettingsAction(list, "support.regulatory_filing", "Btn_GovernmentFiling", AppFilingNumber,
-                () => Application.OpenURL(GovernmentFilingUrl));
+                () => Application.OpenURL(GovernmentFilingUrl), grouped);
         }
 
         private void ShowHelpSupport()

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 namespace Sandplay.Data
@@ -21,7 +23,7 @@ namespace Sandplay.Data
     [Serializable]
     public class ClientReportReceiver
     {
-        public bool ClientSelf;
+        public bool ClientSelf, IncludeClient;
         public string Name, Email, Phone, Relationship;
         public static readonly string[] Relationships = { "father", "mother", "brother", "sister", "guardian", "spouse", "grandfather", "grandmother", "teacher", "other" };
 
@@ -58,6 +60,7 @@ namespace Sandplay.Data
         public string Reference;
         public ClientAccountLink Account;
         public string DateOfBirth;
+        public string Gender;
         public string PhotoFile;
         public bool AccountPhotoSuppressed;
         public string Email;
@@ -86,6 +89,8 @@ namespace Sandplay.Data
     {
         [Serializable]
         private class Records { public List<ClientRecord> Clients; }
+        [Serializable]
+        private class PendingAccounts { public List<ClientAccountLink> Accounts; }
         private readonly string _path;
         private readonly Action requireCurrent;
         private readonly AggregateCapacityStore fixedCapacity;
@@ -96,6 +101,85 @@ namespace Sandplay.Data
         public static event Action LocalChanged;
         public bool RecoveredFromBackup { get; private set; }
         public ClientRecordStore(string directory, Action guard = null, AggregateCapacityStore capacity = null, Action requireCreation = null, Func<AggregateCapacityStore> capacityProvider = null) { _path = Path.Combine(directory, "clients.json"); requireCurrent = guard; this.fixedCapacity=capacity; this.capacityProvider=capacityProvider; this.requireCreation=requireCreation; }
+
+        private string PendingAccountPath => Path.Combine(Path.GetDirectoryName(_path), "pending-new-client-account.json");
+
+        internal string SuggestReference()
+        {
+            var existing = new HashSet<string>(GetAll().Select(client => client.Reference), StringComparer.OrdinalIgnoreCase);
+            var letters = new char[8];
+            var randomBytes = new byte[16];
+            using (var random = RandomNumberGenerator.Create())
+            {
+                string reference;
+                do
+                {
+                    int position = 0;
+                    while (position < letters.Length)
+                    {
+                        random.GetBytes(randomBytes);
+                        foreach (byte value in randomBytes)
+                        {
+                            if (value >= 234) continue; // Use a multiple of 26 so every letter is equally likely.
+                            letters[position++] = (char)('A' + value % 26);
+                            if (position == letters.Length) break;
+                        }
+                    }
+                    reference = new string(letters);
+                } while (existing.Contains(reference));
+                return reference;
+            }
+        }
+
+        internal List<ClientAccountLink> PendingNewClientAccounts()
+        {
+            var accounts = ReadPendingAccounts();
+            if (accounts.Count == 0) return accounts;
+            var records = GetAll();
+            accounts.RemoveAll(account => records.Any(record => SameAccount(record.Account, account)));
+            return accounts;
+        }
+
+        internal void RememberNewClientAccount(ClientAccountLink account)
+        {
+            var accounts = PendingNewClientAccounts();
+            accounts.RemoveAll(saved => SameAccount(saved, account));
+            accounts.Insert(0, account);
+            WritePendingAccounts(accounts);
+        }
+
+        internal void CompleteNewClientAccount(ClientAccountLink account)
+        {
+            var accounts = ReadPendingAccounts();
+            if (accounts.RemoveAll(saved => SameAccount(saved, account)) > 0) WritePendingAccounts(accounts);
+        }
+
+        private List<ClientAccountLink> ReadPendingAccounts()
+        {
+            requireCurrent?.Invoke();
+            if (!File.Exists(PendingAccountPath)) return new List<ClientAccountLink>();
+            var document = JObject.Parse(File.ReadAllText(PendingAccountPath));
+            var accounts = document.TryGetValue("Accounts", out var list)
+                ? list.ToObject<List<ClientAccountLink>>()
+                : new List<ClientAccountLink> { document.ToObject<ClientAccountLink>() };
+            if (accounts == null || accounts.Any(account => account == null || account.UserId <= 0 || string.IsNullOrWhiteSpace(account.Backend) ||
+                string.IsNullOrWhiteSpace(account.AccountCode))) throw new InvalidDataException("Invalid pending client account.");
+            return accounts;
+        }
+
+        private void WritePendingAccounts(List<ClientAccountLink> accounts)
+        {
+            if (accounts.Count == 0)
+            {
+                File.Delete(PendingAccountPath + ".bak");
+                File.Delete(PendingAccountPath);
+                return;
+            }
+            LocalRecordFile.Write(PendingAccountPath, JsonUtility.ToJson(new PendingAccounts { Accounts = accounts }));
+        }
+
+        private static bool SameAccount(ClientAccountLink first, ClientAccountLink second) =>
+            first != null && second != null && first.UserId == second.UserId && first.Backend == second.Backend;
 
         public List<ClientRecord> GetAll()
         {
@@ -255,6 +339,8 @@ namespace Sandplay.Data
                 throw new ArgumentException("clients.invalid_name");
             if (!ClientRecord.ValidBirthDate(record.DateOfBirth))
                 throw new ArgumentException("clients.invalid_dob");
+            if (!string.IsNullOrEmpty(record.Gender) && record.Gender != "male" && record.Gender != "female")
+                throw new ArgumentException("clients.invalid_gender");
             var records = GetAll(); // Never overwrite an unreadable file with an empty list.
             if (records.Exists(c => c.Id != record.Id && record.Reference.Length > 0 &&
                 string.Equals(c.Reference, record.Reference, StringComparison.OrdinalIgnoreCase)))

@@ -10,7 +10,6 @@ namespace Sandplay.UI
     /// <summary>Uniform object-only shelf images, independent of uploaded thumbnail artwork.</summary>
     public static class CatalogObjectPreview
     {
-        public const float ShelfSize = 55f; // Previously 50; 10% larger.
         private const int Resolution = 256;
 
         private static string CachePath(NetworkCatalogItem item)
@@ -33,7 +32,12 @@ namespace Sandplay.UI
                 string path = CachePath(item);
                 if (!File.Exists(path)) return null;
                 texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                if (texture.LoadImage(File.ReadAllBytes(path), true)) return ToSprite(texture);
+                if (texture.LoadImage(File.ReadAllBytes(path)))
+                {
+                    var sprite = ToSprite(texture);
+                    texture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+                    return sprite;
+                }
             }
             catch (Exception) { /* A preview cache miss must not block the catalog. */ }
             if (texture != null) DestroyTemporary(texture);
@@ -146,7 +150,29 @@ namespace Sandplay.UI
             else UnityEngine.Object.DestroyImmediate(value);
         }
 
-        private static Sprite ToSprite(Texture2D texture) => Sprite.Create(texture,
-            new Rect(0, 0, texture.width, texture.height), new Vector2(.5f, .5f));
+        private static Sprite ToSprite(Texture2D texture)
+        {
+            int width = texture.width;
+            int height = texture.height;
+            var pixels = texture.GetPixels32();
+            int left = width, bottom = height, right = -1, top = -1;
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    if (pixels[y * width + x].a == 0) continue;
+                    left = Mathf.Min(left, x);
+                    bottom = Mathf.Min(bottom, y);
+                    right = Mathf.Max(right, x);
+                    top = Mathf.Max(top, y);
+                }
+            }
+
+            // Crop the sprite rectangle while retaining the original cached texture.
+            var bounds = right >= left
+                ? new Rect(left, bottom, right - left + 1, top - bottom + 1)
+                : new Rect(0, 0, width, height);
+            return Sprite.Create(texture, bounds, new Vector2(.5f, .5f), 100f, 0, SpriteMeshType.FullRect);
+        }
     }
 }

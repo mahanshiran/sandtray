@@ -1,5 +1,8 @@
+using System.Reflection;
 using NUnit.Framework;
+using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 using Sandplay.UI;
 
 namespace Sandplay.Tests
@@ -63,6 +66,53 @@ namespace Sandplay.Tests
                 Assert.DoesNotThrow(() => shelf.SetClipRect(Rect.zero, false));
             }
             finally { Object.DestroyImmediate(shelfObject); }
+        }
+
+        [TestCase(1f)]
+        [TestCase(2.5f)]
+        public void PreviewReservesTenScreenPixelsAboveVisibleLabel(float scale)
+        {
+            var root = new GameObject("CatalogCanvas", typeof(RectTransform), typeof(Canvas));
+            try
+            {
+                var canvas = root.GetComponent<Canvas>();
+                canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                canvas.scaleFactor = scale;
+                var preview = new GameObject("Thumb", typeof(Image)).GetComponent<RectTransform>();
+                preview.SetParent(root.transform, false);
+                preview.anchorMin = new Vector2(0, 1);
+                preview.anchorMax = new Vector2(1, 1);
+                preview.pivot = new Vector2(.5f, 0);
+                var label = new GameObject("Label", typeof(TextMeshProUGUI)).GetComponent<TextMeshProUGUI>();
+                label.rectTransform.SetParent(root.transform, false);
+                label.rectTransform.anchorMin = new Vector2(0, 1);
+                label.rectTransform.anchorMax = new Vector2(1, 1);
+                label.rectTransform.offsetMin = new Vector2(4, -80);
+                label.rectTransform.offsetMax = new Vector2(-4, -57);
+                label.alignment = TextAlignmentOptions.Center;
+                label.fontSize = 10;
+                label.text = "Arch";
+
+                var layout = root.AddComponent<CatalogShelfResponsiveLayout>();
+                typeof(CatalogShelfResponsiveLayout).GetMethod("TrackPreview", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(layout, new object[] { preview, label });
+                Canvas.ForceUpdateCanvases();
+                typeof(CatalogShelfResponsiveLayout).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(layout, null);
+
+                Assert.AreEqual(label.text.Length, label.textInfo.characterCount);
+                float glyphTop = float.NegativeInfinity;
+                for (int i = 0; i < label.textInfo.characterCount; i++)
+                {
+                    var character = label.textInfo.characterInfo[i];
+                    glyphTop = Mathf.Max(glyphTop,
+                        character.baseLine + character.textElement.glyph.metrics.horizontalBearingY * character.scale);
+                }
+                float labelTop = label.rectTransform.anchoredPosition.y + glyphTop;
+                Assert.AreEqual(10f, (preview.offsetMin.y - labelTop) * scale, .01f);
+                Assert.AreEqual(-3.2f, preview.offsetMax.y, .01f);
+            }
+            finally { Object.DestroyImmediate(root); }
         }
     }
 }

@@ -1,0 +1,355 @@
+# Object ID | English reference name | Simplified Chinese
+fa103006-ce50-4edd-bfe5-d6e6eb701003|Above-ground Swimming Pool|地上泳池
+208a0ae5-aa61-4fc3-84ba-018fa051aff7|Acoustic guitar|木吉他
+7210309d-2b4c-44c9-9b9c-246b5e840648|Alarm clock|闹钟
+752406d5-7086-46cb-80b6-3d56fc29a48e|Anchor|船锚
+fa5d51c4-b595-4953-bd4e-0a5ec0159074|Baby bottle|奶瓶
+7b3de3e6-3de1-4740-8798-a4483067d925|Balloon|气球
+19029749-02eb-4a39-a361-4fa237a880eb|Banana|香蕉
+2356798e-905a-4a4f-92a0-5994ce2c954d|Basket|篮子
+63a92237-df25-4db0-b088-a9fb73206627|Basketball|篮球
+949e8b81-e979-4b68-9f37-e83e9da7a953|Basketball Court|篮球场
+5c7ec3ee-9ea4-4b97-8bb7-372b0436b783|Beach Chair|沙滩椅
+ca3fa085-d77f-4ab3-b40c-e5ea7af7ddf0|Beach umbrella|沙滩遮阳伞
+aadf3c4b-8bcc-4268-80c8-bf419c99ce00|Bed|床
+50494707-fc90-4313-aa0f-a9febfd9d5cf|Bell|铃铛
+3eb817cc-e1d8-4343-b0a6-ecee5a95560a|Bench|长椅
+df895b16-62c2-43c3-9908-4a5fb577e22f|Binoculars|双筒望远镜
+f9ed6df0-3920-4236-8bb5-ee8ebae40d0a|Bird Cage|鸟笼
+22b51f2f-15f5-43aa-8142-d0af5d1c1282|Blackboard|黑板
+78eb6668-4cd6-49d9-b97d-591c2921c3e7|Blankets|毯子
+ef5f6ee5-7b6d-4ffa-ae1c-b65ec962c65e|Bomb|炸弹
+6426803a-2503-4ee1-bd15-d91ed9e484a9|Book|书
+fb4800fe-99c4-44a3-ba69-be202780ccf9|Bookcase|书柜
+fc6c983e-91fe-4fc4-a789-46e18ad79e4f|Boombox|手提音响
+7116b104-42f7-45f5-b77f-e708fb3210af|Bouncy castle|充气城堡
+1ea0581a-8ce6-4a27-943c-1f35c3ddaab3|Bow and arrow|弓箭
+e795d0db-f344-488e-bb18-9eea52ed4d89|Bowling Pins|保龄球瓶
+3820e1f6-28b7-441f-9766-d4cd4b6491a4|Bucket|水桶
+203acde9-7435-4a9c-ac5d-971dd672da03|Cake|蛋糕
+122997c5-a61f-496d-91a3-1e72625186f2|Camera|相机
+05fb9cc0-8e2d-482d-bbcc-39cf85585048|Campfire|篝火
+63f17133-1571-4b7a-8850-1151416bbaf6|Candle|蜡烛
+67ff6c14-8dbf-4dd2-981e-72b782d02465|Cannon|大炮
+78b3ccf0-8736-4d3d-b210-93fbe886b65f|Cash register|收银机
+d34932d3-6701-4b51-a117-5dd172a50adc|Chair|椅子
+6cc3227f-4e4a-47dd-8b20-6608c42182b3|Cheeseburger|芝士汉堡
+e9a48b82-6b3a-4d32-9f84-8e55363fee87|Closet|衣柜
+10795da8-7368-42d1-9b53-53f3743e43fa|Coffee Cup|咖啡杯
+d0463aad-57e4-4036-b9fa-72a17168194b|Coffin|棺材
+4a911d67-0daa-4d86-98b8-0782a7980352|Computer|电脑
+821aada2-ca0f-48c1-bc48-b29269f449c6|Concert Stage|音乐会舞台
+550c745c-6810-4208-a109-7ae6b9ebcd3d|Cooking pot|煮锅
+0b26bb9a-08f9-4e77-95e5-951d5f66f0db|Couch|沙发
+37c229a1-857c-416c-bdc8-b481b9a39bbe|Crayons|蜡笔
+9470222f-73b9-4693-9be6-fcb40506fcfc|Crib|婴儿床
+8047e97e-79d4-432b-8e72-66e9b8479634|Crown|王冠
+9983e896-2b4f-44a6-b9f9-53740ce02ea1|Crutches|拐杖
+64a15faf-6344-4b40-b2f5-0e7e34e90945|Cup of tea|茶杯
+0729cc0a-0b49-4547-9c46-0ac6e23327ee|Curtains|窗帘
+2193e2a5-3fcf-47f8-9c20-8d59d80d4ffa|Curved Road|弯道
+ecc0197b-9f8f-4df4-8dae-9124cd4f5a92|Divided Highway|分隔式公路
+24d5aa0c-22a6-4e87-8402-6e1a2deb1428|Drum|鼓
+e380c023-980c-4456-acbe-3582fc9fbf9b|Dumpster|垃圾箱
+69950716-3495-4574-ab62-a894ea9744c1|Easel|画架
+504cd8a8-5950-4f8f-8656-9812e862061c|Electric guitar|电吉他
+7d1ba728-1ebc-49b0-828f-e6a5d4055e86|Ferris Wheel|摩天轮
+d72b0b3b-35f8-491d-94d5-7f8bc5712b20|Flag|旗帜
+96cf251f-b467-429b-915e-00f8f1394aca|Flute|长笛
+bf3dd793-211f-422c-80d6-6b29ed8324d4|Frisbee|飞盘
+6b865b3a-f290-4f80-bd18-f62221caf416|Fruit bowl|水果碗
+e2950039-a714-44f6-ace5-23075dbdbd5b|Frying pan|平底锅
+b7908491-00c5-4c25-961d-9624b8ca7d2f|Gem|宝石
+04cfaf31-a0ce-4e23-957a-87360225bd12|Graduation cap|学士帽
+80519129-99cc-48d5-9e1a-6db75ebc68f7|Gun|枪
+65bb44a8-7c88-40ec-bd3b-1127d4d39af3|Hammock|吊床
+9df79f98-1261-40ae-9828-7fc06c428200|Harp|竖琴
+d9d7545e-021f-4d1d-a04b-da99055512e5|Heart|爱心
+46ace148-d484-4dc2-9323-6bd4a139b3ff|Jump rope|跳绳
+e2e7cdbd-6ead-4bce-a974-09bccb8d5f41|Jungle gym|攀爬架
+76cb03b6-ed71-44bb-8b04-0c2e7f0b5895|Key|钥匙
+d0a7f4fc-efa9-44d0-bfc1-3d174e997c4c|Kite|风筝
+10a044ef-7b24-4b0d-af37-4ad090a5e953|Ladder|梯子
+a090f8fc-803e-40c9-9121-dedc92c9552f|Lamp post|路灯
+86763c81-a46e-4d48-92e9-d1487d1bfd33|Lantern|灯笼
+8163b43e-2ff7-49e9-9e1b-f08e989a735a|Laptop|笔记本电脑
+a79557a2-70b7-4f25-bb36-93bc04ae0854|Life preserver|救生圈
+570ffdf1-6945-4663-b78a-e3e2e55a8a29|Luggage|行李
+febefbd6-998b-40db-a3ad-b727cfeaf931|Mailbox|邮箱
+f8d1c8c2-9f09-4f7e-a3a8-63f4019cf97f|Map|地图
+24b39604-664c-435c-b9a9-939fa3277184|Microphone|麦克风
+72390dd5-a6c6-4327-85eb-1e7d5ae04439|Mirror|镜子
+47735648-f5d0-4bc0-b545-c03f77c2537b|Oil pump|抽油机
+82efa6fe-109a-4d26-a191-501e16fbcfbe|Palette|调色板
+63982684-9409-46d9-a91d-483ddfef5837|Payphone|公用电话
+e110c7b0-dd9d-41bb-8725-e0bab0352f56|Pens|笔
+4ad7c73b-589a-429a-91ff-caccaf493ecc|Pepperoni Pizza|意式辣香肠披萨
+b90b6bf8-857a-4c48-bc19-b65a89308311|Phone|电话
+a8757ba1-4e4a-4701-b858-c9ca7b7135bf|Piano|钢琴
+52d0fa3d-9782-4959-b086-97b7625719ae|Picture frame|相框
+ea28a7c1-151b-4ffa-b5ff-96df0850888f|Piggy bank|小猪存钱罐
+126facba-8ba3-44e1-8820-fb6ec42dda09|Pillow|枕头
+1500485f-0927-494d-9eda-8a5722354983|Pirate hat|海盗帽
+59964b72-cb16-46ee-94c2-f567848ca706|Printer|打印机
+5026c3e0-6642-4c79-b81a-678e979e3430|Ring|戒指
+a1c5f497-9a44-4af6-9ce1-f3c6db778826|Road Lane Markings|车道标线
+8bee279b-6f68-44a8-a008-9bc2bec852e5|Satellite|卫星
+6491a2ef-9c31-42ce-a858-bea7b1724275|Scroll|卷轴
+25b516be-3544-46f8-b668-20fa71033ef8|See-saw|跷跷板
+4cca7954-9490-4d81-943f-2307459388d4|Sewing machine|缝纫机
+09bed87c-9040-400e-bcc8-d419b4768244|Shepherd's Staff|牧羊杖
+0cc61bc4-914d-4f61-bc06-0c008b8b9f03|Shopping cart|购物车
+df9860b3-d493-46b0-bfca-5d193493f943|Shovel|铲子
+e4c29f70-5cb2-4218-9f92-356d1f5d704f|Slide|滑梯
+3807b129-7359-4647-bc0f-7be82ef1f8ab|Soccer Goal|足球球门
+432b8f30-16af-434a-a0fc-9752c1821c4d|Soccer ball|足球
+580b6c15-e8bc-4736-bca7-2ed0d3d026e4|Swing set|秋千
+a18266eb-01a7-4827-9fd7-86a49f3853d8|Table|桌子
+c219286c-ed80-4c08-a525-fc3ad645c130|Teapot|茶壶
+ba78bb99-661d-4de3-8e96-3e1cd6edce1d|Telephone pole|电线杆
+588174f0-3663-4038-aabe-08b8e0522745|Telescope|望远镜
+d13eac88-7fa6-4888-bef1-8ad395ee746a|Tennis ball|网球
+a2ea12ef-ca94-4a0e-953c-96f253443c41|Tennis racket|网球拍
+52659db4-f8d4-4232-abeb-b0dc504c624e|Throne|王座
+dae9e849-733d-4376-9240-47e7eb5743a5|Toolbox|工具箱
+b7ce7e63-eca0-4dab-950b-57f78ed6fcc9|Trampoline|蹦床
+a0583160-3006-4ea6-9c28-186bb25c4999|Trident|三叉戟
+f514eb9d-6c68-4139-acb3-4eb854bc6565|Trophy|奖杯
+4d88958d-9aec-4239-8504-74281aa8f234|Trumpet|小号
+04a8ea1d-1624-4264-8bd6-2c6f45fb26f5|Vase|花瓶
+91b93ece-c90d-4277-8c19-406306392062|Violin|小提琴
+23ac988b-8388-4f56-9763-e542c51fa3de|Walkie talkie|对讲机
+99a71f93-91ff-4081-b12c-c7ff1f2134ef|Walking stick|手杖
+be6698b9-1cd4-4622-bb18-825e323e7a86|Watering can|浇水壶
+4939c77a-5b8b-4a16-a734-2017b2f6010f|Wheelbarrow|独轮手推车
+6b181e28-d530-46a7-81a8-82b0aa826ffa|Wine Bottle|葡萄酒瓶
+a0f51bc9-466f-44a4-9e2d-ff32e815b594|Wizard hat|巫师帽
+a8ebc40e-3507-4829-a765-32ad9df0133d|Wood-burning stove|柴火炉
+bc976b00-d4c8-45e6-b920-bb8ec2628c7f|Antelope|羚羊
+a02a20d5-b341-41f6-a962-03f8b9255080|Armadillo|犰狳
+c6dc36cb-2bb4-4815-8585-bc257700a01e|Badger|獾
+01532ee4-2746-4e08-935a-e95b0c9f0fa5|Bat|蝙蝠
+a53a6db1-7e14-4df6-98b0-20facca63147|Bear|熊
+98a09a6c-c7ea-48b8-91c7-8b4b510b367d|Beaver|河狸
+6bc60ab6-99d9-40f6-a3e5-d8ef3f6b4240|Bison|野牛
+f19f1716-bc09-4795-b130-3cc04e2ea662|Bull Terrier|牛头梗
+1940ff77-fef4-41fb-88bb-362eca112289|Butterfly|蝴蝶
+ac2e5f22-1128-49be-b91f-23aa14d6bfc9|Camel|骆驼
+6b0173d0-e0cf-497f-b3a0-afe4cba1dc01|Cat|猫
+5a8a9bfe-de1e-4e99-85ed-c69d19d9a84a|Cow|奶牛
+be0f2a51-c016-4bb2-b2f7-3ba6c16e463c|Cow|奶牛
+5ffd7917-fc26-49d7-955c-37e8db9d5478|Crab|螃蟹
+54eee913-3e11-48d7-a19a-b5b55374d520|Crocodile|鳄鱼
+22d1c84a-2fbc-453e-8d14-e09d912df16c|Crow|乌鸦
+d66eada4-3c5b-404b-8b81-e97dd7242b50|Deer|鹿
+c171f7b8-fc26-46fc-80b6-8d5b7683364d|Dinosaur|恐龙
+0333f2a7-77e2-4149-a89b-044bac20d8f6|Dog|狗
+12dc28cf-9a01-454c-82ba-2156a5fbf8ed|Dolphin|海豚
+60b83484-c65e-4a60-a9a4-2a0f142fb8cd|Donkey|驴
+befcf8a5-b28f-4816-8c5f-15858f058871|Duck|鸭子
+5f3e3d04-194e-4faf-be15-e6d174a48971|Eagle|鹰
+1e6de2cf-aefd-415b-96c8-01e403a19933|Elephant|大象
+00c8d192-be53-4fd9-b11c-c85385e9d0f1|Flying gull|飞翔的海鸥
+5fe157f2-d495-45b9-b3e3-c3b3f3741079|Fox|狐狸
+2bbf363f-4a9f-4d4f-baaa-7d59e4c5b621|Frog|青蛙
+b9bc36d4-b271-4a78-8cd0-4f1223e10eba|Giraffe|长颈鹿
+01e945a9-087d-4998-bd56-df07f861ed42|Goat|山羊
+fc4223c1-2b04-41e0-9545-f1d14c264464|Goldfish|金鱼
+5b43d011-8325-4b7a-8e10-43e21845d6d0|Gorilla|大猩猩
+77c55b57-75d7-4731-a302-cd16a3d101bb|Grasshopper|蚱蜢
+5017c7ba-0228-4b6f-8cf9-ee1fa54ae6a3|Hedgehog|刺猬
+cfbf37a4-3459-4302-964f-208d8245767d|Hen|母鸡
+2a67cf99-d636-4f4d-bde2-c2e598770e58|Hippopotamus|河马
+62852878-a25f-4047-b461-48a9e94590d9|Horse|马
+bee74d24-7b37-4a7c-9607-6810672fdfd5|Jellyfish|水母
+cc8baf72-aef6-48f1-b360-2defc39f13b4|Kangaroo|袋鼠
+661b8558-9d80-4112-91f9-0a1607c06308|Koala|考拉
+3d19f2df-7c0d-4295-b376-598030b28dfe|Lion|狮子
+d179ae0d-e88f-4196-8199-23a19e329ba7|Llama|美洲驼
+f3fdeed5-e670-4e3b-8dcc-227cc8dee7a4|Monkey|猴子
+335cb4d3-8a55-4705-9077-a09338c9ab71|Octopus|章鱼
+29a98607-7409-42b9-93d9-c1beab23c22f|Owl|猫头鹰
+bd3514f2-0d89-400d-8548-e171789f8214|Panda|大熊猫
+26021de3-2ddd-4665-b855-899f8ce736bb|Penguin|企鹅
+037aacd4-46ea-446b-ac7a-f6a73eee9c49|Pig|猪
+3c16422a-f465-40a3-b89b-a4e6d3ccffbe|Rabbit|兔子
+e644b788-8f56-42ad-9204-49dd93e5b707|Raccoon|浣熊
+cd02e77a-fcf2-42c1-852e-c7667d6b3775|Rhinoceros|犀牛
+9cc32c47-ee44-4cf7-a948-772df35dc833|River otter|河獭
+58181b4b-cdfa-4b9f-b7f2-b5ccacb39855|Seahorse|海马
+9e16bf88-de90-4337-b2e8-a818c3c7e047|Seal|海豹
+548ceab6-bb5b-4012-b3dd-c11f651a8586|Shark|鲨鱼
+9b593036-c50e-41b7-9d4f-8a44a04b11f2|Sheep|绵羊
+82bb0248-65ae-4a87-85c9-6df3e62d329c|Snail|蜗牛
+7b3f819f-2a44-4aa3-b82c-df4ca2814888|Snake|蛇
+04926274-91ac-48be-9445-375f9b9bfa01|Sparrow|麻雀
+8b8c00ce-75ed-48dd-b2a9-8031a2c39799|Squirrel|松鼠
+11d711df-96c3-4f3c-ae4e-0b06e62fa90f|T-Rex|霸王龙
+b5cb9139-9187-494d-ad13-27d1a83e9478|Tiger|老虎
+0df54e5c-a61b-4983-a579-a0a91e773390|Turtle|乌龟
+8eb41b79-aec5-45c7-b5b0-636c78e96dc2|Whale|鲸鱼
+768cc344-810d-4401-ac2f-24d892983833|Wolf|狼
+cb2b7f33-de60-4865-8390-014b28f17390|Zebra|斑马
+a72f133f-60e3-4e08-9b4d-604c6ffc012c|Apartment|公寓楼
+37bd8cf2-5e63-4937-9144-72a3bc01c697|Archway|拱门
+1ed0bbb7-2073-4b61-841c-0ce7f0ad48a1|Bank|银行
+5637de0a-48c2-4402-8600-b872bbf49078|Bar|酒吧
+5148fdd2-a099-4a5d-bfa2-bc427d2d0bea|Barn|谷仓
+483eb275-1298-44b2-8d08-350f55769306|Billboard|广告牌
+f4697389-073c-41a2-8504-14f068607fd7|Bird house|鸟屋
+248de0f5-ffac-416c-a3ca-cebc225f32ba|Bridge1|桥
+6dbf3ea5-7dcc-40a1-b2a5-f5bebd5485c5|Castle|城堡
+580499fc-9d07-401f-b2da-eb9be5e31952|Chimney|烟囱
+cf9d78e2-93b2-49e8-8ee5-c6e028e53524|Club|俱乐部
+b3bc2e7f-1806-404a-9825-c80f14d3a37b|Coliseum|斗兽场
+b9d7c0c5-d3cb-4a57-b26d-55cffb1c1c7e|Door and frame|门和门框
+ae680145-fe39-4578-9d0e-4bf4dd4c9d2b|Factory|工厂
+801102ca-8d6a-481a-b436-1e0de6c5f478|Farm House|农舍
+a04805e0-e5fb-473e-aca3-c32eabfa2ab3|Fireplace|壁炉
+6743ca23-3dd1-43ee-8776-279d1c68b7e2|Fountain|喷泉
+08f02b19-69ab-4b02-9940-5fd4180d94b5|Gate|大门
+dbb27614-ae2c-4a69-ad43-4b1f8839e0fa|Gazebo|凉亭
+0224040e-01ae-4563-be34-25464a93208c|Hospital|医院
+3cbea485-c23a-45a7-9fae-842fbcfd2f39|Hostel|青年旅舍
+24e899c7-0cc6-4309-aa42-60a9a7bdc99c|Hotel|酒店
+69981ce0-aa3b-4313-8a90-95adf89480b1|House|房屋
+871ebe4f-5b7c-473e-baf8-1336f594afb6|Igloo|冰屋
+1adf5d2b-68ca-4c81-8752-ac9ecbe89e47|Lighthouse|灯塔
+9999c78d-e9ca-4a68-851e-fe0683064c96|Palace|宫殿
+42fa3cd7-a325-4c2d-840d-0521f8ea0737|Prison|监狱
+00dad2aa-8231-4876-9ebb-50018f842da5|Pyramid|金字塔
+6dda9a3f-7e55-46ff-b596-fb511e12b706|Radio tower|无线电塔
+b7cd0bdb-7194-44b8-b97f-a734b20e4a7e|Sand castle|沙堡
+e015cbd9-d8de-440a-b9db-fb2f131abdfe|Schoolhouse|校舍
+508fb607-1bef-4ecd-ae65-3502b8d7dbbb|Silo|筒仓
+bda002b7-39c0-41ce-b16a-7bd7e7ebd118|Skyscraper|摩天大楼
+a092bca6-5419-4b1b-b525-ceae82dc7862|Staircase|楼梯
+291bbc87-cbfb-4edd-8b92-3e41195f6b1e|Tent|帐篷
+6e34f604-f76e-42b0-afa2-ea4b1a68f4c2|Treehouse|树屋
+78f39d69-be07-465d-b90e-44247b920b0b|Water tower|水塔
+18af7054-dc4e-4e98-9896-3ecd4e404280|Well|水井
+2b4ee10a-bb3e-436c-b4e9-5d6a4f64624e|Windmill|风车
+83af37ff-d32b-45fb-a175-f230686eff78|Wrought-Iron Gate|锻铁大门
+d54beb92-099d-4983-8960-e3a68dbd81c8|Beanstalk|魔豆藤
+21c7f886-0c9c-416b-8dbc-fd8b339d76ac|Dragon|龙
+112ff921-c6fe-4360-bfea-cb049f9fb888|Magic wand|魔杖
+8c6a7f40-946b-4d98-86a3-e2678b98935d|Robot|机器人
+f962cc4a-3eff-4df6-96a8-03d64c22d33b|Unicorn|独角兽
+ef55f86b-dc13-4c9c-add4-f071b78e2804|Apple tree|苹果树
+a90d8ca9-cb41-4c44-a789-6faf103d46a6|Arched Rainbow|彩虹拱
+8e627b2d-9d06-4540-9704-e93872bcc26a|Bamboo|竹子
+ed4a900f-2b3f-4c80-b0b8-d2d55d5dbbba|Birds nest|鸟巢
+8baa5d03-a603-4656-8b6f-11f184f3efc7|Bonsai|盆景
+9c21c856-1968-4dbb-9da3-35a19e876629|Cactus|仙人掌
+ad6371b4-4357-4d53-ac32-aab6e910f561|Cattail|香蒲
+f4d1698a-5ff2-468c-be07-4ac8f94dc804|Cliff|悬崖
+3a032066-664c-42d6-8fca-5c26bbfeb3ad|Cloud|云朵
+6031aa5b-7429-4e1a-91bc-66b446a992f2|Clover|三叶草
+bf79cc06-22a6-4dd9-ba71-b9a6ae0b006a|Coconut|椰子
+3e556ed0-1e7e-4289-9ded-6155e8c17040|Coral|珊瑚
+a1f2d4cc-5257-43e0-a46f-81e86249780b|Daffodil|水仙花
+bcc5be0c-3226-4721-943b-079ea6e9b297|Dandelion|蒲公英
+653483b6-6fcf-4ebb-99c1-b42c9513ebd7|Dead tree|枯树
+1d694ab7-671b-47ce-82e6-c1864fc27c80|Evergreen Tree|常绿树
+5b753c38-376d-462b-92ed-6272ed41c1a5|Field of wheat|麦田
+4c827519-f3ff-464a-a228-2563c2676699|Haystack|干草堆
+acd58d88-1a08-4e4c-abae-56be1870aec5|Iceberg|冰山
+3eef1fd9-e3e0-44d2-a3f9-2e3ac18b8153|Icicle|冰柱
+7875a630-e664-4c20-a5df-92cc396d7182|Island|岛屿
+40f2fb27-049b-4387-b5ba-b004d85b3bde|Kelp|海带
+5dceb55c-b47b-4b6e-9a9f-53434b65baca|Leaf|树叶
+86c88c94-2103-4914-bc4b-22ab71d550b7|Lightning bolt|闪电
+512f3af2-010b-4490-8c93-2148f53afb44|Moon|月亮
+14db5edf-24b1-4a44-90b7-c4e78f5dcd00|Mountain|山
+0d7e24e4-2b37-421e-945d-facc33524380|Mushrooms|蘑菇
+6b6501b6-4816-481c-8ada-1e38a52c2ce4|Ocean|海洋
+110f9c59-4074-4e86-aebf-fd0355a14662|Pond|池塘
+622917a9-1401-4619-a7d4-d9be2d8c9f18|Rainbow|彩虹
+54d6458d-0d39-4e9b-88b8-6ea37890b4f6|River|河流
+4b8189bb-3f68-4856-9a81-4dba24f621a4|Rock|岩石
+5179b615-e70f-4722-8092-46f968e9c38c|Rose|玫瑰
+82589793-325d-4a32-9415-301356257871|Seashell|贝壳
+4244e036-13e2-4258-8fc9-c489eec81ad0|Snowman|雪人
+b951e659-2e88-4154-ad7e-f36209648925|Spider web|蜘蛛网
+bfc47618-8f30-4803-b6dd-2633231a7247|Star|星星
+57242e1e-6213-4b60-9c8b-f7d2638917f7|Stone|石块
+fb505908-4169-4c41-a862-735c5e3c7c0f|Sun|太阳
+b337736d-cf95-434b-b141-c08c385da67d|Sunflower|向日葵
+ca1a39b0-9445-4e4c-aab9-2facad919426|Tornado|龙卷风
+404ce40b-790d-4b2c-9083-baf64ac2f50d|Tree|树
+04aa2258-90fe-4cbb-8fe6-7d7a5a53bfde|Tree branch|树枝
+5f75d7b5-d2e8-4a67-a439-2ec12d493a57|Tree roots|树根
+4c9bbcec-e2f5-4844-9743-dc6a6e065ee9|Tree stump|树桩
+75483861-1534-418a-a0f3-a2c1160b5496|Tuft of grass|草丛
+400b125f-f000-45fc-9907-907a0d799d66|Tulip|郁金香
+1b87d822-fcc1-49b7-90e8-7ea017ebebf6|Umbrella Palm Tree|伞形棕榈树
+8536e609-1db7-4de9-9bd3-8336e610acf3|Vine|藤蔓
+8548caea-c7e9-4070-a5c0-b4b0e047216d|Volcano|火山
+ec0c4daa-49ad-46e6-825f-aad7bdb8889f|Water lilies|睡莲
+18227ba3-ae93-4024-8951-f5344fe7d18e|Waterfall|瀑布
+111d292d-0ab2-40ba-88c9-db30d198582f|Wave|海浪
+c531cf96-2545-4137-b00d-d4db028e732b|Willow tree|柳树
+31d936cb-89e7-4dd1-8341-a553d2c26bd7|Alien|外星人
+7fa1e476-81df-42f2-91da-5bfaea49ed93|Archer|弓箭手
+5d6d7279-818b-428b-9957-c9eeabaf99fc|Astronaut|宇航员
+e2fea13a-2e79-48d8-8e93-b8960871607e|King|国王
+89bbb0b3-8972-45f0-8775-1adc13fb10cf|Man Casual 1|休闲装男子一
+57694bdf-d77a-4b8c-9642-e053df010ada|Man Casual 2|休闲装男子二
+d854bb1f-9ab5-4f7c-bd9f-6a95f0232925|Man in Long Sleeves|长袖男子
+1a89cf63-5311-4fbb-9593-07bf148474d9|Man in Suit|西装男子
+2bc81442-7864-49c7-897c-21869b30b14e|SWAT|特警
+ee7b394f-bb30-43de-9ec1-960ec061084f|Scarecrow|稻草人
+3bd2386c-946a-4027-bf69-4a2a11f57136|Witch|女巫
+5d368d0b-5b8b-48df-9ca1-b1326d84c33a|Woman in Dress|连衣裙女子
+3c193649-c451-498a-a15e-e9c368445b24|Woman in Long Sleeves|长袖女子
+08c3bdae-ec53-4241-8c72-84e3ed2dc0b9|Zombie|僵尸
+abaaf66b-3113-4550-b6d5-c3a7abd036ff|Cemetery Scene|墓园
+9d7eef59-2c9b-442a-b89f-32ad12f1adb0|Church|教堂
+deb01b24-d373-401e-857c-de2fd094ba9c|Pagoda|宝塔
+66e47c71-115d-4c3d-bdeb-79ca28acd281|Temple|寺庙
+436c56e4-67bf-4225-831c-8606851bd16c|Airplane|飞机
+656b4d7a-096f-408b-9109-d46619072a96|Airship|飞艇
+e66f1d7b-76bb-4e8f-9f3f-d488cea31f9f|Ambulance|救护车
+782a9e06-9045-4c7a-a524-71e729981409|Bicycle|自行车
+80e6b9d0-9a5a-4aba-9f33-545c25190fa6|Bicycle|自行车
+4c44e310-8b8c-48b6-bd04-04e3e1656c1a|Boat|小船
+63ae590e-2def-44bd-9453-8ca42b5ccfd4|Bulldozer|推土机
+477b030e-2990-4d1a-859e-d44710ab2924|Bullet train|高速列车
+e6220679-e42b-4369-81d2-2da9a2ef349b|Bus|公交车
+d2124b5c-b875-4219-ad64-0c9650d3a9c4|Caravan|拖挂式房车
+5cd8de78-5e93-42e0-9b9a-bfe3e1524880|Convertible|敞篷车
+c8d93fda-bc24-417d-9d03-59fcd5f7c0d5|Hang glider|悬挂式滑翔翼
+5d0d52a4-b243-4d46-9cac-4ca84fa5e988|Helicopter|直升机
+97a363e3-c9b5-4a7f-9501-9796ed011f53|Hot-Air Balloon|热气球
+968268fd-82d8-491c-8066-55e57daf75de|Jeep|吉普车
+a90be57b-3cd9-4078-958f-a67091cc8517|Jet|喷气式飞机
+9bd873f6-b96b-4d02-8540-f1a1dec9b442|Jetpack|喷气背包
+57f9abfb-db0c-424a-aee7-53c593032b66|Kayak|皮划艇
+1d72fb09-ae93-4390-bead-9a5aa425a82d|Motorcycle|摩托车
+f9e113db-abc4-44d7-bfcf-f4d6d740bf8b|Parachute|降落伞
+a6873986-a7e1-46a1-a449-47d0d2ccd4ff|Police Car|警车
+e5a50afc-7c11-4964-81c6-f5296b3af2d7|Red Biplane|红色双翼飞机
+27e36b1b-ee08-4d18-9a03-6dd7dbc4ce5e|Rocket ship|火箭
+a2f1c820-8d87-4b37-91f0-a8ade65c2c63|Scooter|踏板车
+c5f34a40-d128-473c-98b8-1ed110d5da38|Skateboard|滑板
+d8cd83e4-ad09-453b-a21a-ded28aacf5f9|Sled|雪橇
+388c036f-b6ef-4758-82bd-7cca1342ceed|Space Shuttle|航天飞机
+54ba12bb-60f0-4dea-a32f-6aa8154d5ac7|Space rover|太空探测车
+85eb677b-270e-41b4-9500-4ff729678886|Submarine|潜艇
+445981bc-b4a6-4699-b935-2efd9ee30e1f|Tank|坦克
+5fe9e7aa-a26d-4cd1-a036-622402ed1e6d|Taxi|出租车
+c2df40ab-502b-4dd8-85af-bbd4f15cc25c|Tractor|拖拉机
+034b4336-f213-4a54-a29e-c17ea10d68f0|Tram|有轨电车
+5e8865e3-70b8-4a03-91e9-0f242e5ea8bb|Tricycle|三轮车
+084f5966-a7f5-4278-aa14-96e1bb7cd880|Truck|卡车
+cef1380f-db6e-4545-b8f9-304ac51ac17b|Tugboat|拖船
+2f7dac47-fee9-4067-ae0e-2bff6750405f|UFO|飞碟
+fb213a51-45e2-4b99-8fd9-e9580278ecf3|Van|厢式车
+54f3a778-c324-4c8f-b154-da254a3427f0|Wagon|四轮车
+b5e5ab82-d915-43f7-bc7e-27648722a2b0|Wheelchair|轮椅
+ab3d0a62-9998-4272-84b5-49ef5bac12d8|Yellow Motorcycle|黄色摩托车
+c05af8c8-b81f-4755-8661-f178650b3e9f|Fence|围栏
+9db81f0f-a902-4231-a1e9-3bbaafa91972|Picket Fence|尖桩栅栏
+smart.wall.v1|Wall|墙
+smart.road.v1|Road|道路
+smart.fence.v1|Fence|围栏

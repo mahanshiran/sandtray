@@ -10,35 +10,38 @@ namespace Sandplay.UI
     {
         private RectTransform viewport;
         private RectTransform controls;
-        private GameObject mic, cameraButtonObject;
         private ScrollRect scroll;
         private GameObject lastSelection;
         private GameObject legacyStatus;
+        private Transform testWatchDock;
+        private bool independent;
         private float lastWidth = -1;
 
-        public void Initialize(RectTransform view, RectTransform row, GameObject micButton, GameObject cameraButton)
+        public void Initialize(RectTransform view, RectTransform row, bool independent = false)
         {
-            viewport = view; controls = row; mic = micButton; cameraButtonObject = cameraButton;
+            viewport = view; controls = row;
             scroll = view.GetComponent<ScrollRect>();
-            legacyStatus = transform.Find("StatusBar")?.gameObject;
+            this.independent = independent;
         }
 
         private void LateUpdate()
         {
-            bool online = NetworkBootstrapper.Instance != null && NetworkBootstrapper.Instance.IsOnline;
-            if (legacyStatus == null) legacyStatus = transform.Find("StatusBar")?.gameObject;
-            if (legacyStatus != null) legacyStatus.SetActive(!online);
-            viewport.gameObject.SetActive(online);
-            if (!online) { lastSelection = null; lastWidth = -1; return; }
+            if (viewport == null) return;
+            if (!independent)
+            {
+                bool online = NetworkBootstrapper.Instance != null && NetworkBootstrapper.Instance.IsOnline;
+                if (legacyStatus == null) legacyStatus = transform.Find("StatusBar")?.gameObject;
+                if (testWatchDock == null) testWatchDock = transform.Find("TestWatchBadge");
+                if (legacyStatus != null) legacyStatus.SetActive(!online && (testWatchDock == null || !testWatchDock.gameObject.activeSelf));
+                viewport.gameObject.SetActive(online);
+                if (!online) { lastSelection = null; lastWidth = -1; return; }
+            }
             RefreshSeparators(controls);
-            bool ready = AgoraManager.Instance != null && AgoraManager.Instance.IsInChannel;
-            mic.GetComponent<Button>().interactable = ready;
-            cameraButtonObject.GetComponent<Button>().interactable = ready;
-            var parent = (RectTransform)transform;
-            float availableWidth = Mathf.Max(0, parent.rect.width - 100);
+            var parent = (RectTransform)viewport.parent;
+            float availableWidth = Mathf.Max(0, parent.rect.width - (independent ? 24 : 100));
             float width = Mathf.Min(availableWidth, LayoutUtility.GetPreferredWidth(controls));
             // Center within the space to the right of the tool dock.
-            viewport.anchoredPosition = new Vector2(30, 12);
+            viewport.anchoredPosition = new Vector2(independent ? 0 : 30, 12);
             viewport.sizeDelta = new Vector2(width, 60);
             var selected = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             if (selected != lastSelection || width != lastWidth)

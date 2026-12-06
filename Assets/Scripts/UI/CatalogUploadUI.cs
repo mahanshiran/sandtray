@@ -38,6 +38,7 @@ namespace Sandplay.UI
         private string _currentCatalogId;
         private bool _initialized;
         private Action<Image> _round;
+        private static readonly ObjectCategory[] Categories = (ObjectCategory[])Enum.GetValues(typeof(ObjectCategory));
 
         private static bool Light => PlayerPrefs.GetInt("sandplay_home_theme", 0) == 0;
         private static Color Surface => Light ? Color.white : new Color(.07f, .125f, .15f);
@@ -50,6 +51,7 @@ namespace Sandplay.UI
         private void Start()
         {
             InitializeListeners();
+            RefreshCategoryOptions();
         }
 
         private void InitializeListeners()
@@ -61,20 +63,19 @@ namespace Sandplay.UI
             if (_uploadButton) _uploadButton.onClick.AddListener(OnUploadClicked);
             if (_cancelButton) _cancelButton.onClick.AddListener(Hide);
 
-            // Populate category dropdown
-            if (_categoryDropdown)
-            {
-                _categoryDropdown.ClearOptions();
-                var options = new System.Collections.Generic.List<string>();
-                foreach (ObjectCategory cat in Enum.GetValues(typeof(ObjectCategory)))
-                {
-                    options.Add(cat.ToString());
-                }
-                _categoryDropdown.AddOptions(options);
-            }
-
             SetLoadingState(false);
             _initialized = true;
+        }
+
+        private void RefreshCategoryOptions()
+        {
+            if (!_categoryDropdown) return;
+            int selected = _categoryDropdown.value;
+            _categoryDropdown.ClearOptions();
+            _categoryDropdown.AddOptions(Categories.Select(category =>
+                SceneBootstrapper.CatalogCategoryLabel(category.ToString())).ToList());
+            _categoryDropdown.SetValueWithoutNotify(selected);
+            _categoryDropdown.RefreshShownValue();
         }
 
         /// <summary>
@@ -84,6 +85,7 @@ namespace Sandplay.UI
         {
             _currentCatalogId = catalogId;
             InitializeListeners();
+            RefreshCategoryOptions();
             if (_panel) _panel.SetActive(true);
             ResetForm();
         }
@@ -279,7 +281,7 @@ namespace Sandplay.UI
             var objectData = new CatalogObjectCreateRequest
             {
                 display_name = _displayNameInput.text,
-                category = _categoryDropdown.options[_categoryDropdown.value].text.ToLower(),
+                category = Categories[_categoryDropdown.value].ToString().ToLowerInvariant(),
                 tags = ParseTags(_tagsInput?.text),
                 description = _descriptionInput?.text ?? "",
                 model_url = modelUrl,
@@ -395,16 +397,12 @@ namespace Sandplay.UI
             TMP_FontAsset font, Vector2 min, Vector2 max, bool multiline)
         {
             var rt = CreateRect(parent, name, min, max);
-            var image = StyleSurface(rt, Raised);
+            StyleSurface(rt, Raised);
             var value = CreateLabel(rt, "Text", "", font, 15,
                 new Vector2(0.025f, 0.08f), new Vector2(0.975f, 0.92f), TextAlignmentOptions.Left, Ink);
             var hint = CreateLabel(rt, "Placeholder", placeholder, font, 15,
                 new Vector2(0.025f, 0.08f), new Vector2(0.975f, 0.92f), TextAlignmentOptions.Left, Muted);
-            var input = rt.gameObject.AddComponent<TMP_InputField>();
-            input.targetGraphic = image;
-            input.textViewport = rt;
-            input.textComponent = value as TextMeshProUGUI;
-            input.placeholder = hint as Graphic;
+            var input = RuntimeTextInput.Add(rt, rt, value, hint);
             input.lineType = multiline ? TMP_InputField.LineType.MultiLineNewline : TMP_InputField.LineType.SingleLine;
             return input;
         }

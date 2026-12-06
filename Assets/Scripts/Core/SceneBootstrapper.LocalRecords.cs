@@ -54,20 +54,16 @@ namespace Sandplay.Core
                 }
                 if(manager != null && manager.CapacityEnforced)
                 {
-                    var data=JsonUtility.FromJson<SessionData>(op.Content);
                     var journal=LocalAccountStorage.OpenCapacityJournal();
                     var guard=LocalAccountStorage.CaptureGuard();
                     void Failed(string error) {if(dialog!=null&&dialog==_clientDialog)status.text=error;}
-                    void SaveTable()
+                    var store=new LocalCapacityFileStore(journal,BackendClient.Instance.RequestLocalCapacity);
+                    store.Create(op.Path,"tables.capacity",op.Content,id=>
                     {
                         guard();
-                        var store=new LocalCapacityFileStore(journal,BackendClient.Instance.RequestLocalCapacity);
-                        store.Create(op.Path,"tables.capacity",op.Content,id=> {guard();imports.Confirm(op.Id);if(dialog!=null&&dialog==_clientDialog)status.text=zh ? "已导入；原文件保留。" : "Imported; original preserved.";},id=>{},Failed);
-                    }
-                    var reportIds=new System.Collections.Generic.List<string>();
-                    if(data.Reports!=null) foreach(var report in data.Reports) reportIds.Add(report?.ReportId);
-                    var aggregate=new AggregateCapacityStore(journal,guard,BackendClient.Instance.RequestLocalCapacity);
-                    aggregate.Write(AggregateCapacityStore.ReportAggregate(data),"reports.capacity",Array.Empty<string>(),reportIds,()=>{},SaveTable,Failed);
+                        imports.Confirm(op.Id);
+                        if(dialog!=null&&dialog==_clientDialog)status.text=zh ? "已导入；原文件保留。" : "Imported; original preserved.";
+                    },id=>{},Failed);
                 }
                 else { imports.Finish(op.Id); status.text=zh ? "已导入；原文件保留。" : "Imported; original preserved."; }
             }
@@ -142,23 +138,21 @@ namespace Sandplay.Core
                                 }
                                 string proposed=File.ReadAllText(Path.Combine(root,selected));
                                 string previous=File.ReadAllText(target);
-                                string aggregate,capability;string[] before,after;
                                 if(review.Target.StartsWith("Sessions/",StringComparison.Ordinal))
                                 {
-                                    var oldData=JsonUtility.FromJson<SessionData>(previous);var newData=JsonUtility.FromJson<SessionData>(proposed);
-                                    aggregate=AggregateCapacityStore.ReportAggregate(oldData);
-                                    if(aggregate!=AggregateCapacityStore.ReportAggregate(newData))throw new InvalidOperationException("Recovery changes table ownership identity.");
-                                    capability="reports.capacity";
-                                    before=(oldData.Reports??new System.Collections.Generic.List<AnalysisReport>()).ConvertAll(r=>r.ReportId).ToArray();
-                                    after=(newData.Reports??new System.Collections.Generic.List<AnalysisReport>()).ConvertAll(r=>r.ReportId).ToArray();
+                                    var oldData=JsonUtility.FromJson<SessionData>(previous);
+                                    var newData=JsonUtility.FromJson<SessionData>(proposed);
+                                    if(!string.Equals(oldData.BoardHistoryId,newData.BoardHistoryId,StringComparison.Ordinal))
+                                        throw new InvalidOperationException("Recovery changes table ownership identity.");
+                                    Restore();
+                                    Saved();
                                 }
                                 else
                                 {
-                                    aggregate="Clients/clients.json";capability="clients.capacity";
-                                    before=ClientRecordStore.RecordIds(previous);after=ClientRecordStore.RecordIds(proposed);
+                                    var slots=new AggregateCapacityStore(LocalAccountStorage.OpenCapacityJournal(),LocalAccountStorage.CaptureGuard(),BackendClient.Instance.RequestLocalCapacity);
+                                    slots.Write("Clients/clients.json","clients.capacity",ClientRecordStore.RecordIds(previous),
+                                        ClientRecordStore.RecordIds(proposed),Restore,Saved,error=>{if(dialog!=null&&dialog==_clientDialog)status.text=error;});
                                 }
-                                var slots=new AggregateCapacityStore(LocalAccountStorage.OpenCapacityJournal(),LocalAccountStorage.CaptureGuard(),BackendClient.Instance.RequestLocalCapacity);
-                                slots.Write(aggregate,capability,before,after,Restore,Saved,error=>{if(dialog!=null&&dialog==_clientDialog)status.text=error;});
                             }
                             else{Restore();Saved();}
                         });

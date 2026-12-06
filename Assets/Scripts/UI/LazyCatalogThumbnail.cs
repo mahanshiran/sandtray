@@ -14,7 +14,7 @@ namespace Sandplay.UI
         private const float PreloadMargin = 96f;
         private static CatalogPreviewLoadHost _loadHost;
 
-        private static MonoBehaviour LoadHost
+        internal static MonoBehaviour ModelLoadHost
         {
             get
             {
@@ -84,7 +84,7 @@ namespace Sandplay.UI
             {
                 // Keep an in-flight import alive if the drawer closes. Its global model-load
                 // lease must always finish and release, even when this row stops its coroutines.
-                var host = LoadHost;
+                var host = ModelLoadHost;
                 yield return host.StartCoroutine(NetworkCatalogLoader.PreloadGlb(host, _item, shouldContinue:
                     () => this != null && isActiveAndEnabled && IsNearViewport(_viewport, _row, PreloadMargin)));
                 if (_item.LoadedPrefab != null)

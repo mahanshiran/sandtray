@@ -5,6 +5,7 @@
 #if UNITY_EDITOR
 using System.IO;
 using UnityEditor;
+using UnityEditor.Build;
 using UnityEditor.Callbacks;
 using UnityEngine;
 
@@ -58,6 +59,40 @@ public static class macOSPostBuild
             File.WriteAllText(infoPlistPath, content);
             Debug.Log("[macOSPostBuild] Ensured permissions and Sandtray links in Info.plist.");
         }
+        BuildDesktopChatPlugin(buildPath);
+    }
+
+    private static void BuildDesktopChatPlugin(string buildPath)
+    {
+        string source = Path.Combine(Application.dataPath, "Editor", "Native~", "SandtrayChatNotifications.m");
+        string plugins = Path.GetFullPath(Path.Combine(buildPath, "Contents", "PlugIns"));
+        Directory.CreateDirectory(plugins);
+        string library = Path.Combine(plugins, "libSandtrayDesktopChat.dylib");
+        RunBuildTool("/usr/bin/xcrun", "clang -dynamiclib -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -fobjc-arc " +
+            $"-framework AppKit -framework UserNotifications -o \"{library}\" \"{source}\"");
+        RunBuildTool("/usr/bin/codesign", $"--force --sign - \"{library}\"");
+        if (Directory.Exists(Path.Combine(plugins, "AgoraRtcWrapperUnity.bundle")))
+        {
+            string signNested = Path.Combine(Application.dataPath, "Editor", "MacStoreSignNested.sh");
+            RunBuildTool("/bin/bash", $"\"{signNested}\"", ("EXPANDED_CODE_SIGN_IDENTITY", "-"),
+                ("TARGET_BUILD_DIR", Path.GetFullPath(buildPath)), ("PLUGINS_FOLDER_PATH", "Contents/PlugIns"));
+        }
+        RunBuildTool("/usr/bin/codesign", $"--force --sign - --preserve-metadata=identifier,entitlements,flags \"{buildPath}\"");
+    }
+
+    private static void RunBuildTool(string tool, string arguments, params (string name, string value)[] environment)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(tool)
+        {
+            UseShellExecute = false,
+            RedirectStandardError = true,
+            Arguments = arguments
+        };
+        foreach (var (name, value) in environment) start.EnvironmentVariables[name] = value;
+        using var process = System.Diagnostics.Process.Start(start);
+        string errors = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        if (process.ExitCode != 0) throw new BuildFailedException($"{tool} failed while adding macOS chat notifications. {errors}");
     }
 }
 #endif

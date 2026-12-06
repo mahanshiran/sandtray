@@ -298,8 +298,6 @@ namespace Sandplay.Core
 
         private GameObject _manualReportPanel;
 
-        private void ToggleManualReportPanel() => OpenReportWorkspaceRecord(SessionManager.Instance?.CurrentBoardName,false);
-
         // Created on demand so history always reflects the current board/account.
         private void CreateManualReportPanel() { }
 
@@ -341,12 +339,12 @@ namespace Sandplay.Core
             var titleTxt = titleGo.AddComponent<TextMeshProUGUI>();
             titleTxt.text = Localization.Get("reports.title", sessionName);
             titleTxt.fontSize = 20;
-            titleTxt.alignment = TextAlignmentOptions.Center;
+            titleTxt.alignment = TextAlignmentOptions.MidlineLeft;
             titleTxt.color = HomeText;
             titleTxt.font = font;
             titleTxt.fontStyle = FontStyles.Bold;
             var titleRT = titleGo.GetComponent<RectTransform>();
-            titleRT.anchorMin = new Vector2(0.25f, 0f);
+            titleRT.anchorMin = new Vector2(0.02f, 0f);
             titleRT.anchorMax = new Vector2(0.78f, 1f);
             titleRT.offsetMin = Vector2.zero;
             titleRT.offsetMax = Vector2.zero;
@@ -357,12 +355,6 @@ namespace Sandplay.Core
                 HomeChromeButton);
             closePanelBtn.GetComponentInChildren<TextMeshProUGUI>().color = HomeText;
             closePanelBtn.onClick.AddListener(() => Destroy(_reportsPanel));
-
-            ClientButton(_reportsPanel.transform, "search.title", .02f, .92f, .21f, .07f, () =>
-            {
-                if (_reportsPanel != null) { _reportsPanel.SetActive(false); Destroy(_reportsPanel); _reportsPanel = null; }
-                OpenRecordSearch(RecordKind.Report);
-            });
 
             // Scrollable list area
             var listArea = new GameObject("ReportListArea");
@@ -563,7 +555,8 @@ namespace Sandplay.Core
             Sandplay.Data.AnalysisReport report,
             string sessionName,
             Button pdfBtn,
-            TextMeshProUGUI statusTxt, bool richServerReady = false)
+            TextMeshProUGUI statusTxt, bool richServerReady = false,
+            Action<AnalysisReport, Action<string, bool, bool>> review = null)
         {
             if (report == null) return;
             var current = CapturePersistedReportGuard(report, sessionName);
@@ -573,7 +566,7 @@ namespace Sandplay.Core
                 BackendClient.Instance.RequireRichReportServer(() => {
                     if (!current()) return;
                     if (pdfBtn) pdfBtn.interactable = true;
-                    ExportReportPdf(report, sessionName, pdfBtn, statusTxt, true);
+                    ExportReportPdf(report, sessionName, pdfBtn, statusTxt, true, review);
                 }, error => {
                     if (!current()) return;
                     if (pdfBtn) pdfBtn.interactable = true;
@@ -581,7 +574,8 @@ namespace Sandplay.Core
                 });
                 return;
             }
-            ShowPrivatePdfReview(report, (text, includeAI, includePrivate) =>
+            var openReview = review ?? ShowPrivatePdfReview;
+            openReview(report, (text, includeAI, includePrivate) =>
             {
                 try
                 {
@@ -643,27 +637,33 @@ namespace Sandplay.Core
             Sandplay.Data.AnalysisReport report,
             string sessionName,
             Button pdfBtn,
-            TextMeshProUGUI statusTxt, string exportText, string richHtml = null)
+            TextMeshProUGUI statusTxt, string exportText, string richHtml = null, Func<bool> reportCurrent = null,
+            Action<string> progress = null)
         {
+            void ShowStatus(string message)
+            {
+                if (progress != null) progress(message);
+                else if (statusTxt != null) statusTxt.text = message;
+            }
             var client = BackendClient.Instance;
             if (client == null || !client.IsLoggedIn)
             {
-                if (statusTxt) statusTxt.text = Localization.Get("reports.pdf_login");
+                ShowStatus(Localization.Get("reports.pdf_login"));
                 return;
             }
             if (pdfBtn) pdfBtn.interactable = false;
-            var current = CapturePersistedReportGuard(report, sessionName);
+            var current = reportCurrent ?? CapturePersistedReportGuard(report, sessionName);
 
             System.Action<string> doDownload = cloudId =>
             {
                 if (!current()) { if (pdfBtn) pdfBtn.interactable = true; return; }
-                if (statusTxt) statusTxt.text = Localization.Get("reports.pdf_downloading");
+                ShowStatus(Localization.Get("reports.pdf_downloading"));
                 client.DownloadAnalysisPdf(cloudId, pdfBytes =>
                 {
                     if (!current()) { if (pdfBtn) pdfBtn.interactable = true; return; }
                     if (pdfBytes == null || pdfBytes.Length == 0)
                     {
-                        if (statusTxt) statusTxt.text = Localization.Get("reports.pdf_error", "Empty PDF response");
+                        ShowStatus(Localization.Get("reports.pdf_error", "Empty PDF response"));
                         if (pdfBtn) pdfBtn.interactable = true;
                         return;
                     }
@@ -684,41 +684,38 @@ namespace Sandplay.Core
                             var path = System.IO.Path.Combine(dir, fileName);
                             NativeShare.SavePdf(fileName, pdfBytes, path);
 
-                            if (statusTxt) statusTxt.text =
-                                Localization.Get("reports.pdf_saved");
+                            ShowStatus(Localization.Get("reports.pdf_saved"));
                             }
                             catch (Exception ex)
                             {
-                                if (statusTxt) statusTxt.text = Localization.Get("reports.pdf_error", ex.GetType().Name);
+                                ShowStatus(Localization.Get("reports.pdf_error", ex.GetType().Name));
                             }
                             finally { if (pdfBtn) pdfBtn.interactable = true; }
                         },
                         () =>
                         {
                             if (!current()) { if (pdfBtn) pdfBtn.interactable = true; return; }
-                            if (statusTxt) statusTxt.text =
-                                Localization.Get("sub.free_pdf_limit");
+                            ShowStatus(Localization.Get("sub.free_pdf_limit"));
                             if (pdfBtn) pdfBtn.interactable = true;
                             ShowLockedFeatureDialog(Localization.Get("sub.free_pdf_limit"));
                         },
                         error =>
                         {
                             if (!current()) { if (pdfBtn) pdfBtn.interactable = true; return; }
-                            if (statusTxt) statusTxt.text =
-                                Localization.Get("reports.pdf_error", error);
+                            ShowStatus(Localization.Get("reports.pdf_error", error));
                             if (pdfBtn) pdfBtn.interactable = true;
                         }
                     );
                 }, err =>
                 {
                     if (!current()) { if (pdfBtn) pdfBtn.interactable = true; return; }
-                    if (statusTxt) statusTxt.text = Localization.Get("reports.pdf_error", err);
+                    ShowStatus(Localization.Get("reports.pdf_error", err));
                     if (pdfBtn) pdfBtn.interactable = true;
                 });
             };
 
             // Export copies never reuse the full/private report cloud ID.
-            if (statusTxt) statusTxt.text = Localization.Get("reports.pdf_uploading");
+            ShowStatus(Localization.Get("reports.pdf_uploading"));
             client.SaveAnalysisRecord(
                 exportText, ScreenshotManager.LoadAnalysisImageBase64(report.ReportId),
                 string.IsNullOrWhiteSpace(report.ModelUsed) ? "local_report" : report.ModelUsed,
@@ -726,7 +723,7 @@ namespace Sandplay.Core
                 err =>
                 {
                     if (!current()) { if (pdfBtn) pdfBtn.interactable = true; return; }
-                    if (statusTxt) statusTxt.text = Localization.Get("reports.pdf_error", err);
+                    ShowStatus(Localization.Get("reports.pdf_error", err));
                     if (pdfBtn) pdfBtn.interactable = true;
                 }, richHtml
             );

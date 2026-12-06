@@ -18,6 +18,13 @@ namespace Sandplay.Core
             layout.childForceExpandWidth=layout.childForceExpandHeight=false;
             var avatars=group.AddComponent<SessionAvatars>();
             avatars.Font=GetUIFont(); avatars.OpenProfile=OpenSessionProfile;
+            avatars.LocalPhoto = SessionClientPhoto;
+        }
+        private (byte[] bytes, bool suppressAccountPhoto) SessionClientPhoto(SessionProfile profile)
+        {
+            if (profile.user_id <= 0 || !CanUsePersonalClientDirectory) return default;
+            var record = FindAvatarClient(LoadScheduleClientRecords(), profile.user_id);
+            return (ReadClientAvatarPhoto(record?.PhotoFile), record?.AccountPhotoSuppressed == true);
         }
         internal static List<KeyValuePair<string,string>> SessionProfileFields(SessionProfile profile)
         {
@@ -77,7 +84,7 @@ namespace Sandplay.Core
             portrait.GetComponent<Image>().color=new Color(.22f,.32f,.43f);
             var initials=ClientText(portrait.transform,string.IsNullOrWhiteSpace(profile.name)?"?":System.Globalization.StringInfo.GetNextTextElement(profile.name.Trim()),28,0,0,1,1,Color.white);
             initials.richText=false;initials.alignment=TextAlignmentOptions.Center;
-            StartCoroutine(SessionAvatars.Photo(portrait.transform,initials,profile));
+            StartCoroutine(SessionAvatars.Photo(portrait.transform,initials,profile,SessionClientPhoto(profile)));
             if(profile.user_type=="psychologist")
             {
                 var notice=ClientText(ClientRow(content,"Credential status",60),Localization.Get("Credentials are self-reported and have not been verified."),13,.03f,.05f,.94f,.90f,HomeMuted);

@@ -77,7 +77,7 @@ namespace Sandplay.Core
                 if (!IsRoleAssignmentForThisParticipant(roleBytes) || id <= _editRevision) return;
                 _editRevision = id;
                 _editSequence = 0;
-                _pendingEditorRole = NetSerializer.ReadRoleAssignment(roleBytes);
+                _pendingEditorRole = _watchOnly ? PlayerRole.Observer : NetSerializer.ReadRoleAssignment(roleBytes);
                 if (GameManager.Instance != null)
                     GameManager.Instance.NetworkRole = _snapshotReady ? _pendingEditorRole : PlayerRole.Observer;
             }

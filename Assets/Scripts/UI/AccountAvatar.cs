@@ -18,16 +18,22 @@ namespace Sandplay.UI
         static int revision;
         public static void RefreshPhotos() { revision++; ProfileImageCache.Shared.Clear(); }
         bool external;
-        string externalUrl, externalId;
+        int externalId, requestVersion;
+        string externalUrl, externalScope;
         Graphic externalFallback;
+        byte[] localPhoto;
+        bool suppressAccountPhoto;
 
-        public void SetPerson(int id, string url, Graphic initials)
+        public void SetPerson(int id, string url, Graphic initials, byte[] preferredPhoto = null, bool hideAccountPhoto = false)
         {
             EnsureInitialized();
             external = true;
-            externalId = id.ToString();
+            externalId = id;
             externalUrl = url;
+            externalScope = ProfileImageCache.AccountScope;
             externalFallback = initials;
+            localPhoto = preferredPhoto;
+            suppressAccountPhoto = hideAccountPhoto;
             fallback.enabled = false;
             current = null;
         }
@@ -76,78 +82,100 @@ namespace Sandplay.UI
         void Update()
         {
             var client = BackendClient.Instance;
-            string url = external ? externalUrl ?? "" : client.IsLoggedIn ? client.UserAvatarUrl ?? "" : "";
-            // Include identity so a late request can never display the previous user's image.
-            string key = ProfileImageCache.AccountScope + ":" + (external ? externalId : client.UserId.ToString()) + ":" + url + ":" + client.UserType + ":" + revision;
+            int id = external ? externalId : client.UserId;
+            bool own = client.IsLoggedIn && client.UserId == id;
+            string url = own ? client.UserAvatarUrl : external ? externalUrl : null;
+            string scope = ProfileImageCache.AccountScope;
+            int photoRevision = revision;
+            string key = scope + ":" + id + ":" + url + ":" + revision;
             if (current == key && Time.realtimeSinceStartupAsDouble < nextRefresh) return;
+            if (current != key) ShowPlaceholder();
             current = key;
             nextRefresh = Time.realtimeSinceStartupAsDouble + 45;
+            int request = ++requestVersion;
+            if (external && externalScope != scope) return;
+            if (localPhoto != null && SetPhoto(localPhoto)) return;
+            if (suppressAccountPhoto) return;
+            LoadAccountPhoto(id, url, bytes =>
+            {
+                if (this == null || request != requestVersion || !isActiveAndEnabled || scope != ProfileImageCache.AccountScope || photoRevision != revision) return;
+                if (!SetPhoto(bytes)) ShowPlaceholder();
+            });
+        }
+
+        void ShowPlaceholder()
+        {
             photo.enabled = false; photo.texture = null;
             fallback.enabled = !external;
             if (externalFallback != null) externalFallback.enabled = true;
-            if (texture != null) Destroy(texture);
-            texture = null;
-            bool publicPhoto = Uri.TryCreate(url, UriKind.Absolute, out var address)
-                && address.Scheme == "https" && string.IsNullOrEmpty(address.UserInfo);
-            bool ownTherapist = client.IsLoggedIn && client.UserType == "psychologist"
-                && (!external || externalId == client.UserId.ToString());
-            if (ownTherapist)
-            {
-                client.LoadTherapistImage(bytes =>
-                {
-                    if (this == null || current != key || !isActiveAndEnabled) return;
-                    var uploaded = new Texture2D(2, 2);
-                    if (uploaded.LoadImage(bytes)) ShowPhoto(uploaded);
-                    else { Destroy(uploaded); if (publicPhoto) LoadCached(url, key); }
-                }, error =>
-                {
-                    if (this != null && current == key && isActiveAndEnabled && publicPhoto)
-                        LoadCached(url, key);
-                });
-            }
-            else if (publicPhoto) LoadCached(url, key);
+            ReleaseTexture();
         }
 
-        void LoadCached(string url, string key)
+        bool SetPhoto(byte[] bytes)
         {
-            LoadPublicPhoto(url, bytes =>
-                {
-                    if (this == null || current != key || !isActiveAndEnabled) return;
-                    nextRefresh = Time.realtimeSinceStartupAsDouble + 30;
-                    if (bytes == null) return;
-                    var loaded = new Texture2D(2, 2);
-                    if (loaded.LoadImage(bytes)) ShowPhoto(loaded); else Destroy(loaded);
-                });
+            if (bytes == null || bytes.Length == 0) return false;
+            var value = new Texture2D(2, 2);
+            if (value.LoadImage(bytes)) { ShowPhoto(value); return true; }
+            if (Application.isPlaying) Destroy(value); else DestroyImmediate(value);
+            return false;
+        }
+
+        public static void LoadAccountPhoto(int userId, string publicUrl, Action<byte[]> done)
+        {
+            var backend = BackendClient.Instance;
+            backend.LoadAccountAvatar(userId, bytes =>
+            {
+                if (bytes != null) { done(bytes); return; }
+                // Therapists on servers that predate the account avatar route can still load their own portrait.
+                if (Application.isPlaying && backend.IsLoggedIn && userId == backend.UserId && backend.UserType == "psychologist")
+                    backend.LoadTherapistImage(done, _ => LoadPublicPhoto(publicUrl, done));
+                else LoadPublicPhoto(publicUrl, done);
+            });
         }
 
         public static void LoadPublicPhoto(string url, Action<byte[]> done)
         {
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var address) || address.Scheme != "https" || !string.IsNullOrEmpty(address.UserInfo))
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var address) || !ValidPhotoAddress(address))
             { done(null); return; }
             string scope = ProfileImageCache.AccountScope;
             ProfileImageCache.Shared.Get(scope, "public:" + url,
-                complete => BackendClient.Instance.StartCoroutine(Load(url, complete)),
+                complete =>
+                {
+                    if (Application.isPlaying) BackendClient.Instance.StartCoroutine(Load(address, complete));
+                    else complete(null, 30);
+                },
                 bytes => { if (scope == ProfileImageCache.AccountScope) done(bytes); });
         }
 
-        static IEnumerator Load(string url, Action<byte[], double> complete)
+        static bool ValidPhotoAddress(Uri address) => address.Scheme == "https" && string.IsNullOrEmpty(address.UserInfo);
+
+        static IEnumerator Load(Uri address, Action<byte[], double> complete)
         {
-            using (var request = UnityWebRequest.Get(url))
+            for (int hop = 0; hop <= 3; hop++)
             {
+                using var request = UnityWebRequest.Get(address.AbsoluteUri);
                 request.timeout = 10;
                 request.redirectLimit = 0;
-                if(Sandplay.Core.UnityRequestLifetime.IsStopping){request.Dispose();yield break;}
-                using var requestLifetime=Sandplay.Core.UnityRequestLifetime.Track(request,null);
+                if (UnityRequestLifetime.IsStopping) yield break;
+                using var requestLifetime = UnityRequestLifetime.Track(request, null);
                 yield return request.SendWebRequest();
-                complete(request.result == UnityWebRequest.Result.Success ? request.downloadHandler.data : null,
-                    ProfileImageCache.Lifetime(request.GetResponseHeader("Cache-Control"), request.GetResponseHeader("Age")));
+                if (request.result == UnityWebRequest.Result.Success && request.downloadedBytes <= 1024 * 1024)
+                {
+                    complete(request.downloadHandler.data, ProfileImageCache.Lifetime(request.GetResponseHeader("Cache-Control"), request.GetResponseHeader("Age")));
+                    yield break;
+                }
+                var location = request.GetResponseHeader("Location");
+                if (request.responseCode < 300 || request.responseCode >= 400 || string.IsNullOrWhiteSpace(location) ||
+                    !Uri.TryCreate(address, location, out var next) || !ValidPhotoAddress(next)) break;
+                address = next;
             }
+            complete(null, 30);
         }
 
         void ShowPhoto(Texture2D value)
         {
-            if (texture != null) Destroy(texture);
-            nextRefresh = Time.realtimeSinceStartupAsDouble + 300;
+            ReleaseTexture();
+            nextRefresh = Time.realtimeSinceStartupAsDouble + 60;
             texture = value;
             photo.texture = texture;
             float aspect = (float)texture.width / texture.height;
@@ -158,14 +186,19 @@ namespace Sandplay.UI
             if (externalFallback != null) externalFallback.enabled = false;
         }
 
-        void OnDestroy()
+        void ReleaseTexture()
         {
-            if (texture != null) Destroy(texture);
+            if (texture == null) return;
+            if (Application.isPlaying) Destroy(texture); else DestroyImmediate(texture);
+            texture = null;
         }
+
+        void OnDestroy() => ReleaseTexture();
 
         void OnDisable()
         {
             current = null; // Retry if navigation interrupted the request.
+            requestVersion++;
         }
     }
 

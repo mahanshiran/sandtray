@@ -31,6 +31,10 @@ namespace Sandplay.Core
         public bool IsInChannel { get; private set; }
         public bool MicMuted { get; private set; } = true;
         public bool VideoEnabled { get; private set; }
+        public bool MicUnavailable { get; private set; }
+        public bool CameraUnavailable { get; private set; }
+        public bool LocalVideoReady { get; private set; }
+        public bool IsAudioOnly => _audioOnly;
         public string ChannelName { get; private set; }
 
         public bool IsAvailable =>
@@ -44,24 +48,52 @@ namespace Sandplay.Core
         public event System.Action OnStateChanged;
         /// Fired on the main thread after Agora confirms the local channel join.
         public event System.Action OnChannelJoined;
+        public event System.Action<string> OnChannelFailed;
         /// Fired on the main thread when a remote user joins the channel.
         public event System.Action<uint> OnRemoteUserJoined;
         /// Fired on the main thread when a remote user leaves/drops.
         public event System.Action<uint> OnRemoteUserLeft;
         /// Fired when Agora asks for a fresh RTC token before the current one expires.
         public event System.Action OnTokenPrivilegeWillExpire;
+        /// Result of a submitted renewal, including a missing SDK acknowledgement.
+        public event System.Action<bool> OnTokenRenewalResult;
         /// Fired after Agora produces the first local camera frame.
         public event System.Action OnLocalVideoReady;
         /// Fired after Agora receives the first remote camera frame for a uid.
         public event System.Action<uint> OnRemoteVideoReady;
+        public event System.Action<uint> OnRemoteVideoUnavailable;
 
         // ── Remote user tracking ───────────────────────────────────────────────
         private readonly HashSet<uint> _remoteUids = new HashSet<uint>();
+        private readonly HashSet<uint> _readyRemoteVideos = new HashSet<uint>();
+        private readonly HashSet<uint> _departedRemoteUids = new HashSet<uint>();
         public IReadOnlyCollection<uint> RemoteUids => _remoteUids;
+        public bool IsRemoteVideoReady(uint uid) => _remoteUids.Contains(uid) && _readyRemoteVideos.Contains(uid);
+
+        private void SetRemoteVideoReady(uint uid, bool ready)
+        {
+            if (_audioOnly || uid == 0 || _departedRemoteUids.Contains(uid)) return;
+            // Some transports deliver a frame before the peer's membership callback.
+            // Cache it, but only expose it once the peer is present.
+            bool changed = ready ? _readyRemoteVideos.Add(uid) : _readyRemoteVideos.Remove(uid);
+            if (!changed || !_remoteUids.Contains(uid)) return;
+            if (ready) OnRemoteVideoReady?.Invoke(uid);
+            else OnRemoteVideoUnavailable?.Invoke(uid);
+        }
 
         private int _channelGeneration;
+        private const double JoinTimeoutSeconds = 65;
+        private const double ReconnectTimeoutSeconds = 90;
+        private double _connectionDeadline;
+        private string _renewingToken;
+        private double _renewalDeadline;
+        private bool _channelFailed;
+        private bool _recreateEngineOnInitialize;
         private int _micRequestGeneration, _videoRequestGeneration;
         private bool _micPermissionPending, _videoPermissionPending;
+#if AGORA_INSTALLED
+        private bool _microphoneCaptureActive;
+#endif
 
         private void CancelPendingMediaActions()
         {
@@ -73,25 +105,18 @@ namespace Sandplay.Core
         internal int ChannelGeneration => System.Threading.Volatile.Read(ref _channelGeneration);
 
         internal bool IsCurrentChannel(string channel, int generation)
-        {
-            return this != null && IsInChannel && generation == ChannelGeneration &&
-                !string.IsNullOrEmpty(channel) && ChannelName == channel;
-        }
+            => IsInChannel && IsCurrentJoinAttempt(channel, generation);
 
-        private void EnqueueChannelCallback(string channel, System.Action callback)
+        internal bool IsCurrentJoinAttempt(string channel, int generation)
         {
-            // Room names can be reused. A queued event must also belong to the
-            // same local join/leave lifetime when the main thread processes it.
-            int generation = ChannelGeneration;
-            UnityMainThreadDispatcher.Enqueue(() =>
-            {
-                if (IsCurrentChannel(channel, generation)) callback();
-            });
+            return this != null && !_channelFailed && generation == ChannelGeneration &&
+                !string.IsNullOrEmpty(channel) && ChannelName == channel;
         }
 
         // ── Internal ───────────────────────────────────────────────────────────
 #if AGORA_INSTALLED
         private Agora.Rtc.IRtcEngine _engine;
+        private string _appId;
 
         // Engine event handler — relays SDK callbacks to main-thread Unity events
         private class EngineHandler : Agora.Rtc.IRtcEngineEventHandler
@@ -99,10 +124,28 @@ namespace Sandplay.Core
             private readonly AgoraManager _mgr;
             internal EngineHandler(AgoraManager mgr) { _mgr = mgr; }
 
+            private void Enqueue(string channel, System.Action callback, bool allowWhileConnecting = false)
+            {
+                // Both the engine and the join can change before Unity handles a callback.
+                int generation = _mgr.ChannelGeneration;
+                UnityMainThreadDispatcher.Enqueue(() =>
+                {
+                    if (_mgr._handler == this && _mgr.IsCurrentJoinAttempt(channel, generation) &&
+                        (allowWhileConnecting || _mgr.IsInChannel)) callback();
+                });
+            }
+
             public override void OnError(int err, string msg)
             {
                 Debug.LogError($"[Agora] SDK error err={err} message={msg}");
             }
+
+            public override void OnNetworkTypeChanged(Agora.Rtc.RtcConnection connection, Agora.Rtc.NETWORK_TYPE type)
+                => Debug.Log($"[Agora] Media network changed: {type}.");
+
+            public override void OnProxyConnected(string channel, uint uid, Agora.Rtc.PROXY_TYPE proxyType,
+                string localProxyIp, int elapsed)
+                => Debug.Log($"[Agora] Media transport fallback connected: {proxyType}, {elapsed} ms.");
 
             public override void OnConnectionStateChanged(Agora.Rtc.RtcConnection connection,
                 Agora.Rtc.CONNECTION_STATE_TYPE state,
@@ -110,42 +153,59 @@ namespace Sandplay.Core
             {
                 Debug.Log($"[Agora] Connection state channel={connection.channelId} " +
                           $"uid={connection.localUid} state={state} reason={reason}");
+                if (state == Agora.Rtc.CONNECTION_STATE_TYPE.CONNECTION_STATE_CONNECTED)
+                    OnJoinChannelSuccess(connection, 0);
+                else if (state == Agora.Rtc.CONNECTION_STATE_TYPE.CONNECTION_STATE_RECONNECTING)
+                    Enqueue(connection.channelId, _mgr.MarkReconnecting, allowWhileConnecting: true);
+                else if (state == Agora.Rtc.CONNECTION_STATE_TYPE.CONNECTION_STATE_FAILED ||
+                    (state == Agora.Rtc.CONNECTION_STATE_TYPE.CONNECTION_STATE_DISCONNECTED &&
+                     reason != Agora.Rtc.CONNECTION_CHANGED_REASON_TYPE.CONNECTION_CHANGED_LEAVE_CHANNEL))
+                    Enqueue(connection.channelId, () => _mgr.ReportChannelFailure(reason.ToString()), allowWhileConnecting: true);
             }
+
+            public override void OnRejoinChannelSuccess(Agora.Rtc.RtcConnection connection, int elapsed)
+                => OnJoinChannelSuccess(connection, elapsed);
 
             public override void OnJoinChannelSuccess(Agora.Rtc.RtcConnection connection, int elapsed)
             {
-                _mgr.EnqueueChannelCallback(connection.channelId, () =>
+                Enqueue(connection.channelId, () =>
                 {
+                    if (_mgr.IsInChannel) return;
                     _mgr.IsInChannel = true;
+                    _mgr._connectionDeadline = 0;
                     Debug.Log($"[Agora] Channel join confirmed: {connection.channelId} " +
                               $"localUid={connection.localUid}");
                     _mgr.OnStateChanged?.Invoke();
                     _mgr.OnChannelJoined?.Invoke();
-                });
+                }, allowWhileConnecting: true);
             }
 
             public override void OnUserJoined(Agora.Rtc.RtcConnection conn, uint uid, int elapsed)
             {
-                _mgr.EnqueueChannelCallback(conn.channelId, () =>
+                Enqueue(conn.channelId, () =>
                 {
-                    if (uid == conn.localUid) return;
+                    if (uid == 0 || uid == conn.localUid) return;
+                    _mgr._departedRemoteUids.Remove(uid);
                     if (!_mgr._remoteUids.Add(uid)) return;
                     // Ensure we actually subscribe to this peer's camera if they turn it on later.
-                    _mgr._engine?.MuteRemoteVideoStream(uid, false);
+                    if (!_mgr._audioOnly) _mgr._engine?.MuteRemoteVideoStream(uid, false);
                     _mgr.OnRemoteUserJoined?.Invoke(uid);
+                    if (_mgr.IsRemoteVideoReady(uid)) _mgr.OnRemoteVideoReady?.Invoke(uid);
                     Debug.Log($"[Agora] Remote user joined: {uid}");
-                });
+                }, allowWhileConnecting: true);
             }
 
             public override void OnUserOffline(Agora.Rtc.RtcConnection conn, uint uid,
                 Agora.Rtc.USER_OFFLINE_REASON_TYPE reason)
             {
-                _mgr.EnqueueChannelCallback(conn.channelId, () =>
+                Enqueue(conn.channelId, () =>
                 {
+                    _mgr._departedRemoteUids.Add(uid);
+                    _mgr._readyRemoteVideos.Remove(uid);
                     if (!_mgr._remoteUids.Remove(uid)) return;
                     _mgr.OnRemoteUserLeft?.Invoke(uid);
                     Debug.Log($"[Agora] Remote user left: {uid}");
-                });
+                }, allowWhileConnecting: true);
             }
 
             // Fires when a remote starts/stops publishing VIDEO specifically.
@@ -156,49 +216,118 @@ namespace Sandplay.Core
                 Agora.Rtc.REMOTE_VIDEO_STATE state, Agora.Rtc.REMOTE_VIDEO_STATE_REASON reason, int elapsed)
             {
                 Debug.Log($"[Agora] Remote video state uid={uid} state={state} reason={reason}");
-                if (state == Agora.Rtc.REMOTE_VIDEO_STATE.REMOTE_VIDEO_STATE_DECODING ||
-                    state == Agora.Rtc.REMOTE_VIDEO_STATE.REMOTE_VIDEO_STATE_STARTING)
-                {
-                    _mgr.EnqueueChannelCallback(conn.channelId, () =>
-                    {
-                        if (_mgr._remoteUids.Contains(uid)) _mgr.OnRemoteVideoReady?.Invoke(uid);
-                    });
-                }
+                // STARTING only means a packet arrived. Wait for a decoded frame.
+                if (state == Agora.Rtc.REMOTE_VIDEO_STATE.REMOTE_VIDEO_STATE_STARTING) return;
+                bool ready = state == Agora.Rtc.REMOTE_VIDEO_STATE.REMOTE_VIDEO_STATE_DECODING;
+                Enqueue(conn.channelId, () => _mgr.SetRemoteVideoReady(uid, ready),
+                    allowWhileConnecting: true);
             }
 
             public override void OnFirstRemoteVideoFrame(Agora.Rtc.RtcConnection conn, uint uid,
                 int width, int height, int elapsed)
             {
                 Debug.Log($"[Agora] First remote video frame uid={uid} {width}x{height}");
-                _mgr.EnqueueChannelCallback(conn.channelId, () =>
-                {
-                    if (_mgr._remoteUids.Contains(uid)) _mgr.OnRemoteVideoReady?.Invoke(uid);
-                });
+                Enqueue(conn.channelId, () => _mgr.SetRemoteVideoReady(uid, true),
+                    allowWhileConnecting: true);
             }
 
             public override void OnFirstLocalVideoFrame(Agora.Rtc.VIDEO_SOURCE_TYPE source,
                 int width, int height, int elapsed)
             {
                 Debug.Log($"[Agora] First local video frame source={source} {width}x{height}");
-                _mgr.EnqueueChannelCallback(_mgr.ChannelName, () =>
+                if (source == Agora.Rtc.VIDEO_SOURCE_TYPE.VIDEO_SOURCE_CAMERA_PRIMARY)
+                    SetLocalFrameState(true);
+            }
+
+            private void SetLocalFrameState(bool ready)
+            {
+                int request = _mgr._videoRequestGeneration;
+                Enqueue(_mgr.ChannelName, () =>
                 {
-                    if (_mgr.VideoEnabled) _mgr.OnLocalVideoReady?.Invoke();
-                });
+                    if (request != _mgr._videoRequestGeneration || !_mgr.VideoEnabled ||
+                        _mgr.LocalVideoReady == ready) return;
+                    _mgr.LocalVideoReady = ready;
+                    if (ready) _mgr.OnLocalVideoReady?.Invoke();
+                    else _mgr.OnStateChanged?.Invoke();
+                }, allowWhileConnecting: true);
             }
 
             public override void OnLocalVideoStateChanged(Agora.Rtc.VIDEO_SOURCE_TYPE source,
                 Agora.Rtc.LOCAL_VIDEO_STREAM_STATE state, Agora.Rtc.LOCAL_VIDEO_STREAM_REASON reason)
             {
                 Debug.Log($"[Agora] Local video state source={source} state={state} reason={reason}");
+                if (source != Agora.Rtc.VIDEO_SOURCE_TYPE.VIDEO_SOURCE_CAMERA_PRIMARY) return;
+                if (state == Agora.Rtc.LOCAL_VIDEO_STREAM_STATE.LOCAL_VIDEO_STREAM_STATE_ENCODING)
+                    SetLocalFrameState(true);
+                else if (state == Agora.Rtc.LOCAL_VIDEO_STREAM_STATE.LOCAL_VIDEO_STREAM_STATE_STOPPED ||
+                    state == Agora.Rtc.LOCAL_VIDEO_STREAM_STATE.LOCAL_VIDEO_STREAM_STATE_FAILED)
+                    SetLocalFrameState(false);
+                if (state != Agora.Rtc.LOCAL_VIDEO_STREAM_STATE.LOCAL_VIDEO_STREAM_STATE_FAILED) return;
+                switch (reason)
+                {
+                    case Agora.Rtc.LOCAL_VIDEO_STREAM_REASON.LOCAL_VIDEO_STREAM_REASON_DEVICE_NO_PERMISSION:
+                    case Agora.Rtc.LOCAL_VIDEO_STREAM_REASON.LOCAL_VIDEO_STREAM_REASON_DEVICE_BUSY:
+                    case Agora.Rtc.LOCAL_VIDEO_STREAM_REASON.LOCAL_VIDEO_STREAM_REASON_DEVICE_NOT_FOUND:
+                    case Agora.Rtc.LOCAL_VIDEO_STREAM_REASON.LOCAL_VIDEO_STREAM_REASON_DEVICE_DISCONNECTED:
+                    case Agora.Rtc.LOCAL_VIDEO_STREAM_REASON.LOCAL_VIDEO_STREAM_REASON_DEVICE_FATAL_ERROR:
+                        int request = _mgr._videoRequestGeneration;
+                        Enqueue(_mgr.ChannelName, () =>
+                        {
+                            if (request == _mgr._videoRequestGeneration && _mgr.VideoEnabled)
+                                _mgr.SetVideoEnabled(false, unavailable: true);
+                        });
+                        break;
+                }
+            }
+
+            public override void OnLocalAudioStateChanged(Agora.Rtc.RtcConnection connection,
+                Agora.Rtc.LOCAL_AUDIO_STREAM_STATE state, Agora.Rtc.LOCAL_AUDIO_STREAM_REASON reason)
+            {
+                if (state != Agora.Rtc.LOCAL_AUDIO_STREAM_STATE.LOCAL_AUDIO_STREAM_STATE_FAILED) return;
+                Debug.LogWarning($"[Agora] Local audio failed: {reason}.");
+                switch (reason)
+                {
+                    case Agora.Rtc.LOCAL_AUDIO_STREAM_REASON.LOCAL_AUDIO_STREAM_REASON_DEVICE_NO_PERMISSION:
+                    case Agora.Rtc.LOCAL_AUDIO_STREAM_REASON.LOCAL_AUDIO_STREAM_REASON_DEVICE_BUSY:
+                    case Agora.Rtc.LOCAL_AUDIO_STREAM_REASON.LOCAL_AUDIO_STREAM_REASON_NO_RECORDING_DEVICE:
+                    case Agora.Rtc.LOCAL_AUDIO_STREAM_REASON.LOCAL_AUDIO_STREAM_REASON_RECORD_FAILURE:
+                    case Agora.Rtc.LOCAL_AUDIO_STREAM_REASON.LOCAL_AUDIO_STREAM_REASON_RECORD_INVALID_ID:
+                        int request = _mgr._micRequestGeneration;
+                        Enqueue(connection.channelId, () =>
+                        {
+                            if (request == _mgr._micRequestGeneration && !_mgr.MicMuted)
+                                _mgr.SetMicMuted(true, unavailable: true);
+                        });
+                        break;
+                }
             }
 
             public override void OnTokenPrivilegeWillExpire(Agora.Rtc.RtcConnection connection, string token)
             {
-                _mgr.EnqueueChannelCallback(connection.channelId, () =>
+                Enqueue(connection.channelId, () =>
                 {
                     Debug.Log("[Agora] Token privilege will expire; requesting renewal.");
                     _mgr.OnTokenPrivilegeWillExpire?.Invoke();
-                });
+                }, allowWhileConnecting: true);
+            }
+
+            public override void OnRenewTokenResult(Agora.Rtc.RtcConnection connection, string token,
+                Agora.Rtc.RENEW_TOKEN_ERROR_CODE code)
+            {
+                Enqueue(connection.channelId, () =>
+                {
+                    if (string.IsNullOrEmpty(token) || token != _mgr._renewingToken) return;
+                    bool success = code == Agora.Rtc.RENEW_TOKEN_ERROR_CODE.RENEW_TOKEN_SUCCESS;
+                    if (success) Debug.Log("[Agora] Token renewal confirmed.");
+                    else Debug.LogWarning($"[Agora] Token renewal rejected: {code}.");
+                    _mgr.CompleteTokenRenewal(success);
+                }, allowWhileConnecting: true);
+            }
+
+            public override void OnRequestToken(Agora.Rtc.RtcConnection connection)
+            {
+                Enqueue(connection.channelId,
+                    () => _mgr.ReportChannelFailure("RTC token expired."), allowWhileConnecting: true);
             }
         }
         private EngineHandler _handler;
@@ -233,6 +362,13 @@ namespace Sandplay.Core
             }
 
 #if AGORA_INSTALLED
+            if (_engine != null)
+            {
+                if (!_recreateEngineOnInitialize && string.Equals(_appId, appId, System.StringComparison.OrdinalIgnoreCase))
+                    return;
+                LeaveChannel();
+                CleanupEngine();
+            }
             _engine = Agora.Rtc.RtcEngine.CreateAgoraRtcEngine();
             var ctx = new Agora.Rtc.RtcEngineContext
             {
@@ -240,14 +376,21 @@ namespace Sandplay.Core
                 channelProfile = Agora.Rtc.CHANNEL_PROFILE_TYPE.CHANNEL_PROFILE_COMMUNICATION,
             };
             int ret = _engine.Initialize(ctx);
+            if (ret == 0)
+            {
+                _handler = new EngineHandler(this);
+                ret = _engine.InitEventHandler(_handler);
+            }
             if (ret != 0)
             {
-                Debug.LogError($"[Agora] Initialize failed: {ret}");
+                Debug.LogError($"[Agora] Engine or event handler initialization failed: {ret}");
+                _engine.Dispose();
                 _engine = null;
+                _handler = null;
                 return;
             }
-            _handler = new EngineHandler(this);
-            _engine.InitEventHandler(_handler);
+            _appId = appId;
+            _recreateEngineOnInitialize = false;
             _engine.EnableAudio();
             _engine.EnableVideo();          // engine-wide video on, local camera starts after permission.
 #if UNITY_EDITOR_OSX || (UNITY_STANDALONE_OSX && !UNITY_EDITOR)
@@ -268,80 +411,161 @@ namespace Sandplay.Core
             VideoEnabled = false;
         }
 
-        /// <summary>Join a channel. channelName should match the room code.</summary>
-        public void JoinChannel(string channelName, string token = null)
+        private bool _audioOnly;
+
+        private void MarkReconnecting()
         {
-            if (IsInChannel && ChannelName == channelName) return;
-            if (IsInChannel) LeaveChannel();
-            StartCoroutine(JoinChannelRoutine(channelName, token));
+            if (!IsInChannel) return;
+            IsInChannel = false;
+            CancelPendingMediaActions();
+            _connectionDeadline = Time.realtimeSinceStartupAsDouble + ReconnectTimeoutSeconds;
+            OnStateChanged?.Invoke();
         }
 
-        private IEnumerator JoinChannelRoutine(string channelName, string token)
+        private void ReportChannelFailure(string reason)
+        {
+            if (_channelFailed) return;
+            _channelFailed = true;
+            _connectionDeadline = 0;
+            _renewingToken = null;
+            _renewalDeadline = 0;
+            CancelPendingMediaActions();
+            IsInChannel = false;
+            OnStateChanged?.Invoke();
+            OnChannelFailed?.Invoke(reason);
+        }
+
+        private void Update()
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (_connectionDeadline > 0 && now >= _connectionDeadline)
+            {
+                _recreateEngineOnInitialize = true;
+                ReportChannelFailure("RTC connection timed out.");
+            }
+            if (_renewalDeadline > 0 && now >= _renewalDeadline)
+            {
+                Debug.LogWarning("[Agora] Timed out waiting for SDK token renewal confirmation.");
+                CompleteTokenRenewal(false);
+            }
+        }
+
+        /// <summary>Join an authorized RTC channel.</summary>
+        public void JoinChannel(string channelName, string token = null, uint uid = 0, bool audioOnly = false)
+        {
+            if (ChannelName == channelName && (IsInChannel || _connectionDeadline > 0)) return;
+            if (!string.IsNullOrEmpty(ChannelName)) LeaveChannel();
+            StartCoroutine(JoinChannelRoutine(channelName, token, uid, audioOnly));
+        }
+
+        private IEnumerator JoinChannelRoutine(string channelName, string token, uint uid, bool audioOnly)
         {
             System.Threading.Interlocked.Increment(ref _channelGeneration);
             ChannelName = channelName;
+            _audioOnly = audioOnly;
+            _channelFailed = false;
 #if AGORA_INSTALLED
-            if (_engine == null) yield break;
+            if (_engine == null)
+            {
+                ReportChannelFailure("RTC engine unavailable.");
+                yield break;
+            }
+            // Allow time for the SDK's automatic transport fallback before retrying.
+            _connectionDeadline = Time.realtimeSinceStartupAsDouble + JoinTimeoutSeconds;
             // Joining must never publish audio or prompt for permission. Only
             // the explicit Mic On action may enable the microphone.
             MicMuted = true;
             VideoEnabled = false;
 
+            _engine.EnableLocalAudio(false);
+            _microphoneCaptureActive = false;
             _engine.EnableLocalVideo(false);
             _engine.MuteLocalVideoStream(true);
-            _engine.MuteAllRemoteVideoStreams(false);
+            _engine.MuteAllRemoteVideoStreams(audioOnly);
 
             var opts = new Agora.Rtc.ChannelMediaOptions();
             opts.publishMicrophoneTrack.SetValue(false);
             opts.publishCameraTrack.SetValue(false);
             opts.autoSubscribeAudio.SetValue(true);
-            opts.autoSubscribeVideo.SetValue(true);      // always pull remote video
+            opts.autoSubscribeVideo.SetValue(!audioOnly);
             opts.channelProfile.SetValue(Agora.Rtc.CHANNEL_PROFILE_TYPE.CHANNEL_PROFILE_COMMUNICATION);
             opts.clientRoleType.SetValue(Agora.Rtc.CLIENT_ROLE_TYPE.CLIENT_ROLE_BROADCASTER);
-            int ret = _engine.JoinChannel(token ?? "", channelName, 0, opts);
+            int ret = _engine.JoinChannel(token ?? "", channelName, uid, opts);
             if (ret != 0)
             {
                 Debug.LogError($"[Agora] JoinChannel failed: {ret}");
+                ReportChannelFailure($"RTC join returned {ret}.");
                 yield break;
             }
-            _engine.MuteLocalAudioStream(true);
+            Debug.Log($"[Agora] Join requested: {channelName} (camera off by default)");
+            OnStateChanged?.Invoke();
 #else
             MicMuted = true;
             VideoEnabled = false;
+            ReportChannelFailure("RTC support is unavailable on this build.");
 #endif
-            IsInChannel = true;
-            Debug.Log($"[Agora] Join requested: {channelName} token={(string.IsNullOrEmpty(token) ? "none" : "present")} " +
-                      "(camera off by default)");
-            OnStateChanged?.Invoke();
             yield break;
         }
 
         public void LeaveChannel()
         {
             System.Threading.Interlocked.Increment(ref _channelGeneration);
+            _connectionDeadline = 0;
+            _renewingToken = null;
+            _renewalDeadline = 0;
+            _channelFailed = false;
             CancelPendingMediaActions();
             StopAllCoroutines(); // Cancel pending permission prompts/actions too.
 #if AGORA_INSTALLED
-            if (_engine != null && IsInChannel) _engine.LeaveChannel();
+            if (_engine != null && !string.IsNullOrEmpty(ChannelName))
+            {
+                if (VideoEnabled) _engine.StopPreview();
+                if (_microphoneCaptureActive) _engine.EnableLocalAudio(false);
+                _microphoneCaptureActive = false;
+                _engine.EnableLocalVideo(false);
+                _engine.LeaveChannel();
+            }
 #endif
             IsInChannel = false;
             VideoEnabled = false;
             MicMuted = true;
+            MicUnavailable = CameraUnavailable = false;
             foreach (var uid in new System.Collections.Generic.List<uint>(_remoteUids))
                 OnRemoteUserLeft?.Invoke(uid);
             _remoteUids.Clear();
+            _readyRemoteVideos.Clear();
+            _departedRemoteUids.Clear();
+            LocalVideoReady = false;
             ChannelName = null;
+            _audioOnly = false;
             Debug.Log("[Agora] Left channel.");
             OnStateChanged?.Invoke();
         }
 
-        public void RenewToken(string token)
+        /// True means the SDK accepted the request. OnTokenRenewalResult reports its outcome.
+        public bool RenewToken(string token)
         {
-            if (string.IsNullOrEmpty(token)) return;
+            if (string.IsNullOrEmpty(token) || string.IsNullOrEmpty(ChannelName) || _channelFailed) return false;
 #if AGORA_INSTALLED
             int ret = _engine?.RenewToken(token) ?? -1;
-            if (ret != 0) Debug.LogWarning($"[Agora] RenewToken returned: {ret}");
+            if (ret != 0)
+            {
+                Debug.LogWarning($"[Agora] RenewToken returned: {ret}");
+                return false;
+            }
+            _renewingToken = token;
+            _renewalDeadline = Time.realtimeSinceStartupAsDouble + 10;
+            return true;
+#else
+            return false;
 #endif
+        }
+
+        private void CompleteTokenRenewal(bool success)
+        {
+            _renewingToken = null;
+            _renewalDeadline = 0;
+            OnTokenRenewalResult?.Invoke(success);
         }
 
         public void ToggleMic()
@@ -376,23 +600,48 @@ namespace Sandplay.Core
             if (!HasMicrophonePermission())
             {
                 Debug.LogWarning("[Agora] Microphone permission denied; mic remains muted.");
-                SetMicMuted(true);
+                SetMicMuted(true, unavailable: true);
                 yield break;
             }
 
             SetMicMuted(false);
         }
 
-        private void SetMicMuted(bool muted)
+        private void SetMicMuted(bool muted, bool unavailable = false)
         {
             MicMuted = muted;
+            MicUnavailable = unavailable;
 #if AGORA_INSTALLED
             if (_engine != null)
             {
-                _engine.MuteLocalAudioStream(MicMuted);
+                if (!muted && !_microphoneCaptureActive)
+                {
+                    int capture = _engine.EnableLocalAudio(true);
+                    if (capture != 0)
+                    {
+                        Debug.LogWarning($"[Agora] Microphone capture could not start: {capture}");
+                        SetMicMuted(true, unavailable: true);
+                        return;
+                    }
+                    _microphoneCaptureActive = true;
+                }
                 var opts = new Agora.Rtc.ChannelMediaOptions();
                 opts.publishMicrophoneTrack.SetValue(!MicMuted);
-                _engine.UpdateChannelMediaOptions(opts);
+                int publish = _engine.UpdateChannelMediaOptions(opts);
+                int stream = _engine.MuteLocalAudioStream(MicMuted);
+                // A failed device needs capture restarted on the next explicit retry.
+                // Ordinary mute keeps capture initialized so remote playback is uninterrupted.
+                if (unavailable && _microphoneCaptureActive)
+                {
+                    _engine.EnableLocalAudio(false);
+                    _microphoneCaptureActive = false;
+                }
+                if (!muted && (publish != 0 || stream != 0))
+                {
+                    Debug.LogWarning($"[Agora] Microphone could not publish: options={publish}, stream={stream}");
+                    SetMicMuted(true, unavailable: true);
+                    return;
+                }
             }
 #endif
             OnStateChanged?.Invoke();
@@ -400,7 +649,7 @@ namespace Sandplay.Core
 
         public void ToggleVideo()
         {
-            if (!IsInChannel) return;
+            if (!IsInChannel || _audioOnly) return;
             if (_videoPermissionPending)
             {
                 ++_videoRequestGeneration;
@@ -430,16 +679,18 @@ namespace Sandplay.Core
             if (!HasCameraPermission())
             {
                 Debug.LogWarning("[Agora] Camera permission denied; video remains off.");
-                SetVideoEnabled(false);
+                SetVideoEnabled(false, unavailable: true);
                 yield break;
             }
 
             SetVideoEnabled(true);
         }
 
-        private void SetVideoEnabled(bool enabled)
+        private void SetVideoEnabled(bool enabled, bool unavailable = false)
         {
             VideoEnabled = enabled;
+            CameraUnavailable = unavailable;
+            LocalVideoReady = false;
 #if AGORA_INSTALLED
             if (_engine != null)
             {
@@ -455,7 +706,7 @@ namespace Sandplay.Core
                     if (captureRet != 0 || unmuteRet != 0 || previewRet != 0)
                     {
                         Debug.LogWarning("[Agora] Camera could not start. Check camera permission and whether another app is using it.");
-                        SetVideoEnabled(false);
+                        SetVideoEnabled(false, unavailable: true);
                         return;
                     }
                 }
@@ -469,10 +720,14 @@ namespace Sandplay.Core
                 opts.publishCameraTrack.SetValue(VideoEnabled);
                 int pubRet = _engine.UpdateChannelMediaOptions(opts);
                 Debug.Log($"[Agora] SetVideoEnabled={VideoEnabled} publishCameraTrack ret={pubRet}");
+                if (enabled && pubRet != 0)
+                {
+                    SetVideoEnabled(false, unavailable: true);
+                    return;
+                }
             }
 #endif
             OnStateChanged?.Invoke();
-            if (VideoEnabled) OnLocalVideoReady?.Invoke();
         }
 
         /// <summary>
@@ -515,9 +770,6 @@ namespace Sandplay.Core
 #if AGORA_INSTALLED
             if (_engine == null) return;
             var rawImage = tileGo.GetComponent<RawImage>() ?? tileGo.AddComponent<RawImage>();
-            // Stay black until a real frame attaches; a white tint with no
-            // texture renders as a solid white tile.
-            if (rawImage.texture == null) rawImage.color = Color.black;
 
             // Use the plain RGBA VideoSurface. VideoSurfaceYUV needs the
             // custom "UI/RendererShader601" shader and renders blank on some
@@ -530,6 +782,9 @@ namespace Sandplay.Core
             }
             if (surface == null)
             {
+                // A surface may be rebound before its first texture attaches.
+                // Only set the initial tint once, or a later bind can leave real frames black.
+                rawImage.color = Color.black;
                 surface = tileGo.AddComponent<Agora.Rtc.VideoSurface>();
                 surface.OnTextureSizeModify += (w, h) =>
                 {
@@ -551,9 +806,10 @@ namespace Sandplay.Core
             System.Threading.Interlocked.Increment(ref _channelGeneration);
             CancelPendingMediaActions();
 #if AGORA_INSTALLED
+            _handler = null;
             if (_engine != null)
             {
-                if (IsInChannel) _engine.LeaveChannel();
+                if (!string.IsNullOrEmpty(ChannelName)) _engine.LeaveChannel();
                 _engine.InitEventHandler(null);
                 _engine.Dispose();
                 _engine = null;

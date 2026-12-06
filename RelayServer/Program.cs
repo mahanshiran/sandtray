@@ -20,16 +20,23 @@ enum MsgType : byte
     JoinResult = 13,
     ProtocolHello = 24,
     ProtocolResult = 25,
+    ScheduledRoomClosed = 43,
+    RoomInterrupted = 44,
 }
 
 class Room
 {
     public int Protocol;
     public string Code = "";
+    public readonly long CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    public bool ScheduledRoomClosed;
+    public long NextRoomStatusCheck = Environment.TickCount64 + 15000;
     public TcpClient? Host;
     public Stream? HostStream;
     public string HostAccount = "";
     public string? HostOrganization;
+    public string? ClientCodeAccess;
+    public string? HostedSessionId;
     public HostingMeter.Guard? HostingLease;
     public bool HostingStarting;
     public readonly Dictionary<TcpClient, string> Accounts = new();
@@ -53,6 +60,13 @@ partial class Program
     static readonly Dictionary<string, Room> _rooms = new();
     static readonly object _roomsLock = new();
     const int Port = 7777;
+    internal static readonly string Region = Environment.GetEnvironmentVariable("SANDTRAY_REGION") ?? "hk";
+    internal static readonly string ApiOrigin = Region switch
+    {
+        "hk" => "https://api.sandtraypro.com",
+        "hz" => "https://sandtray-api.mahanshiran.com",
+        _ => throw new InvalidOperationException("SANDTRAY_REGION must be hk or hz.")
+    };
     static X509Certificate2? certificate;
     static RelayTickets? tickets;
     static HostingMeter? hostingMeter;
@@ -75,7 +89,7 @@ partial class Program
             if (!certificate.HasPrivateKey) throw new InvalidOperationException("Relay certificate requires a private key.");
             string replayPath = Environment.GetEnvironmentVariable("RELAY_REPLAY_STORE")
                 ?? throw new InvalidOperationException("A persistent replay store path is required.");
-            tickets = new RelayTickets(signingKey, storePath: replayPath);
+            tickets = new RelayTickets(signingKey, storePath: replayPath, region: Region);
         }
         else if (Environment.GetEnvironmentVariable("RELAY_ALLOW_INSECURE_TEST_MODE") == "1")
             Console.WriteLine("[Relay] WARNING: explicitly enabled insecure test listener.");
@@ -144,6 +158,7 @@ partial class Program
             stream.ReadTimeout = IdleTimeoutMs;
             string account = "";
             string? organization = null;
+            string? requiredHost = null, clientCodeAccess = null, hostedSessionId = null;
             if (tickets != null)
             {
                 using var body = new MemoryStream(payload);
@@ -151,7 +166,8 @@ partial class Program
                 string ticket = reader.ReadString();
                 string? roomCode = type == (byte)MsgType.JoinRoom ? reader.ReadString() : null;
                 if (body.Position != body.Length ||
-                    !tickets.TryConsume(ticket, type == (byte)MsgType.CreateRoom ? "host" : type == (byte)MsgType.JoinRoom ? "join" : "invalid", roomCode, out account, out organization))
+                    !tickets.TryConsume(ticket, type == (byte)MsgType.CreateRoom ? "host" : type == (byte)MsgType.JoinRoom ? "join" : "invalid",
+                        roomCode, out account, out organization, out requiredHost, out clientCodeAccess, out hostedSessionId))
                     throw new InvalidOperationException("Session authentication rejected.");
                 payload = roomCode == null ? Array.Empty<byte>() : WriteString(roomCode);
             }
@@ -159,10 +175,10 @@ partial class Program
             switch ((MsgType)type)
             {
                 case MsgType.CreateRoom:
-                    HandleCreateRoom(client, stream, account, organization, protocol);
+                    HandleCreateRoom(client, stream, account, organization, protocol, clientCodeAccess, hostedSessionId);
                     break;
                 case MsgType.JoinRoom:
-                    HandleJoinRoom(client, stream, payload, account, protocol);
+                    HandleJoinRoom(client, stream, payload, account, protocol, requiredHost);
                     break;
                 default:
                     Console.WriteLine($"[Relay] Unexpected first message type: {type}");
@@ -180,7 +196,8 @@ partial class Program
 
     // ── Host flow ──
 
-    static void HandleCreateRoom(TcpClient client, Stream stream, string account, string? organization, int protocol)
+    static void HandleCreateRoom(TcpClient client, Stream stream, string account, string? organization, int protocol,
+        string? clientCodeAccess, string? hostedSessionId)
     {
         string code;
         Room room;
@@ -188,7 +205,8 @@ partial class Program
         {
             code = GenerateRoomCode();
             room = new Room { Code = code, Protocol = protocol, Host = client, HostStream = stream,
-                HostAccount = account, HostOrganization = organization };
+                HostAccount = account, HostOrganization = organization, ClientCodeAccess = clientCodeAccess,
+                HostedSessionId = hostedSessionId };
             _rooms[code] = room;
         }
 
@@ -198,7 +216,18 @@ partial class Program
         Timer? hostingStatus = null;
         try
         {
-            SendPacket(stream, (byte)MsgType.RoomCreated, WriteString(code));
+            if (hostedSessionId != null)
+            {
+                var status = CheckRecoveryRoom(room, "publish");
+                if (status != HttpStatusCode.NoContent)
+                {
+                    var reason = status == HttpStatusCode.Conflict ? "This session is still connected. Please try again in a moment." :
+                        status == HttpStatusCode.Gone ? "This live room has closed." : "Session recovery is unavailable. Please try again.";
+                    SendPacket(stream, (byte)MsgType.JoinResult, WriteJoinResult(false, reason));
+                    return;
+                }
+            }
+            SendPacket(stream, (byte)MsgType.RoomCreated, WriteString(code, room.HostedSessionId));
             if (hostingMeter != null)
                 hostingStatus = new Timer(_ =>
                 {
@@ -213,7 +242,7 @@ partial class Program
         finally
         {
             hostingStatus?.Dispose();
-            // Host disconnected — destroy room
+            // A lost host connection retires this relay generation.
             Console.WriteLine($"[Relay] Room {code} host disconnected, destroying room");
             HostingMeter.Guard? lease;
             lock (room.Lock)
@@ -223,6 +252,13 @@ partial class Program
                 lease = room.HostingLease;
                 room.HostingLease = null;
                 Monitor.PulseAll(room.Lock);
+            }
+            var disposition = tickets != null ? CheckRecoveryRoom(room, "detach") : HttpStatusCode.NoContent;
+            lock (room.Lock)
+            {
+                if (!room.ScheduledRoomClosed && tickets != null)
+                    for (int i = 0; i < room.Clients.Count; i++)
+                        SignalRoomClose(room.ClientStreams[i], disposition == HttpStatusCode.Gone);
                 foreach (var c in room.Clients)
                     try { c.Close(); } catch { }
                 room.Clients.Clear();
@@ -244,7 +280,8 @@ partial class Program
                 break;
 
             if (type == 40) { RequestProfiles(room, room.Host!, hostStream, payload); continue; }
-            if (type == 41 || type == 42) continue; // Only the relay may send profiles/hosting status.
+            if (type == 41 || type == 42 || type == (byte)MsgType.ScheduledRoomClosed || type == (byte)MsgType.RoomInterrupted) continue;
+            if (type == 27 && tickets != null) CheckRoomDuringHeartbeat(room);
 
             // Forward the raw packet to all clients
             byte[] packet = PackRaw(type, payload);
@@ -352,7 +389,7 @@ partial class Program
 
     // ── Client flow ──
 
-    static void HandleJoinRoom(TcpClient client, Stream stream, byte[] payload, string account, int protocol)
+    static void HandleJoinRoom(TcpClient client, Stream stream, byte[] payload, string account, int protocol, string? requiredHost)
     {
         string code = ReadString(payload);
         Room? room;
@@ -375,12 +412,21 @@ partial class Program
             client.Close();
             return;
         }
+        if (!RelayTickets.AllowsRoomJoin(requiredHost, room.HostAccount, room.ClientCodeAccess, account))
+        {
+            SendPacket(stream, (byte)MsgType.JoinResult, WriteJoinResult(false, "This room code is not available to your client account."));
+            client.Close();
+            return;
+        }
+        string? scheduledSessionId = null;
+        if (tickets != null && !CanJoinScheduledRoom(room, stream, account, out scheduledSessionId)) return;
+
         bool shouldStartHosting = false;
         lock (room.Lock)
         {
             while (room.HostingStarting && room.Host != null)
                 Monitor.Wait(room.Lock);
-            if (room.Clients.Count < Room.MaxClients && room.Host != null && room.Host.Connected &&
+            if (!room.ScheduledRoomClosed && room.Clients.Count < Room.MaxClients && room.Host != null && room.Host.Connected &&
                 (account == "" || (account != room.HostAccount && !room.Accounts.ContainsValue(account))))
             {
                 if (hostingMeter != null && room.HostingLease == null)
@@ -419,12 +465,13 @@ partial class Program
                 {
                     try
                     {
-                        if (room.Clients.Count < Room.MaxClients && room.Host != null && room.Host.Connected &&
+                        if (!room.ScheduledRoomClosed && room.Clients.Count < Room.MaxClients && room.Host != null && room.Host.Connected &&
                             room.HostingLease == null &&
-                            (account == "" || (account != room.HostAccount && !room.Accounts.ContainsValue(account))))
+                            (account == "" || (account != room.HostAccount && !room.Accounts.ContainsValue(account))) &&
+                            CanAdmitHostedClient(room, account))
                         {
                             // The metered client context is committed only with a successful join.
-                            SendPacket(stream, (byte)MsgType.JoinResult, WriteJoinResult(true, ""));
+                            SendPacket(stream, (byte)MsgType.JoinResult, WriteJoinResult(true, "", room.HostedSessionId, scheduledSessionId));
                             room.Clients.Add(client);
                             room.ClientStreams.Add(stream);
                             room.Accounts[client] = account;
@@ -444,12 +491,12 @@ partial class Program
 
         if (!shouldStartHosting) lock (room.Lock)
         {
-            if (room.Clients.Count < Room.MaxClients && room.Host != null && room.Host.Connected &&
+            if (!room.ScheduledRoomClosed && room.Clients.Count < Room.MaxClients && room.Host != null && room.Host.Connected &&
                 (account == "" || (account != room.HostAccount && !room.Accounts.ContainsValue(account))) &&
-                (hostingMeter == null || room.HostingLease != null))
+                (hostingMeter == null || room.HostingLease != null) && CanAdmitHostedClient(room, account))
             {
                 // Confirm joining before exposing this stream to host broadcasts.
-                SendPacket(stream, (byte)MsgType.JoinResult, WriteJoinResult(true, ""));
+                SendPacket(stream, (byte)MsgType.JoinResult, WriteJoinResult(true, "", room.HostedSessionId, scheduledSessionId));
                 room.Clients.Add(client);
                 room.ClientStreams.Add(stream);
                 room.Accounts[client] = account;
@@ -516,6 +563,7 @@ partial class Program
                 break;
 
             if (type == 40) { RequestProfiles(room, client, clientStream, payload); continue; }
+            if (type == (byte)MsgType.ScheduledRoomClosed || type == (byte)MsgType.RoomInterrupted) continue;
 
             // Forward to host
             byte[] packet = PackRaw(type, payload);
@@ -636,11 +684,12 @@ partial class Program
 
     // ── String / result serialization ──
 
-    static byte[] WriteString(string s)
+    static byte[] WriteString(string s, string? second = null)
     {
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
         w.Write(s ?? "");
+        if (second != null) w.Write(second);
         return ms.ToArray();
     }
 
@@ -651,12 +700,14 @@ partial class Program
         return r.ReadString();
     }
 
-    static byte[] WriteJoinResult(bool success, string reason)
+    static byte[] WriteJoinResult(bool success, string reason, string? hostedSessionId = null, string? scheduledSessionId = null)
     {
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
         w.Write(success);
         w.Write(reason ?? "");
+        if (hostedSessionId != null || scheduledSessionId != null) w.Write(hostedSessionId ?? "");
+        if (scheduledSessionId != null) w.Write(scheduledSessionId);
         return ms.ToArray();
     }
 
@@ -669,17 +720,17 @@ partial class Program
 
         lock (_roomsLock)
         {
-            for (int attempt = 0; attempt < 100; attempt++)
+            while (true)
             {
                 var code = new char[len];
                 for (int i = 0; i < len; i++)
                     code[i] = chars[System.Security.Cryptography.RandomNumberGenerator.GetInt32(chars.Length)];
+                // Legacy Hong Kong codes never contain I, including the old hex fallback.
+                if (Region == "hz") code[0] = 'I';
                 string result = new string(code);
                 if (!_rooms.ContainsKey(result))
                     return result;
             }
         }
-        // Fallback (practically unreachable)
-        return Guid.NewGuid().ToString("N")[..6].ToUpper();
     }
 }

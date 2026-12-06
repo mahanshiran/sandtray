@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
-using UnityEngine.Networking;
 using TMPro;
 using Sandplay.Core;
 namespace Sandplay.UI
@@ -10,6 +9,7 @@ namespace Sandplay.UI
     public sealed class SessionAvatars : MonoBehaviour
     {
         public Action<SessionProfile> OpenProfile;
+        public Func<SessionProfile, (byte[] bytes, bool suppressAccountPhoto)> LocalPhoto;
         public TMP_FontAsset Font;
         private NetworkBootstrapper network;
         private int version = -1;
@@ -47,26 +47,31 @@ namespace Sandplay.UI
                 var label = labelGo.GetComponent<TextMeshProUGUI>(); label.font=Font; label.fontSize=18;
                 label.richText=false; label.alignment=TextAlignmentOptions.Center; label.raycastTarget=false;
                 label.text=string.IsNullOrWhiteSpace(profile.name) ? "?" : System.Globalization.StringInfo.GetNextTextElement(profile.name.Trim()).ToUpperInvariant();
-                StartCoroutine(Photo(go.transform, label, profile));
+                StartCoroutine(Photo(go.transform, label, profile, LocalPhoto?.Invoke(profile) ?? default));
             }
         }
         private void Clear() { foreach (Transform child in transform) { child.gameObject.SetActive(false); Destroy(child.gameObject); } }
         private static void Stretch(RectTransform rt) { rt.anchorMin=Vector2.zero;rt.anchorMax=Vector2.one;rt.offsetMin=rt.offsetMax=Vector2.zero; }
-        public static IEnumerator Photo(Transform target, TMP_Text label, SessionProfile profile)
+        public static IEnumerator Photo(Transform target, TMP_Text label, SessionProfile profile,
+            (byte[] bytes, bool suppressAccountPhoto) local = default)
         {
-            byte[] bytes = null;
-            if (!string.IsNullOrEmpty(profile.image_data))
+            byte[] bytes = local.bytes;
+            if (bytes == null && local.suppressAccountPhoto) yield break;
+            if (bytes == null && !string.IsNullOrEmpty(profile.image_data))
             { try { bytes=Convert.FromBase64String(profile.image_data); } catch (FormatException) {} }
-            else if (Uri.TryCreate(profile.avatar_url,UriKind.Absolute,out var uri) && uri.Scheme=="https")
+            if (bytes == null)
             {
-                using(var request=UnityWebRequest.Get(uri.AbsoluteUri))
-                {
-                    request.timeout=10;
-                    if(Sandplay.Core.UnityRequestLifetime.IsStopping){request.Dispose();yield break;}
-                    using var requestLifetime=Sandplay.Core.UnityRequestLifetime.Track(request,null);
-                    yield return request.SendWebRequest();
-                    if(request.result==UnityWebRequest.Result.Success && request.downloadedBytes<=1024*1024) bytes=request.downloadHandler.data;
-                }
+                int id = profile.user_id;
+                var network = NetworkBootstrapper.Instance;
+                if (id == 0 && network != null && !string.IsNullOrEmpty(profile.token) && profile.token == network.LocalProfileToken)
+                    id = BackendClient.Instance.UserId;
+                bool loaded = false;
+                string scope = ProfileImageCache.AccountScope;
+                AccountAvatar.LoadAccountPhoto(id, profile.avatar_url, image => { bytes = image; loaded = true; });
+                double deadline = Time.realtimeSinceStartupAsDouble + 45;
+                while (!loaded && target != null && target.gameObject.activeInHierarchy && scope == ProfileImageCache.AccountScope &&
+                    Time.realtimeSinceStartupAsDouble < deadline) yield return null;
+                if (scope != ProfileImageCache.AccountScope) yield break;
             }
             if(target==null || !target.gameObject.activeInHierarchy || bytes==null) yield break;
             var imageGo=new GameObject("Photo",typeof(RectTransform),typeof(RawImage),typeof(ClientAvatarTexture));
@@ -86,6 +91,7 @@ namespace Sandplay.UI
     {
         public Func<SessionProfile> Resolve;
         public Action<SessionProfile> Open;
+        public Func<SessionProfile, (byte[] bytes, bool suppressAccountPhoto)> LocalPhoto;
         public TMP_Text Initials;
         public TMP_Text DisplayName;
         string key;
@@ -109,7 +115,7 @@ namespace Sandplay.UI
             }
             if (Initials != null) Initials.text = string.IsNullOrWhiteSpace(profile.name) ? "?" : System.Globalization.StringInfo.GetNextTextElement(profile.name.Trim());
             if (DisplayName != null) { DisplayName.text = profile.name; DisplayName.richText = false; }
-            StartCoroutine(SessionAvatars.Photo(transform, Initials, profile));
+            StartCoroutine(SessionAvatars.Photo(transform, Initials, profile, LocalPhoto?.Invoke(profile) ?? default));
         }
         public void Initialize()
         {

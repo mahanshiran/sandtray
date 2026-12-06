@@ -41,7 +41,6 @@ namespace Sandplay.Data
             var data = JsonUtility.FromJson<SessionData>(json);
             if (CapacityEnforced && string.IsNullOrEmpty(data?.LocalCapacityId) && !File.Exists(path) && !File.Exists(path + ".bak") && TableCapacity.Find(Path.GetFileName(path)) == null)
                 throw new InvalidOperationException("New tables require a capacity reservation before saving.");
-            if(CapacityEnforced && File.Exists(path)) AggregateCapacityStore.RequireSameReports(File.ReadAllText(path),json);
             // Scene durability does not depend on quota bookkeeping.
             LocalRecordFile.Write(path, json);
             if (CurrentBoardName == data?.SessionName) RefreshBoardPersistenceStatus(data);
@@ -132,6 +131,7 @@ namespace Sandplay.Data
                 data.Reports = existing.Reports ?? new List<AnalysisReport>();
                 data.ClientId = existing.ClientId;
                 data.ScheduledReviewId = existing.ScheduledReviewId;
+                data.DeletedScheduledReportIds = existing.DeletedScheduledReportIds;
                 data.OrganizationId = existing.OrganizationId;
                 data.OrganizationClientId = existing.OrganizationClientId;
                 data.CreatorUserId = existing.CreatorUserId;
@@ -188,7 +188,56 @@ namespace Sandplay.Data
             }
         }
 
-        public void ApplySession(SessionData data)
+        public void ApplySession(SessionData data) => ApplySession(data, resizeTray: true);
+
+        internal void ApplyLiveTestFrame(SessionData data, SessionData previous)
+        {
+            RequireWorkspace();
+            bool resize = previous == null || previous.SandboxWidth != data.SandboxWidth ||
+                previous.SandboxDepth != data.SandboxDepth || previous.CircularTray != data.CircularTray ||
+                previous.HeightmapResolution != data.HeightmapResolution;
+            if (resize || !UpdateLiveObjectPoses(data.PlacedObjects, previous.PlacedObjects))
+            {
+                ApplySession(data, resize);
+                return;
+            }
+
+            if (data.HeightmapBase64 != previous.HeightmapBase64)
+            {
+                var heights = data.DecodeHeightmap();
+                if (heights != null) _sandMesh.SetHeightmap(heights);
+            }
+            if (data.SplatmapBase64 != previous.SplatmapBase64) data.DecodeSplatmap();
+        }
+
+        private bool UpdateLiveObjectPoses(List<PlacedObjectData> current, List<PlacedObjectData> previous)
+        {
+            if (current.Count != previous.Count) return false;
+            for (int i = 0; i < current.Count; i++)
+                if (string.IsNullOrEmpty(current[i].InstanceId) || current[i].InstanceId != previous[i].InstanceId ||
+                    current[i].ObjectId != previous[i].ObjectId)
+                    return false;
+
+            var poses = new Dictionary<string, PlacedObjectData>();
+            foreach (var pose in current)
+                if (!poses.TryAdd(pose.InstanceId, pose)) return false;
+            foreach (var placed in _objectPlacer.PlacedObjects)
+            {
+                if (placed == null || !poses.TryGetValue(placed.InstanceId, out var pose)) continue;
+                placed.transform.SetPositionAndRotation(pose.Position, Quaternion.Euler(pose.Rotation));
+                var prefab = placed.ObjectData?.Prefab ?? placed.NetworkItem?.LoadedPrefab;
+                placed.transform.localScale = (prefab != null ? prefab.transform.localScale : Vector3.one) * pose.Scale;
+            }
+            return true;
+        }
+
+        internal void ClearLiveTestFrame()
+        {
+            EndAutoSave();
+            _objectPlacer?.ClearAll();
+        }
+
+        private void ApplySession(SessionData data, bool resizeTray)
         {
             RequireWorkspace();
             if (data == null)
@@ -216,7 +265,7 @@ namespace Sandplay.Data
             _unrestoredObjects.Clear();
 
             // Restore board dimensions
-            if (data.SandboxWidth > 0 && data.SandboxDepth > 0)
+            if (resizeTray && data.SandboxWidth > 0 && data.SandboxDepth > 0)
             {
                 var config = GameManager.Instance?.Config;
                 if (config != null)
@@ -443,39 +492,54 @@ namespace Sandplay.Data
             }
         }
 
-        public List<SessionListEntry> GetSavedSessions(bool includeArchived = false)
+        public List<SessionListEntry> GetSavedSessions(bool includeArchived = false, bool includeScheduledReviews = false)
+            => ReadSavedSessions(includeArchived, includeScheduledReviews).Select(entry => new SessionListEntry
+            {
+                SessionName = entry.Data.SessionName,
+                Archived = entry.Data.Archived,
+                FilePath = entry.Path,
+                ModifiedAt = entry.Data.ModifiedAt,
+                ClientId = entry.Data.ClientId,
+                OrganizationId = entry.Data.OrganizationId,
+                OrganizationClientId = entry.Data.OrganizationClientId,
+                ReportCount = entry.Data.Reports?.Count(report => report != null && !report.Archived) ?? 0
+            }).ToList();
+
+        internal IEnumerable<(string Board, string ClientId, AnalysisReport Report)> GetLocalBoardReports()
         {
-            var entries = new List<SessionListEntry>();
-            if (!Directory.Exists(SavePath)) return entries;
+            foreach (var entry in ReadSavedSessions(false, false))
+            {
+                if (entry.Data.Reports == null) continue;
+                foreach (var report in entry.Data.Reports)
+                    if (report != null && !report.Archived && CanEditReport(report))
+                        yield return (entry.Data.SessionName, entry.Data.ClientId, report);
+            }
+        }
+
+        private IEnumerable<(string Path, SessionData Data)> ReadSavedSessions(bool includeArchived, bool includeScheduledReviews)
+        {
+            if (!Directory.Exists(SavePath)) yield break;
 
             var files = new HashSet<string>(Directory.GetFiles(SavePath, "*.json"));
             foreach (var backup in Directory.GetFiles(SavePath, "*.json.bak"))
                 files.Add(backup.Substring(0, backup.Length - 4));
             foreach (string file in files)
             {
+                SessionData data;
                 try
                 {
-                    var data = ReadSavedData(Path.GetFileNameWithoutExtension(file), out _, false);
-                    if (data == null || string.IsNullOrWhiteSpace(data.SessionName) || (!includeArchived && data.Archived)) continue;
-                    entries.Add(new SessionListEntry
-                    {
-                        SessionName = data.SessionName,
-                        Archived = data.Archived,
-                        FilePath = file,
-                        ModifiedAt = data.ModifiedAt,
-                        ClientId = data.ClientId,
-                        OrganizationId = data.OrganizationId,
-                        OrganizationClientId = data.OrganizationClientId,
-                        ReportCount = data.Reports?.FindAll(r => r != null && !r.Archived).Count ?? 0
-                    });
+                    data = ReadSavedData(Path.GetFileNameWithoutExtension(file), out _, false);
                 }
                 catch (Exception e)
                 {
                     Debug.LogWarning($"Failed to read session file: {file} - {e.Message}");
+                    continue;
                 }
+                if (data == null || string.IsNullOrWhiteSpace(data.SessionName) || (!includeArchived && data.Archived)) continue;
+                // Cached test submissions are opened through Schedules and Reports.
+                if (!includeScheduledReviews && !string.IsNullOrWhiteSpace(data.ScheduledReviewId)) continue;
+                yield return (file, data);
             }
-
-            return entries;
         }
 
         public void DeleteSession(string sessionName)
@@ -615,7 +679,7 @@ namespace Sandplay.Data
         public bool IsRestoringNetworkObjects => PendingNetworkRestores > 0;
 
         /// <summary>Load and return session data without applying it to the scene.</summary>
-        public void RestoreScheduledTest(string boardName, string snapshot, string clientId = null)
+        public void RestoreScheduledTest(string boardName, string snapshot, string clientId = null, string[] deletedReportIds = null)
         {
             var data = JsonUtility.FromJson<SessionData>(snapshot);
             if(data == null) throw new InvalidDataException("Invalid test recovery data.");
@@ -638,10 +702,39 @@ namespace Sandplay.Data
                 data.Reports??=new List<AnalysisReport>();
                 foreach(var report in existing?.Reports??new List<AnalysisReport>())
                     if(report!=null&&!data.Reports.Any(r=>r!=null&&r.ReportId==report.ReportId))data.Reports.Add(report);
+                data.DeletedScheduledReportIds = (existing?.DeletedScheduledReportIds ?? Array.Empty<string>())
+                    .Union(deletedReportIds ?? Array.Empty<string>()).ToArray();
+                data.Reports.RemoveAll(report => report != null && data.DeletedScheduledReportIds.Contains(report.ReportId));
             }
             data.SessionName = boardName;
             if(!string.IsNullOrEmpty(clientId)) data.ClientId = clientId;
-            TableCapacity.Write(path,JsonUtility.ToJson(data));
+            var saved = JsonUtility.ToJson(data);
+            TableCapacity.Write(path,saved);
+            if (review && deletedReportIds?.Length > 0)
+            {
+                // An atomic write rotates the old primary into the backup.
+                // Replace that backup too if it still contains a deleted report.
+                var backup = ReadValidCopy(path + ".bak", boardName);
+                if (backup?.Reports?.Any(report => report != null && data.DeletedScheduledReportIds.Contains(report.ReportId)) == true)
+                    TableCapacity.Write(path, saved);
+                foreach (var reportId in deletedReportIds) RichReportDocument.DeleteDraft(boardName, reportId);
+            }
+        }
+
+        public void ApplyScheduledReportDeletions(string boardName, string[] deletedReportIds)
+        {
+            var path = Path.Combine(SavePath, SanitizeFileName(boardName) + ".json");
+            if (File.Exists(path) || File.Exists(path + ".bak"))
+            {
+                var review = ReadSavedData(boardName, out _);
+                if (string.IsNullOrWhiteSpace(review?.ScheduledReviewId))
+                    throw new InvalidDataException("The cached test could not be updated.");
+                RestoreScheduledTest(boardName, JsonUtility.ToJson(review), deletedReportIds: deletedReportIds);
+            }
+            else
+            {
+                foreach (var reportId in deletedReportIds) RichReportDocument.DeleteDraft(boardName, reportId);
+            }
         }
 
         public SessionData LoadSessionData(string sessionName)
@@ -655,22 +748,12 @@ namespace Sandplay.Data
         /// <summary>Append an analysis report to the board's saved session file.</summary>
         public bool AppendAnalysisReport(string sessionName, AnalysisReport report)
         {
-            if (CapacityEnforced) return false; // All new reports must use the reserved asynchronous flow.
-
             string sanitized = SanitizeFileName(sessionName);
             string filePath = Path.Combine(SavePath, sanitized + ".json");
             if (!File.Exists(filePath) && !File.Exists(filePath + ".bak")) { Debug.LogWarning($"Session file not found for report append: {filePath}"); return false; }
             try
             {
-                var data = ReadSavedData(sessionName, out _);
-                if (data.Reports == null) data.Reports = new List<AnalysisReport>();
-                if (report == null || string.IsNullOrWhiteSpace(report.ResultText) || data.Reports.Exists(r => r != null && r.ReportId == report.ReportId)) return false;
-                var author = BackendClient.Instance;
-                if (author == null || !author.IsLoggedIn || author.UserId <= 0) return false;
-                report.AuthorUserId = author.UserId;
-                report.AuthorName = author.UserName;
-                data.Reports.Add(report);
-                WriteTableRecord(filePath, JsonUtility.ToJson(data, true));
+                if (string.IsNullOrWhiteSpace(report?.ResultText) || !PersistNewReport(sessionName, report)) return false;
                 if(Application.isPlaying)
                 {
                     ReportDeliveryClient.Instance.Queue(sessionName,report);
@@ -679,6 +762,35 @@ namespace Sandplay.Data
                 return true;
             }
             catch (Exception e) { Debug.LogWarning($"Failed to append analysis report: {e.Message}"); return false; }
+        }
+
+        public AnalysisReport CreateBoardReportDraft(string board)
+        {
+            var draft = new AnalysisReport
+            {
+                Source = "manual",
+                CreatedAt = DateTime.UtcNow.ToString("o"),
+                ResultText = "",
+                Sections = new ReportSections(),
+            };
+            if (!PersistNewReport(board, draft)) throw new InvalidOperationException("The board report could not be created.");
+            return draft;
+        }
+
+        private bool PersistNewReport(string board, AnalysisReport report)
+        {
+            var author = BackendClient.Instance;
+            if (!author.IsLoggedIn || author.UserId <= 0) return false;
+            var data = ReadSavedData(board, out _);
+            if (data == null) return false;
+            if (string.IsNullOrWhiteSpace(report.ReportId)) report.ReportId = Guid.NewGuid().ToString("N");
+            data.Reports ??= new List<AnalysisReport>();
+            if (data.Reports.Exists(existing => existing != null && existing.ReportId == report.ReportId)) return false;
+            report.AuthorUserId = author.UserId;
+            report.AuthorName = author.UserName;
+            data.Reports.Add(report);
+            WriteTableRecord(Path.Combine(SavePath, SanitizeFileName(board) + ".json"), JsonUtility.ToJson(data, true));
+            return true;
         }
 
         public static bool CanEditReport(AnalysisReport report)
@@ -742,19 +854,20 @@ namespace Sandplay.Data
         /// <summary>Remove a report entry by ReportId from the saved session file.</summary>
         public void DeleteAnalysisReport(string sessionName, string reportId)
         {
-            string sanitized = SanitizeFileName(sessionName);
-            string filePath = Path.Combine(SavePath, sanitized + ".json");
-            if (!File.Exists(filePath) && !File.Exists(filePath + ".bak")) return;
-            try
-            {
-                var data = ReadSavedData(sessionName, out _);
-                if (data.Reports == null) return;
-                data.Reports.RemoveAll(r => r.ReportId == reportId);
-                WriteTableRecord(filePath, JsonUtility.ToJson(data, true));
-                ScreenshotManager.DeleteAnalysisImage(reportId);
-                AnalysisArchiveClient.Instance.Cancel(sessionName, reportId);
-            }
+            try { DeleteAnalysisReportCore(sessionName, reportId); }
+            catch (UnauthorizedAccessException) { throw; }
             catch (Exception e) { Debug.LogWarning($"Failed to delete analysis report: {e.Message}"); }
+        }
+
+        private void DeleteAnalysisReportCore(string sessionName, string reportId)
+        {
+            string path = Path.Combine(SavePath, SanitizeFileName(sessionName) + ".json");
+            if (!File.Exists(path) && !File.Exists(path + ".bak")) return;
+            var data = ReadSavedData(sessionName, out _);
+            if (data?.Reports == null || data.Reports.RemoveAll(r => r?.ReportId == reportId) == 0) return;
+            WriteTableRecord(path, JsonUtility.ToJson(data, true));
+            ScreenshotManager.DeleteAnalysisImage(reportId);
+            AnalysisArchiveClient.Instance.Cancel(sessionName, reportId);
         }
 
         /// <summary>Persist a cloud record ID onto an existing local report entry.</summary>
@@ -866,21 +979,40 @@ namespace Sandplay.Data
             if(found)throw new InvalidDataException("The pending test save needs recovery. Its files have been preserved.");
             return null;
         }
-        public PendingTestSubmission First()
+        public PendingTestSubmission First(string afterId=null)
         {
             guard?.Invoke();if(!Directory.Exists(directory))return null;
-            foreach(var path in Directory.GetFiles(directory,"*.json*").OrderBy(p=>p,StringComparer.Ordinal))
+            var ids=new SortedSet<string>(StringComparer.Ordinal);
+            foreach(var path in Directory.GetFiles(directory,"*.json*"))
             {
                 string file=Path.GetFileName(path);int suffix=file.IndexOf(".json",StringComparison.Ordinal);
                 if(suffix<0||!Guid.TryParse(file.Substring(0,suffix),out var id))continue;
-                var pending=Read(id.ToString("D"));if(pending!=null)return pending;
+                ids.Add(id.ToString("D"));
             }
+            InvalidDataException damaged=null;
+            foreach(var id in ids.OrderBy(id=>afterId!=null && string.CompareOrdinal(id,afterId)<=0))
+            {
+                try {var pending=Read(id);if(pending!=null)return pending;}
+                catch(InvalidDataException e){damaged=e;}
+            }
+            if(damaged!=null)throw damaged;
             return null;
         }
         public void Confirm(string id,string snapshot)
         {
             guard?.Invoke();var pending=Read(id);if(pending==null)return;
             if(pending.Snapshot!=snapshot)throw new InvalidDataException("Cloud confirmation does not match the saved table.");
+            WriteReceipt(id,pending);
+        }
+        public void ConfirmDigest(string id,string digest)
+        {
+            guard?.Invoke();var pending=Read(id);if(pending==null)return;
+            if(!string.Equals(pending.Checksum,digest,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Cloud confirmation does not match the saved table.");
+            WriteReceipt(id,pending);
+        }
+        private void WriteReceipt(string id,PendingTestSubmission pending)
+        {
             string path=PathFor(id);
             LocalRecordFile.Write(path+".receipt",pending.Checksum);
             foreach(var file in new[]{path,path+".bak",path+".tmp"})if(File.Exists(file))File.Delete(file);

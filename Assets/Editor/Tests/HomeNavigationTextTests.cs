@@ -8,7 +8,7 @@ namespace Sandplay.Tests
 {
     public class HomeNavigationTextTests
     {
-        [Test] public void SecondaryPagesHideSidebarAndReserveTopBackHeader()
+        [Test] public void SecondaryPagesUseTheSharedHeaderAndBoardTabOmitsBack()
         {
             var root=new GameObject("Navigation",typeof(RectTransform));
             try
@@ -27,7 +27,7 @@ namespace Sandplay.Tests
                     Assert.IsTrue(header.gameObject.activeSelf);
                     Assert.AreEqual(header.anchorMin.y,header.anchorMax.y);
                     Assert.AreEqual(64,header.sizeDelta.y);
-                    Assert.IsNotNull(header.GetComponentInChildren<UnityEngine.UI.Button>());
+                    Assert.That(header.Find("BackToMainPage").gameObject.activeSelf, Is.EqualTo(key != "boards"));
                     var title=header.Find("Title").GetComponent<TextMeshProUGUI>();
                     Assert.IsTrue(title.gameObject.activeSelf);
                     string expectedKey=key=="boards"?"menu.nav_boards":key=="replays"?"menu.nav_replays":key=="objects"?"menu.nav_objects":
@@ -55,6 +55,53 @@ namespace Sandplay.Tests
                 Assert.IsFalse(root.transform.Find("SecondaryPageHeader").gameObject.activeSelf);
             }
             finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test] public void SettingsSignOutUsesTheTrailingHeaderAndTracksSignIn()
+        {
+            var root = new GameObject("SettingsNavigation", typeof(RectTransform));
+            var backend = BackendClient.Instance;
+            var accessToken = typeof(BackendClient).GetProperty("AccessToken");
+            string originalToken = backend.AccessToken;
+            try
+            {
+                var scene = root.AddComponent<SceneBootstrapper>();
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var type = typeof(SceneBootstrapper);
+                type.GetField("_mainMenuPanel", flags).SetValue(scene, root);
+                type.GetField("_activeHomeNav", flags).SetValue(scene, "settings");
+                var navigate = type.GetMethod("RefreshHomeNavigationLevel", flags);
+                var refresh = type.GetMethod("UpdateHomeUserChrome", flags);
+                accessToken.SetValue(backend, "");
+                navigate.Invoke(scene, new object[] { "settings" });
+
+                var button = (RectTransform)root.transform.Find("SecondaryPageHeader/SettingsSignOut");
+                Assert.NotNull(button);
+                Assert.IsFalse(button.gameObject.activeSelf);
+                Assert.AreEqual(new Vector2(1, .5f), button.anchorMin);
+                Assert.AreEqual(button.anchorMin, button.anchorMax);
+                Assert.AreEqual(Localization.Get("login.sign_out"), button.GetComponentInChildren<TMP_Text>(true).text);
+
+                accessToken.SetValue(backend, "test-only-settings-token");
+                refresh.Invoke(scene, null);
+                Assert.IsTrue(button.gameObject.activeSelf);
+                var title = (RectTransform)button.parent.Find("Title");
+                Assert.Less(title.offsetMax.x, button.anchoredPosition.x - button.sizeDelta.x);
+
+                navigate.Invoke(scene, new object[] { "boards" });
+                Assert.IsFalse(button.gameObject.activeSelf);
+                navigate.Invoke(scene, new object[] { "settings" });
+                Assert.IsTrue(button.gameObject.activeSelf);
+
+                accessToken.SetValue(backend, "");
+                refresh.Invoke(scene, null);
+                Assert.IsFalse(button.gameObject.activeSelf);
+            }
+            finally
+            {
+                accessToken.SetValue(backend, originalToken);
+                Object.DestroyImmediate(root);
+            }
         }
 
         [Test] public void AppearanceRebuildClearsTheOldSecondaryHeaderReferences()
@@ -101,6 +148,47 @@ namespace Sandplay.Tests
                     Assert.IsNull(page.transform.Find("Account"),fieldName+" must not repeat the Home profile action.");
                     Assert.IsNull(page.transform.Find("Btn_ScanQR"),fieldName+" must not repeat the Home scan action.");
                 }
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [TestCase(1200, false)]
+        [TestCase(480, true)]
+        public void BoardsToolbarUsesAvailableWidthAndKeepsNewBoardWithSort(int width, bool narrow)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var root = new GameObject("Boards layout", typeof(RectTransform));
+            ((RectTransform)root.transform).sizeDelta = new Vector2(width, 820);
+            try
+            {
+                var scene = root.AddComponent<SceneBootstrapper>();
+                var type = typeof(SceneBootstrapper);
+                type.GetField("_mainMenuPanel", flags).SetValue(scene, root);
+                type.GetField("_safeArea", flags).SetValue(scene, root);
+                type.GetMethod("BuildMyBoardsPage", flags).Invoke(scene, null);
+                type.GetMethod("RefreshHomeNavigationLevel", flags).Invoke(scene, new object[] { "boards" });
+                var page = root.transform.Find("MyBoardsPage");
+                page.gameObject.SetActive(true);
+                RectTransform Find(string name) => (RectTransform)page.Find(name);
+                var search = Find("BoardSearch");
+                var sort = Find("SortRow");
+                var create = Find("NewBoard");
+                var list = Find("MyBoardsListArea");
+
+                Assert.That(create.offsetMax.y, Is.EqualTo(sort.offsetMax.y));
+                Assert.That(Find("SearchRecords"), Is.Null);
+                if (narrow)
+                    Assert.That(search.offsetMin.y, Is.GreaterThan(create.offsetMax.y));
+                else
+                    Assert.That(search.offsetMax.y, Is.EqualTo(create.offsetMax.y));
+                Assert.That(create.anchorMin.x, Is.GreaterThan(sort.anchorMin.x));
+                Assert.That(list.anchorMin, Is.EqualTo(Vector2.zero));
+                Assert.That(list.anchorMax, Is.EqualTo(Vector2.one));
+                Assert.That(list.offsetMin, Is.EqualTo(Vector2.zero));
+                Assert.That(list.offsetMax.y, Is.LessThan(create.offsetMin.y));
+                Assert.That(root.transform.Find("SecondaryPageHeader/NewBoard"), Is.Null);
+                create.GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                Assert.That(root.transform.Find("NewBoardDialog"), Is.Not.Null);
             }
             finally { Object.DestroyImmediate(root); }
         }

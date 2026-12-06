@@ -13,15 +13,17 @@ namespace Sandplay.UI
     /// <summary>
     /// Attach to a catalog item row. Supports both local SandplayObject (legacy)
     /// and NetworkCatalogItem (loaded from API).
-    /// Vertical drags scroll the parent list; pulling an item out places it.
+    /// Taps place near the tray center, vertical drags scroll, and pull-outs place under the pointer.
     /// </summary>
     public class CatalogDragHandler : MonoBehaviour,
         IBeginDragHandler, IDragHandler, IEndDragHandler,
-        IInitializePotentialDragHandler, IScrollHandler
+        IInitializePotentialDragHandler, IScrollHandler, IPointerClickHandler
     {
         public static bool IsDragging { get; private set; }
         private static CatalogDragHandler _dragOwner;
         private int _dragGeneration;
+        private int _tapGeneration;
+        private bool _tapLoading;
         private bool CanEdit => GameManager.Instance == null || !GameManager.Instance.IsSpectator;
 
         private void OnEnable() { EventBus.Subscribe<NetworkRoleAssignedEvent>(OnRoleChanged); }
@@ -36,6 +38,7 @@ namespace Sandplay.UI
         }
         public void CancelDrag()
         {
+            _tapGeneration++;
             if (_dragOwner == this) _sand?.ClearFoundationPreview();
             if (_passingToScroll && _parentScroll != null && _activeEvent != null)
                 _parentScroll.OnEndDrag(_activeEvent);
@@ -81,6 +84,67 @@ namespace Sandplay.UI
             _parentScroll = GetComponentInParent<ScrollRect>();
         }
 
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (eventData.button != PointerEventData.InputButton.Left || !eventData.eligibleForClick ||
+                !CanEdit || IsDragging || _tapLoading)
+                return;
+
+            var item = NetworkItem;
+            if (item == null || item.LoadedPrefab != null || SmartLinearCatalog.EnsureTemplate(item))
+            {
+                PlaceTappedItem();
+                return;
+            }
+
+            int generation = _tapGeneration;
+            _tapLoading = true;
+            OnDownloadStarted?.Invoke();
+            // Keep the model loader alive if the row is hidden or replaced.
+            var host = LazyCatalogThumbnail.ModelLoadHost;
+            host.StartCoroutine(NetworkCatalogLoader.PreloadGlb(host, item, () =>
+            {
+                if (this == null) return;
+                _tapLoading = false;
+                bool loaded = item.LoadedPrefab != null;
+                OnDownloadFinished?.Invoke(loaded);
+                if (loaded && isActiveAndEnabled && generation == _tapGeneration && NetworkItem == item && CanEdit)
+                    PlaceTappedItem();
+            }));
+        }
+
+        private void PlaceTappedItem()
+        {
+            var prefab = NetworkItem != null ? NetworkItem.LoadedPrefab : ObjectData?.Prefab;
+            var placer = FindAnyObjectByType<ObjectPlacer>();
+            var sand = SandMesh.Instance;
+            if (prefab == null || placer == null || sand == null || sand.Width <= 0 || sand.Depth <= 0) return;
+
+            float scale = ObjectSizing.Valid(NetworkItem?.objectSize ?? ObjectData?.objectSize ?? 1);
+            Quaternion rotation = FacingViewer(UnityEngine.Camera.main, sand.transform.position);
+            var model = Instantiate(prefab, Vector3.zero, rotation);
+            try
+            {
+                model.transform.localScale = prefab.transform.localScale * scale;
+                model.SetActive(true);
+                if (LinearObjectState.TryParse(NetworkItem?.id, out var state))
+                    model.GetComponent<SmartLinearObject>()?.Apply(state);
+                if (!placer.TryFindCatalogTapPosition(sand, model, out Vector3 position)) return;
+
+                bool footprint = ObjectPlacer.UsesPlacementFootprint(ObjectData, NetworkItem);
+                bool allowsFloating = NetworkItem?.AllowsFloating == true || ObjectData?.allowFloat == true;
+                position = placer.ResolveFoundationPlacement(position, model, sand, footprint,
+                    footprint && !allowsFloating, out _, out var foundation, clampToTray: false);
+                model.SetActive(false);
+                PlaceAtPosition(placer, position, rotation, scale, foundation);
+            }
+            finally
+            {
+                if (Application.isPlaying) Destroy(model);
+                else DestroyImmediate(model);
+            }
+        }
+
         // ── Drag entry ────────────────────────────────────────────────────────
 
         public void OnInitializePotentialDrag(PointerEventData eventData)
@@ -96,6 +160,8 @@ namespace Sandplay.UI
 
         public void OnBeginDrag(PointerEventData eventData)
         {
+            // The row handles both gestures, so Unity can leave this click eligible.
+            eventData.eligibleForClick = false;
             if (!CanEdit) { CancelDrag(); return; }
             _dragGeneration++;
             _pressPos = eventData.position;
@@ -214,7 +280,8 @@ namespace Sandplay.UI
             UpdateGhostPosition(eventData);
             _sand?.ClearFoundationPreview();
 
-            if (_canPlace) PlaceAtPosition(_ghost.transform.position);
+            if (_canPlace && _previewPlacer != null)
+                PlaceAtPosition(_previewPlacer, _ghost.transform.position, _ghost.transform.rotation, PlacementScale, _foundation);
 
             Destroy(_ghost);
             _ghost = null;
@@ -300,28 +367,25 @@ namespace Sandplay.UI
             if (_activeEvent != null) UpdateGhostPosition(_activeEvent);
         }
 
-        private void PlaceAtPosition(Vector3 pos)
+        private void PlaceAtPosition(ObjectPlacer placer, Vector3 pos, Quaternion rotation, float scale, SandFoundation foundation)
         {
             if (!CanEdit) return;
-            var placer = FindAnyObjectByType<ObjectPlacer>();
-            if (placer == null) return;
 
-            Quaternion rotation = _ghost.transform.rotation;
             PlacedObject placed = null;
             if (NetworkItem?.LoadedPrefab != null)
             {
-                var cmd = new PlaceNetworkObjectCommand(placer, NetworkItem, pos, rotation, PlacementScale, skipOffset: true, foundation: _foundation);
+                var cmd = new PlaceNetworkObjectCommand(placer, NetworkItem, pos, rotation, scale, skipOffset: true, foundation: foundation);
                 if (UndoManager.Instance != null) UndoManager.Instance.Execute(cmd); else cmd.Execute();
                 placed = cmd.PlacedObject;
             }
             else if (ObjectData != null)
             {
-                var cmd = new PlaceObjectCommand(placer, ObjectData, pos, rotation, PlacementScale, skipOffset: true, foundation: _foundation);
+                var cmd = new PlaceObjectCommand(placer, ObjectData, pos, rotation, scale, skipOffset: true, foundation: foundation);
                 if (UndoManager.Instance != null) UndoManager.Instance.Execute(cmd); else cmd.Execute();
                 placed = cmd.PlacedObject;
             }
 
-            if (placed != null)
+            if (placed != null && !IsDragging)
             {
                 GameManager.Instance?.SetToolMode(ToolMode.ObjectSelect);
                 placer.SelectObject(placed);
@@ -341,7 +405,7 @@ namespace Sandplay.UI
             {
                 Vector3 pos = hit.point;
                 pos.y = _sand.SampleWorldHeight(pos);
-                FaceViewer(pos);
+                _ghost.transform.rotation = FacingViewer(_cam, pos);
 
                 bool footprint = ObjectPlacer.UsesPlacementFootprint(ObjectData, NetworkItem);
                 bool allowsFloating = NetworkItem?.AllowsFloating == true || ObjectData?.allowFloat == true;
@@ -353,17 +417,18 @@ namespace Sandplay.UI
             _preview?.ShowFeedback(_sand, _canPlace, eventData.position, uneven, _foundation != null);
         }
 
-        private void FaceViewer(Vector3 position)
+        private static Quaternion FacingViewer(UnityEngine.Camera camera, Vector3 position)
         {
-            var view = _cam.transform;
+            if (camera == null) return Quaternion.identity;
+            var view = camera.transform;
             var viewHeading = Vector3.ProjectOnPlane(-view.forward, Vector3.up);
             var direction = Vector3.ProjectOnPlane(view.position - position, Vector3.up);
             // At a straight-down view, use the bottom of the screen as the viewer's side.
             if (viewHeading.sqrMagnitude < .0001f)
                 direction = Vector3.ProjectOnPlane(-view.up, Vector3.up);
-            else if (_cam.orthographic || direction.sqrMagnitude < .0001f)
+            else if (camera.orthographic || direction.sqrMagnitude < .0001f)
                 direction = viewHeading;
-            _ghost.transform.rotation = Quaternion.LookRotation(direction, Vector3.up);
+            return Quaternion.LookRotation(direction, Vector3.up);
         }
 
     }

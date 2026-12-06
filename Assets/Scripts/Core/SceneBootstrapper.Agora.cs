@@ -20,37 +20,12 @@ namespace Sandplay.Core
         private TextMeshProUGUI _agoraCamLbl;
         private Image _agoraMicImg;
         private Image _agoraCamImg;
-        private bool _meetingDockCreated;
 
         private void CreateMeetingDock(SessionControlPanel permissions)
         {
             permissions.OpenProfile = OpenSessionProfile;
-            _meetingDockCreated = true;
-            var dock = new GameObject("MeetingDock", typeof(RectTransform), typeof(Image), typeof(RectMask2D), typeof(ScrollRect));
-            dock.transform.SetParent(_sandboxUI.transform, false);
-            var rect = (RectTransform)dock.transform;
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, 0);
-            rect.anchoredPosition = new Vector2(0, 12);
-            rect.sizeDelta = new Vector2(1120, 60);
-            dock.GetComponent<Image>().color = new Color(.025f, .028f, .03f, .82f);
-            ApplyHomeRoundedCorners(dock.GetComponent<Image>(), 18f);
-            var dockShadow = dock.AddComponent<Shadow>();
-            dockShadow.effectColor = new Color(0, 0, 0, .32f);
-            dockShadow.effectDistance = new Vector2(0, -3);
-            var row = new GameObject("Controls", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(ContentSizeFitter));
-            row.transform.SetParent(dock.transform, false);
-            var rowRect = (RectTransform)row.transform;
-            rowRect.anchorMin = rowRect.anchorMax = rowRect.pivot = new Vector2(0, .5f);
-            rowRect.sizeDelta = new Vector2(0, 60);
-            var layout = row.GetComponent<HorizontalLayoutGroup>();
-            layout.padding = new RectOffset(14, 14, 6, 6); layout.spacing = 10;
-            layout.childControlWidth = layout.childControlHeight = true;
-            layout.childForceExpandWidth = layout.childForceExpandHeight = false;
-            layout.childAlignment = TextAnchor.MiddleLeft;
-            row.GetComponent<ContentSizeFitter>().horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
-            var scroll = dock.GetComponent<ScrollRect>();
-            scroll.viewport = rect; scroll.content = rowRect; scroll.horizontal = true; scroll.vertical = false;
-            scroll.movementType = ScrollRect.MovementType.Clamped;
+            var rect = CreateCommunicationDock(_sandboxUI.transform, "MeetingDock", out var rowRect);
+            var row = rowRect.gameObject;
             MeetingDock.AddItem(row.transform, _agoraMicImg.gameObject, 110);
             MeetingDock.AddSeparator(row.transform);
             MeetingDock.AddItem(row.transform, _agoraCamImg.gameObject, 150);
@@ -76,23 +51,50 @@ namespace Sandplay.Core
             }
             // Video window contains video only; mic/camera remain accessible when hidden.
             _agoraPanelGo.transform.Find("ControlBar").gameObject.SetActive(false);
-            var tiles = _agoraPanelGo.transform.Find("TilesArea") as RectTransform;
-            if (tiles != null) tiles.offsetMin = new Vector2(0, -(AgoraHeaderH + AgoraTilesH));
-            _agoraPanelRT.sizeDelta = new Vector2(_agoraPanelRT.sizeDelta.x, AgoraHeaderH + AgoraTilesH);
             _agoraPanelRT.anchorMin = _agoraPanelRT.anchorMax = _agoraPanelRT.pivot = new Vector2(1, 0);
             _agoraPanelRT.anchoredPosition = new Vector2(-18, 82);
-            _sandboxUI.AddComponent<MeetingDock>().Initialize(rect, rowRect, _agoraMicImg.gameObject, _agoraCamImg.gameObject);
+            _agoraRefreshTileLayout?.Invoke();
+            _sandboxUI.AddComponent<MeetingDock>().Initialize(rect, rowRect);
         }
 
-        // Zoom-style compact panel: grows only as participants are added.
-        private const float AgoraTileSize = 180f;
-        private const float AgoraTileGap = 8f;
-        private const float AgoraTilePad = 12f;
-        private const float AgoraHeaderH = 48f;
-        private const float AgoraTilesH = 204f;
+        private RectTransform CreateCommunicationDock(Transform parent, string name, out RectTransform controls)
+        {
+            var dock = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(RectMask2D), typeof(ScrollRect));
+            dock.transform.SetParent(parent, false);
+            var rect = (RectTransform)dock.transform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, 0);
+            rect.anchoredPosition = new Vector2(0, 12);
+            rect.sizeDelta = new Vector2(0, 60);
+            var surface = dock.GetComponent<Image>();
+            surface.color = new Color(.025f, .028f, .03f, .82f);
+            ApplyHomeRoundedCorners(surface, 18f);
+            var shadow = dock.AddComponent<Shadow>();
+            shadow.effectColor = new Color(0, 0, 0, .32f);
+            shadow.effectDistance = new Vector2(0, -3);
+
+            var row = new GameObject("Controls", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(ContentSizeFitter));
+            controls = (RectTransform)row.transform;
+            controls.SetParent(rect, false);
+            controls.anchorMin = controls.anchorMax = controls.pivot = new Vector2(0, .5f);
+            controls.sizeDelta = new Vector2(0, 60);
+            var layout = row.GetComponent<HorizontalLayoutGroup>();
+            layout.padding = new RectOffset(14, 14, 6, 6);
+            layout.spacing = 10;
+            layout.childControlWidth = layout.childControlHeight = true;
+            layout.childForceExpandWidth = layout.childForceExpandHeight = false;
+            layout.childAlignment = TextAnchor.MiddleLeft;
+            row.GetComponent<ContentSizeFitter>().horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+            var scroll = dock.GetComponent<ScrollRect>();
+            scroll.viewport = rect;
+            scroll.content = controls;
+            scroll.horizontal = true;
+            scroll.vertical = false;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            return rect;
+        }
+
+        private const float AgoraHeaderH = 36f;
         private const float AgoraCtrlH = 44f;
-        private const float AgoraMinPanelW = 220f;
-        private const float AgoraMaxPanelW = 400f;
 
         private void CreateAgoraManager()
         {
@@ -108,19 +110,106 @@ namespace Sandplay.Core
         /// </summary>
         private int _agoraJoinGeneration;
         private string _agoraPendingChannel;
+        private string _agoraLiveChannel;
+        private readonly AgoraTokenLease _agoraLease = new AgoraTokenLease();
+        private bool _agoraWaitingForLogin;
+        private int _agoraAttempts;
+        private double _agoraRetryAt, _agoraRequestDeadline;
+        private bool _agoraRestoreMic, _agoraRestoreVideo;
 
         private void LeaveAgoraSession()
         {
             ++_agoraJoinGeneration;
             _agoraPendingChannel = null;
-            AgoraManager.Instance?.LeaveChannel();
+            _agoraLiveChannel = null;
+            _agoraAttempts = 0;
+            _agoraRetryAt = _agoraRequestDeadline = 0;
+            _agoraRestoreMic = _agoraRestoreVideo = _agoraWaitingForLogin = false;
+            _agoraLease.Clear();
+            var manager = AgoraManager.Instance;
+            if(manager!=null&&!manager.IsAudioOnly)manager.LeaveChannel();
+            if(_agoraPanelGo!=null)_agoraPanelGo.SetActive(false);
+            if(_agoraToggleGo!=null)_agoraToggleGo.SetActive(false);
+        }
+
+        private void UpdateAgoraLiveConnection()
+        {
+            var network=NetworkBootstrapper.Instance;
+            var manager=AgoraManager.Instance;
+            var room=network?.RoomCode;
+            bool roomActive = !IsHomeMenuActive && network != null && network.IsOnline &&
+                network.IsRelayMode && IsValidJoinRoomCode(room);
+            if (!roomActive)
+            {
+                if(_agoraLiveChannel!=null)LeaveAgoraSession();
+                return;
+            }
+            if (manager == null || manager.IsAudioOnly) return;
+            if(_agoraLiveChannel!=room)
+            {
+                if (_agoraLiveChannel != null) LeaveAgoraSession();
+                // Wait for the first guest, then keep media attached to the room
+                // while guests reconnect or rejoin the sandtray.
+                if (network.IsHost && network.ConnectedClients == 0) return;
+                _agoraLiveChannel=room;
+                if(_agoraToggleGo!=null)_agoraToggleGo.SetActive(true);
+            }
+            var now=Time.realtimeSinceStartupAsDouble;
+            if(_agoraPendingChannel!=null)
+            {
+                if(now>=_agoraRequestDeadline)AgoraLiveConnectionFailed("RTC credentials timed out.");
+                return;
+            }
+            if (manager.ChannelName == room)
+            {
+                if (_agoraLease.ExpiresAt > 0 && now >= _agoraLease.ExpiresAt)
+                    AgoraLiveConnectionFailed("RTC credentials expired before renewal completed.");
+                else if (_agoraLease.ExpiresAt > 0)
+                    UpdateAgoraRenewal(now);
+                return;
+            }
+            if (_agoraWaitingForLogin && !BackendClient.Instance.CanUseCloudSession) return;
+            if (now < _agoraRetryAt) return;
+            JoinAgoraWithToken(room);
+        }
+
+        private void AgoraLiveConnectionFailed(string error)
+        {
+            var manager=AgoraManager.Instance;
+            if(_agoraLiveChannel==null||manager==null||manager.IsAudioOnly)return;
+            if(manager.ChannelName==_agoraLiveChannel)
+            {
+                _agoraRestoreMic|=!manager.MicMuted;
+                _agoraRestoreVideo|=manager.VideoEnabled;
+                manager.LeaveChannel();
+            }
+            ++_agoraJoinGeneration;
+            _agoraPendingChannel=null;
+            _agoraLease.Clear();
+            _agoraRetryAt=Time.realtimeSinceStartupAsDouble+Mathf.Clamp(_agoraAttempts*2,2,20);
+            Debug.LogWarning($"[Agora] Voice/video connection attempt failed: {error}");
+            UpdateAgoraControlState();
+        }
+
+        private void AgoraLiveChannelJoined()
+        {
+            var manager=AgoraManager.Instance;
+            if(manager==null||manager.IsAudioOnly||manager.ChannelName!=_agoraLiveChannel)return;
+            bool restoreMic=_agoraRestoreMic,restoreVideo=_agoraRestoreVideo;
+            _agoraRestoreMic=_agoraRestoreVideo=false;
+            // Keep an SDK reconnect in the same call from reopening its panel.
+            if(_agoraAttempts>0)ShowAgoraCallBanner();
+            _agoraAttempts=0;
+            if(restoreMic&&manager.MicMuted)manager.ToggleMic();
+            if(restoreVideo&&!manager.VideoEnabled)manager.ToggleVideo();
         }
 
         private Func<bool> CaptureAgoraJoinGuard(string channelName, int generation)
         {
             var manager = AgoraManager.Instance;
             var network = NetworkBootstrapper.Instance;
-            return () => this != null && generation == _agoraJoinGeneration &&
+            int epoch = Sandplay.Data.LocalAccountStorage.Epoch;
+            return () => this != null && generation == _agoraJoinGeneration && epoch == Sandplay.Data.LocalAccountStorage.Epoch &&
                 manager != null && AgoraManager.Instance == manager && network != null &&
                 NetworkBootstrapper.Instance == network && network.IsOnline &&
                 !string.IsNullOrEmpty(channelName) && network.RoomCode == channelName;
@@ -133,56 +222,69 @@ namespace Sandplay.Core
                 (AgoraManager.Instance.IsInChannel && AgoraManager.Instance.ChannelName == channelName)) return;
             var generation = ++_agoraJoinGeneration;
             _agoraPendingChannel = channelName;
+            _agoraAttempts = Math.Min(_agoraAttempts + 1, 10);
+            _agoraRequestDeadline = Time.realtimeSinceStartupAsDouble + 35;
             var isCurrent = CaptureAgoraJoinGuard(channelName, generation);
-            void ResumeAfterLogin() { if (isCurrent()) JoinAgoraWithToken(channelName); }
+            _agoraWaitingForLogin = false;
+            UpdateAgoraControlState();
+            var backend = BackendClient.Instance;
 
-            if (BackendClient.Instance.IsLoggedIn)
-            {
-                void TokenFailure(string error)
-                {
-                    if (this == null || generation != _agoraJoinGeneration) return;
-                    _agoraPendingChannel = null;
-                    if (!isCurrent()) return;
-                    Debug.LogWarning($"[Agora] Token fetch failed: {error}. Voice/video disabled.");
-                    if (_agoraPanelGo != null) _agoraPanelGo.SetActive(false);
-                    if (_agoraToggleGo != null) _agoraToggleGo.SetActive(false);
-                    if ((error ?? "").IndexOf("Session expired", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        (error ?? "").IndexOf("sign in again", StringComparison.OrdinalIgnoreCase) >= 0)
-                        OpenLoginScreen(ResumeAfterLogin);
-                }
-                NetworkBootstrapper.Instance.RequestRtcGrant(grant =>
-                {
-                    if (!isCurrent()) return;
-                    BackendClient.Instance.FetchAgoraToken(channelName, grant,
-                    (token, appId) =>
-                    {
-                        if (this == null || AgoraManager.Instance == null || generation != _agoraJoinGeneration) return;
-                        _agoraPendingChannel = null;
-                        if (!isCurrent()) return;
-
-                        // Re-initialize with correct App ID (first time we get it)
-                        if (!AgoraManager.Instance.IsAvailable)
-                            AgoraManager.Instance.Initialize(appId);
-
-                        Debug.Log($"[Agora] Joining with token (channel={channelName})");
-                        AgoraManager.Instance.JoinChannel(channelName, token);
-                        ShowAgoraCallBanner();
-                    },
-                    TokenFailure);
-                }, TokenFailure);
-            }
-            else
+            void RequestLogin()
             {
                 _agoraPendingChannel = null;
-                // Host Online requires authentication and therefore always uses
-                // the backend App ID/token. An anonymous peer using the fallback
-                // App ID can successfully join a different Agora project with
-                // the same channel name, but the two peers will never see each
-                // other. Authenticate the joining peer so both sides receive
-                // credentials from the same source.
-                Debug.LogWarning("[Agora] Login required for voice/video; opening sign-in.");
-                OpenLoginScreen(ResumeAfterLogin);
+                _agoraWaitingForLogin = true;
+                UpdateAgoraControlState();
+                OpenLoginScreen(() =>
+                {
+                    if (!isCurrent()) return;
+                    _agoraWaitingForLogin = false;
+                    _agoraRetryAt = 0;
+                });
             }
+
+            if (!backend.CanUseCloudSession)
+            {
+                RequestLogin();
+                return;
+            }
+
+            FetchLiveMediaCredentials(channelName, isCurrent, (token, appId, expiry) =>
+            {
+                _agoraPendingChannel = null;
+                var manager = AgoraManager.Instance;
+                manager.Initialize(appId);
+                if (!manager.IsAvailable)
+                {
+                    AgoraLiveConnectionFailed("RTC engine unavailable.");
+                    return;
+                }
+                _agoraLease.Accept(expiry, Time.realtimeSinceStartupAsDouble);
+                manager.JoinChannel(channelName, token);
+            }, error =>
+            {
+                if (backend.RequiresSignIn) RequestLogin();
+                else AgoraLiveConnectionFailed(error);
+            });
+        }
+
+        private void FetchLiveMediaCredentials(string room, Func<bool> current,
+            Action<string, string, double> success, Action<string> failure)
+        {
+            var network = NetworkBootstrapper.Instance;
+            network.RequestRtcGrant(grant =>
+            {
+                if (!current()) return;
+                double sent = Time.realtimeSinceStartupAsDouble;
+                BackendClient.Instance.FetchAgoraCredentials(room, grant, (token, app, lifetime) =>
+                {
+                    if (current()) success(token, app, sent + lifetime);
+                }, error =>
+                {
+                    if (!current()) return;
+                    network.DiscardRtcGrant(grant);
+                    failure(error);
+                });
+            }, error => { if (current()) failure(error); });
         }
 
         /// <summary>
@@ -192,9 +294,7 @@ namespace Sandplay.Core
         /// </summary>
         private void CreateAgoraCommunicationPanel()
         {
-            _meetingDockCreated = false;
             var f = GetUIFont();
-            float ph = AgoraHeaderH + AgoraTilesH + AgoraCtrlH;
 
             // ── Floating panel ─────────────────────────────────────────────────
             _agoraPanelGo = new GameObject("AgoraCommunicationPanel");
@@ -202,7 +302,6 @@ namespace Sandplay.Core
             _agoraPanelRT = _agoraPanelGo.AddComponent<RectTransform>();
             _agoraPanelRT.anchorMin = _agoraPanelRT.anchorMax = _agoraPanelRT.pivot = new Vector2(1f, 0.5f);
             _agoraPanelRT.anchoredPosition = new Vector2(-18f, 116f);
-            _agoraPanelRT.sizeDelta = new Vector2(AgoraMinPanelW, ph);
 
             var panelBg = _agoraPanelGo.AddComponent<Image>();
             panelBg.color = new Color(.025f, .028f, .03f, .84f);
@@ -240,7 +339,7 @@ namespace Sandplay.Core
             titleTxt.alignment = TextAlignmentOptions.Left;
             var titleRT = titleGo.GetComponent<RectTransform>();
             titleRT.anchorMin = Vector2.zero; titleRT.anchorMax = Vector2.one;
-            titleRT.offsetMin = new Vector2(14f, 0f); titleRT.offsetMax = new Vector2(-70f, 0f);
+            titleRT.offsetMin = new Vector2(14f, 0f); titleRT.offsetMax = new Vector2(-64f, 0f);
             TrackLocalized(titleTxt, "agora.comm_title");
 
             // Close button (hides panel, stays in channel)
@@ -258,8 +357,8 @@ namespace Sandplay.Core
             var closeBtnRT = closeBtnGo.GetComponent<RectTransform>();
             closeBtnRT.anchorMin = new Vector2(1f, 0.5f); closeBtnRT.anchorMax = new Vector2(1f, 0.5f);
             closeBtnRT.pivot = new Vector2(1f, 0.5f);
-            closeBtnRT.anchoredPosition = new Vector2(-16f, 0f);
-            closeBtnRT.sizeDelta = new Vector2(48f, 48f);
+            closeBtnRT.anchoredPosition = new Vector2(-10f, 0f);
+            closeBtnRT.sizeDelta = new Vector2(48f, AgoraHeaderH);
             var closeLblGo = new GameObject("Label");
             closeLblGo.transform.SetParent(closeBtnGo.transform, false);
             var closeLbl = closeLblGo.AddComponent<TextMeshProUGUI>();
@@ -278,8 +377,6 @@ namespace Sandplay.Core
             tilesAreaRT.anchorMin = new Vector2(0f, 1f);
             tilesAreaRT.anchorMax = new Vector2(1f, 1f);
             tilesAreaRT.pivot = new Vector2(0.5f, 1f);
-            tilesAreaRT.offsetMin = new Vector2(0f, -(AgoraHeaderH + AgoraTilesH));
-            tilesAreaRT.offsetMax = new Vector2(0f, -AgoraHeaderH);
 
             // Scroll rect for overflow
             var scrollGo = new GameObject("TilesScroll");
@@ -308,13 +405,8 @@ namespace Sandplay.Core
             contentRT.anchorMax = new Vector2(0f, 1f);
             contentRT.pivot = new Vector2(0f, 0.5f);
             contentRT.anchoredPosition = Vector2.zero;
-            contentRT.sizeDelta = new Vector2(AgoraTileSize + AgoraTilePad * 2f, 0f);
             scrollRect.content = contentRT;
             _agoraVideoRow = contentGo.transform;
-
-            var tileLayout = _agoraPanelGo.AddComponent<CommunicationTileLayout>();
-            tileLayout.Initialize(_agoraPanelRT, tilesAreaRT, contentRT, scrollRect);
-            _agoraRefreshTileLayout = tileLayout.Refresh;
 
             // ── Control bar ────────────────────────────────────────────────────
             var ctrlGo = new GameObject("ControlBar");
@@ -327,6 +419,10 @@ namespace Sandplay.Core
             ctrlRT.pivot = new Vector2(0.5f, 0f);
             ctrlRT.offsetMin = Vector2.zero;
             ctrlRT.offsetMax = new Vector2(0f, AgoraCtrlH);
+
+            var tileLayout = _agoraPanelGo.AddComponent<CommunicationTileLayout>();
+            tileLayout.Initialize(headerRT, tilesAreaRT, contentRT, scrollRect, ctrlRT);
+            _agoraRefreshTileLayout = tileLayout.Refresh;
 
             var ctrlLayout = ctrlGo.AddComponent<HorizontalLayoutGroup>();
             ctrlLayout.padding = new RectOffset(6, 6, 5, 5);
@@ -378,9 +474,13 @@ namespace Sandplay.Core
                 AgoraManager.Instance.OnRemoteUserLeft += RemoveAgoraRemoteTile;
                 AgoraManager.Instance.OnStateChanged += UpdateAgoraControlState;
                 AgoraManager.Instance.OnChannelJoined += RefreshAllAgoraTileVideos;
+                AgoraManager.Instance.OnChannelJoined += AgoraLiveChannelJoined;
+                AgoraManager.Instance.OnChannelFailed += AgoraLiveConnectionFailed;
                 AgoraManager.Instance.OnTokenPrivilegeWillExpire += RenewAgoraToken;
+                AgoraManager.Instance.OnTokenRenewalResult += AgoraLiveRenewalResult;
                 AgoraManager.Instance.OnLocalVideoReady += RefreshLocalAgoraTileVideo;
                 AgoraManager.Instance.OnRemoteVideoReady += RefreshRemoteAgoraTileVideo;
+                AgoraManager.Instance.OnRemoteVideoUnavailable += RefreshRemoteAgoraTileVideo;
             }
 
             // Add local tile immediately (it's always there when panel is visible)
@@ -399,6 +499,13 @@ namespace Sandplay.Core
             var toggleBtn = _agoraToggleGo.AddComponent<Button>();
             toggleBtn.onClick.AddListener(() =>
             {
+                if(_agoraLiveChannel!=null&&AgoraManager.Instance?.IsInChannel!=true)
+                {
+                    _agoraWaitingForLogin = false;
+                    _agoraRetryAt = 0;
+                    UpdateAgoraControlState();
+                    return;
+                }
                 if (_agoraPanelGo != null)
                 {
                     bool show = !_agoraPanelGo.activeSelf;
@@ -454,6 +561,7 @@ namespace Sandplay.Core
         /// <summary>Called when Agora reports a remote user joined.</summary>
         private void AddAgoraRemoteTile(uint uid)
         {
+            if (AgoraManager.Instance != null && AgoraManager.Instance.IsAudioOnly) return;
             if (_agoraVideoRow == null) return;
 
             // Avoid duplicates
@@ -467,6 +575,7 @@ namespace Sandplay.Core
             AgoraManager.Instance?.SetupVideoSurface(tileGo.transform.Find("VideoRaw")?.gameObject ?? tileGo,
                 uid, false);
             BindVideoAvatar(tileGo, false);
+            SetAgoraVideoFallback(tileGo, AgoraManager.Instance?.IsRemoteVideoReady(uid) != true);
             _agoraUserTiles.Add((uid, tileGo));
             _agoraRefreshTileLayout?.Invoke();
 
@@ -505,7 +614,7 @@ namespace Sandplay.Core
                 {
                     AgoraManager.Instance?.SetupVideoSurface(
                         t.tile.transform.Find("VideoRaw")?.gameObject ?? t.tile, 0, true);
-                    SetAgoraVideoFallback(t.tile, AgoraManager.Instance == null || !AgoraManager.Instance.VideoEnabled);
+                    SetAgoraVideoFallback(t.tile, AgoraManager.Instance?.LocalVideoReady != true);
                     break;
                 }
             }
@@ -519,7 +628,7 @@ namespace Sandplay.Core
                 {
                     AgoraManager.Instance?.SetupVideoSurface(
                         t.tile.transform.Find("VideoRaw")?.gameObject ?? t.tile, uid, false);
-                    SetAgoraVideoFallback(t.tile, false);
+                    SetAgoraVideoFallback(t.tile, AgoraManager.Instance?.IsRemoteVideoReady(uid) != true);
                     break;
                 }
             }
@@ -528,6 +637,7 @@ namespace Sandplay.Core
         /// <summary>Rebind every surface after joining or reopening the panel.</summary>
         private void RefreshAllAgoraTileVideos()
         {
+            if (AgoraManager.Instance != null && AgoraManager.Instance.IsAudioOnly) return;
             if (_agoraPanelGo == null || !_agoraPanelGo.activeInHierarchy) return;
 
             foreach (var tile in _agoraUserTiles)
@@ -537,8 +647,9 @@ namespace Sandplay.Core
                     tile.tile.transform.Find("VideoRaw")?.gameObject ?? tile.tile,
                     tile.uid,
                     tile.uid == 0);
-                if (tile.uid == 0)
-                    SetAgoraVideoFallback(tile.tile, AgoraManager.Instance == null || !AgoraManager.Instance.VideoEnabled);
+                bool ready = tile.uid == 0 ? AgoraManager.Instance?.LocalVideoReady == true
+                    : AgoraManager.Instance?.IsRemoteVideoReady(tile.uid) == true;
+                SetAgoraVideoFallback(tile.tile, !ready);
             }
         }
 
@@ -644,6 +755,7 @@ namespace Sandplay.Core
                 return peers.Length == 1 ? peers[0] : null;
             };
             portrait.Open = OpenSessionProfile;
+            portrait.LocalPhoto = SessionClientPhoto;
             portrait.Initialize();
         }
 
@@ -665,8 +777,12 @@ namespace Sandplay.Core
         private void UpdateAgoraToggleLabel()
         {
             if (_agoraToggleLbl == null || _agoraPanelGo == null) return;
-            _agoraToggleLbl.text = Localization.Get(
-                _agoraPanelGo.activeSelf ? "agora.hide" : "agora.show");
+            bool connecting=_agoraLiveChannel!=null&&AgoraManager.Instance?.IsInChannel!=true;
+            bool canRetry = connecting && _agoraPendingChannel == null && AgoraManager.Instance?.ChannelName == null;
+            _agoraToggleGo.GetComponent<Button>().interactable=!connecting || canRetry;
+            _agoraToggleLbl.text = _agoraWaitingForLogin && connecting ? F("Sign in for media", "登录后连接音视频") : connecting
+                ? canRetry ? F("Retry voice/video","重试音视频") : F("Connecting voice/video…","正在连接音视频…")
+                : Localization.Get(_agoraPanelGo.activeSelf ? "agora.hide" : "agora.show");
             var image = _agoraToggleGo != null ? _agoraToggleGo.GetComponent<Image>() : null;
             if (image != null) image.color = _agoraPanelGo.activeSelf
                 ? new Color(.07f, .35f, .37f, .86f) : new Color(1f, 1f, 1f, .06f);
@@ -674,18 +790,67 @@ namespace Sandplay.Core
 
         private void UpdateAgoraControlState()
         {
-            bool micMuted = AgoraManager.Instance == null || AgoraManager.Instance.MicMuted;
-            bool videoOn = AgoraManager.Instance != null && AgoraManager.Instance.VideoEnabled;
+            var manager = AgoraManager.Instance;
+            // Local devices can remain active while Agora reconnects.
+            bool meeting = manager != null && !manager.IsAudioOnly;
+            bool connected = meeting && manager.IsInChannel;
+            bool micOn = meeting && !manager.MicMuted;
+            bool cameraOn = meeting && manager.VideoEnabled;
+            bool retryMic = connected && manager.MicUnavailable;
+            bool retryCamera = connected && manager.CameraUnavailable;
 
-            if (_agoraMicLbl != null) _agoraMicLbl.text = Localization.Get(micMuted ? "agora.mic_off" : "agora.mic_on");
-            if (_agoraMicImg != null)
-                _agoraMicImg.color = Color.clear;
-
-            if (_agoraCamLbl != null) _agoraCamLbl.text = Localization.Get(videoOn ? "agora.cam_on" : "agora.cam_off");
-            if (_agoraCamImg != null)
-                _agoraCamImg.color = Color.clear;
+            UpdateAgoraMediaButton(_agoraMicImg, _agoraMicLbl, connected, micOn, retryMic,
+                retryMic ? F("Retry mic", "重试麦克风") : Localization.Get(micOn ? "agora.mic_on" : "agora.mic_off"),
+                micOn ? MeetingHudGlyph.Kind.Microphone : MeetingHudGlyph.Kind.MicrophoneOff);
+            UpdateAgoraMediaButton(_agoraCamImg, _agoraCamLbl, connected, cameraOn, retryCamera,
+                retryCamera ? F("Retry camera", "重试摄像头") : Localization.Get(cameraOn ? "agora.cam_on" : "agora.cam_off"),
+                cameraOn ? MeetingHudGlyph.Kind.Camera : MeetingHudGlyph.Kind.CameraOff);
+            UpdateAgoraToggleLabel();
             foreach (var tile in _agoraUserTiles)
-                if (tile.uid == 0 && tile.tile != null) SetAgoraVideoFallback(tile.tile, !videoOn);
+                if (tile.uid == 0 && tile.tile != null) SetAgoraVideoFallback(tile.tile, manager?.LocalVideoReady != true);
+        }
+
+        private static void UpdateAgoraMediaButton(Image background, TextMeshProUGUI label, bool connected,
+            bool enabled, bool needsRetry, string status, MeetingHudGlyph.Kind icon)
+        {
+            if (background == null) return;
+
+            Color tint;
+            Color fill;
+            if (!connected)
+            {
+                tint = new Color32(201, 206, 209, 255);
+                fill = new Color32(35, 35, 35, 135);
+            }
+            else if (needsRetry)
+            {
+                tint = new Color32(255, 221, 155, 255);
+                fill = new Color32(87, 61, 23, 240);
+            }
+            else if (enabled)
+            {
+                tint = new Color32(164, 248, 210, 255);
+                fill = new Color32(22, 76, 55, 240);
+            }
+            else
+            {
+                tint = new Color32(255, 186, 181, 255);
+                fill = new Color32(89, 42, 43, 240);
+            }
+
+            background.GetComponent<Button>().interactable = connected;
+            background.color = fill;
+            if (label != null)
+            {
+                label.text = status;
+                label.color = tint;
+            }
+            var glyph = background.GetComponentInChildren<MeetingHudGlyph>(true);
+            if (glyph == null) return;
+            glyph.color = tint;
+            if (glyph.Icon == icon) return;
+            glyph.Icon = icon;
+            glyph.SetVerticesDirty();
         }
 
         private Func<bool> CaptureAgoraRenewalGuard()
@@ -695,41 +860,49 @@ namespace Sandplay.Core
             string channel = manager != null ? manager.ChannelName : null;
             int generation = manager != null ? manager.ChannelGeneration : -1;
             int userId = backend != null ? backend.UserId : 0;
-            string accessToken = backend != null ? backend.AccessToken : null;
             int accountEpoch = Sandplay.Data.LocalAccountStorage.Epoch;
             return () => this != null && manager != null && AgoraManager.Instance == manager &&
-                manager.IsCurrentChannel(channel, generation) && backend != null &&
+                manager.IsCurrentJoinAttempt(channel, generation) && backend != null &&
                 BackendClient.Instance == backend && backend.IsLoggedIn &&
-                backend.UserId == userId && backend.AccessToken == accessToken &&
+                backend.UserId == userId &&
                 Sandplay.Data.LocalAccountStorage.Epoch == accountEpoch;
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            if (paused || _agoraLiveChannel == null) return;
+            _agoraRetryAt = 0;
+            _agoraLease.RequestSoon(Time.realtimeSinceStartupAsDouble);
         }
 
         private void RenewAgoraToken()
         {
-            var isCurrent = CaptureAgoraRenewalGuard();
-            if (!isCurrent()) return;
-            var manager = AgoraManager.Instance;
-            NetworkBootstrapper.Instance.RequestRtcGrant(grant =>
-            {
-                if (!isCurrent()) return;
-                BackendClient.Instance.FetchAgoraToken(manager.ChannelName, grant,
-                    (token, appId) => { if (isCurrent()) manager.RenewToken(token); },
-                    error => { if (isCurrent()) Debug.LogWarning($"[Agora] Token renewal failed: {error}"); });
-            }, error => { if (isCurrent()) Debug.LogWarning($"[Agora] Room verification failed: {error}"); });
+            if (AgoraManager.Instance == null || AgoraManager.Instance.IsAudioOnly ||
+                _agoraLiveChannel == null) return;
+            _agoraLease.RequestSoon(Time.realtimeSinceStartupAsDouble);
         }
 
-        private void UpdateAgoraPanelWidth(int tileCount, float tilesContentWidth)
+        private void UpdateAgoraRenewal(double now)
         {
-            if (_agoraPanelRT == null) return;
+            if (!_agoraLease.Begin(now, out int request)) return;
+            var manager = AgoraManager.Instance;
+            var accountAndChannelCurrent = CaptureAgoraRenewalGuard();
+            bool Current() => accountAndChannelCurrent() && _agoraLease.IsFetching(request);
+            FetchLiveMediaCredentials(_agoraLiveChannel, Current, (token, appId, expiry) =>
+            {
+                _agoraLease.Applying(expiry);
+                if (!manager.RenewToken(token)) AgoraLiveRenewalResult(false);
+            }, error =>
+            {
+                Debug.LogWarning($"[Agora] RTC renewal request failed, retrying: {error}");
+                _agoraLease.Retry(Time.realtimeSinceStartupAsDouble);
+            });
+        }
 
-            float panelW = tilesContentWidth;
-            if (tileCount <= 1)
-                panelW = AgoraMinPanelW;
-            else
-                panelW = Mathf.Clamp(tilesContentWidth, AgoraMinPanelW, AgoraMaxPanelW);
-
-            float panelH = AgoraHeaderH + AgoraTilesH + (_meetingDockCreated ? 0 : AgoraCtrlH);
-            _agoraPanelRT.sizeDelta = new Vector2(panelW, panelH);
+        private void AgoraLiveRenewalResult(bool accepted)
+        {
+            if (AgoraManager.Instance != null && !AgoraManager.Instance.IsAudioOnly)
+                _agoraLease.Result(accepted, Time.realtimeSinceStartupAsDouble);
         }
 
         private GameObject BuildAgoraCtrlButton(Transform parent, string name, string label,

@@ -879,10 +879,81 @@ namespace Sandplay.Objects
             item != null ? string.Equals(item.category, "buildings", StringComparison.OrdinalIgnoreCase)
                 : data != null && data.Category == ObjectCategory.Buildings;
 
-        internal Vector3 ResolveFoundationPlacement(Vector3 pos, GameObject model, SandMesh sand, bool footprint,
-            bool levelSand, out bool uneven, out SandFoundation foundation, PlacedObject moving = null)
+        internal bool TryFindCatalogTapPosition(SandMesh sand, GameObject model, out Vector3 position)
         {
-            pos = ResolveSandPlacement(pos, model, sand, footprint, out uneven);
+            const float objectClearance = .06f;
+            const float rimClearance = .02f;
+            var bounds = ModelBounds(model);
+            Vector3 trayCenter = sand.transform.position;
+            Vector2 halfTray = new Vector2(sand.Width, sand.Depth) * .5f - Vector2.one * rimClearance;
+            float radius = Mathf.Min(halfTray.x, halfTray.y);
+            Vector2 halfSize = new Vector2(bounds.extents.x, bounds.extents.z);
+            var blocked = new List<Rect>(_placedObjects.Count);
+            var xs = new List<float> { 0f };
+            foreach (var placed in _placedObjects)
+            {
+                if (placed == null || !placed.gameObject.activeInHierarchy) continue;
+                Bounds existing = ObjectBounds(placed);
+                var area = Rect.MinMaxRect(
+                    existing.min.x - trayCenter.x - halfSize.x - objectClearance,
+                    existing.min.z - trayCenter.z - halfSize.y - objectClearance,
+                    existing.max.x - trayCenter.x + halfSize.x + objectClearance,
+                    existing.max.z - trayCenter.z + halfSize.y + objectClearance);
+                blocked.Add(area);
+                xs.Add(area.xMin);
+                xs.Add(area.xMax);
+            }
+
+            // The nearest clear footprint center lies on an axis or the edge
+            // of an expanded obstacle. The tray limit can only remove candidates.
+            xs.Sort((a, b) => Mathf.Abs(a).CompareTo(Mathf.Abs(b)));
+            blocked.Sort((a, b) => a.yMin.CompareTo(b.yMin));
+            float bestDistance = float.PositiveInfinity;
+            Vector2 best = default;
+            foreach (float x in xs)
+            {
+                if (x * x >= bestDistance || Mathf.Abs(x) + halfSize.x > halfTray.x) break;
+                float z = ClosestClearZ(x);
+                var center = new Vector2(x, z);
+                if (center.sqrMagnitude >= bestDistance || Mathf.Abs(z) + halfSize.y > halfTray.y) continue;
+                var farCorner = new Vector2(Mathf.Abs(x), Mathf.Abs(z)) + halfSize;
+                if (sand.IsCircular && farCorner.sqrMagnitude > radius * radius) continue;
+                bestDistance = center.sqrMagnitude;
+                best = center;
+            }
+
+            position = default;
+            if (float.IsPositiveInfinity(bestDistance)) return false;
+            Vector3 offset = bounds.center - model.transform.position;
+            position = trayCenter + new Vector3(best.x - offset.x, 0f, best.y - offset.z);
+            position.y = sand.SampleWorldHeight(position);
+            return true;
+
+            float ClosestClearZ(float x)
+            {
+                // Merge the blocked spans at this x. Only the span covering zero
+                // can move the nearest point away from the centerline.
+                float start = float.NegativeInfinity;
+                float end = float.NegativeInfinity;
+                foreach (var area in blocked)
+                {
+                    if (x <= area.xMin || x >= area.xMax) continue;
+                    if (area.yMin >= end)
+                    {
+                        if (end > 0f) break;
+                        if (area.yMin >= 0f) return 0f;
+                        start = area.yMin;
+                    }
+                    end = Mathf.Max(end, area.yMax);
+                }
+                return end <= 0f ? 0f : (-start < end ? start : end);
+            }
+        }
+
+        internal Vector3 ResolveFoundationPlacement(Vector3 pos, GameObject model, SandMesh sand, bool footprint,
+            bool levelSand, out bool uneven, out SandFoundation foundation, PlacedObject moving = null, bool clampToTray = true)
+        {
+            pos = ResolveSandPlacement(pos, model, sand, footprint, out uneven, clampToTray);
             foundation = null;
             if (!levelSand || sand == null) return pos;
             var reserved = new HashSet<int>();

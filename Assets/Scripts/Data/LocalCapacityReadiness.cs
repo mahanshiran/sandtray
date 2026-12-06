@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using UnityEngine;
 namespace Sandplay.Data
 {
     // Diagnostic only: legacy inventory does not need quota registration.
@@ -20,11 +19,6 @@ namespace Sandplay.Data
                 {
                     LocalTableImport.Safe(root,file);
                     if(!Registered("Sessions/"+Path.GetFileName(file)))return false;
-                    var data=JsonUtility.FromJson<SessionData>(File.ReadAllText(file));
-                    if(data==null)return false;
-                    foreach(var report in data.Reports ?? new System.Collections.Generic.List<AnalysisReport>())
-                        if(report==null || string.IsNullOrEmpty(report.ReportId) || !Registered(AggregateCapacityStore.PathFor(
-                            AggregateCapacityStore.ReportAggregate(data),"reports.capacity",report.ReportId)))return false;
                 }
             }
             string clients=Path.Combine(root,"Clients/clients.json");
@@ -32,8 +26,6 @@ namespace Sandplay.Data
             if(!File.Exists(clients) && File.Exists(clients+".bak"))return false;
             if(File.Exists(clients))foreach(var id in ClientRecordStore.RecordIds(File.ReadAllText(clients)))
                 if(!Registered(AggregateCapacityStore.PathFor("Clients/clients.json","clients.capacity",id)))return false;
-            string reports=Path.Combine(root,"Reports");
-            if(Directory.Exists(reports) && Directory.GetFiles(reports,"*.json").Length>0)return false;
             return true;
         }
     }

@@ -42,5 +42,38 @@ namespace Sandplay.Tests
             Overlay.GetComponentsInChildren<Button>().Single(b=>b.name=="Confirm").onClick.Invoke();
             Assert.AreEqual(FriendsClient.Text("Passwords must match.","两次输入的密码必须一致。"),Overlay.GetComponentsInChildren<TMP_Text>().Single(t=>t.name=="Status").text);
         }
+
+        [TestCase("hk", "login.region_hong_kong")]
+        [TestCase("hz", "login.region_hangzhou")]
+        [TestCase(null, null)]
+        public void RegistrationConflictPreservesEmailAndOffersSignIn(string home, string regionLabel)
+        {
+            typeof(LoginScreen).GetMethod("BuildAuthForm", Flags).Invoke(screen, null);
+            var registerMode = typeof(LoginScreen).GetField("_isRegisterMode", Flags);
+            registerMode.SetValue(screen, true);
+            typeof(LoginScreen).GetMethod("ApplyAuthModeLayout", Flags).Invoke(screen, null);
+            var password = (TMP_InputField)typeof(LoginScreen).GetField("_passwordField", Flags).GetValue(screen);
+            password.text = "New-registration-password";
+            var pendingPassword = typeof(LoginScreen).GetField("_pendingRegistrationPassword", Flags);
+            pendingPassword.SetValue(screen, password.text);
+
+            typeof(LoginScreen).GetMethod("OnRegistrationRegionConflict", Flags)
+                .Invoke(screen, new object[] { "existing@example.test", home });
+
+            Assert.That(pendingPassword.GetValue(screen), Is.Null);
+            Assert.That(registerMode.GetValue(screen), Is.EqualTo(home == null));
+            var status = (TMP_Text)typeof(LoginScreen).GetField("_statusText", Flags).GetValue(screen);
+            if (home == null)
+                Assert.That(status.text, Does.Contain(Localization.Get("login.registration_conflict")));
+            else
+            {
+                var email = (TMP_InputField)typeof(LoginScreen).GetField("_emailField", Flags).GetValue(screen);
+                Assert.That(email.text, Is.EqualTo("existing@example.test"));
+                Assert.That(password.text, Is.Empty);
+                Assert.That(status.text, Is.EqualTo(Localization.Get("login.registration_region_conflict", Localization.Get(regionLabel))));
+                Assert.That(root.transform.Find("Card/ForgotPassword").gameObject.activeSelf, Is.True);
+            }
+        }
+
     }
 }

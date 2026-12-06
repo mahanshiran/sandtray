@@ -21,7 +21,8 @@ namespace Sandplay.Core
             if (query.Length == 0) return true;
             bool Matches(string value) => !string.IsNullOrEmpty(value) &&
                 value.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
-            if (Matches(item.display_name) || Matches(item.category) || Matches(CatalogCategoryLabel(CatalogCategory(item.category)))) return true;
+            if (Matches(item.display_name) || Matches(Localization.CatalogObjectName(item.id, item.display_name)) ||
+                Matches(item.category) || Matches(CatalogCategoryLabel(CatalogCategory(item.category)))) return true;
             if (item.tags != null)
                 foreach (var tag in item.tags) if (Matches(tag)) return true;
             return false;
@@ -98,31 +99,19 @@ namespace Sandplay.Core
             foreach (var category in ordered)
             {
                 string label = CatalogCategoryLabel(category);
-                var go = new GameObject("Category_" + (category ?? "all"), typeof(RectTransform), typeof(Image), typeof(Button));
-                go.transform.SetParent(_catalogCategoryContent, false);
-                var rect = (RectTransform)go.transform;
-                rect.anchorMin = Vector2.zero; rect.anchorMax = new Vector2(0, 1);
-                rect.pivot = new Vector2(0, .5f);
-                var textGo = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
-                textGo.transform.SetParent(go.transform, false);
-                var text = textGo.GetComponent<TextMeshProUGUI>();
-                text.font = GetUIFont(); text.fontSize = 12; text.text = label;
-                text.enableWordWrapping = false; text.richText = false;
-                text.alignment = TextAlignmentOptions.Center; text.raycastTarget = false;
-                var tr = (RectTransform)textGo.transform;
-                tr.anchorMin = Vector2.zero; tr.anchorMax = Vector2.one;
-                tr.offsetMin = new Vector2(10, 0); tr.offsetMax = new Vector2(-10, 0);
-                float width = Mathf.Max(52, text.GetPreferredValues(label).x + 24);
-                rect.anchoredPosition = new Vector2(x, 0); rect.sizeDelta = new Vector2(width, -4);
-                go.GetComponent<Image>().color = category == _selectedCatalogCategory
-                    ? new Color(.22f,.42f,.52f) : new Color(.18f,.19f,.22f);
-                ApplyRoundedCorners(go.GetComponent<Image>());
-                go.GetComponent<Button>().onClick.AddListener(() =>
+                var button = CreateWorkspaceFilterChip(_catalogCategoryContent, "Category_" + (category ?? "all"), label, () =>
                 {
                     _selectedCatalogCategory = category;
                     BuildCatalogCategoryChips();
                     RefreshCatalogFilter();
-                });
+                }, category == _selectedCatalogCategory);
+                var rect = (RectTransform)button.transform;
+                rect.anchorMin = Vector2.zero;
+                rect.anchorMax = Vector2.up;
+                rect.pivot = new Vector2(0, .5f);
+                float width = button.GetComponent<LayoutElement>().preferredWidth;
+                rect.anchoredPosition = new Vector2(x, 0);
+                rect.sizeDelta = new Vector2(width, -4);
                 x += width + 6;
             }
             _catalogCategoryContent.sizeDelta = new Vector2(x, 0);
@@ -133,8 +122,11 @@ namespace Sandplay.Core
             if (_catalogSearchInput != null && _catalogSearchInput.placeholder is TMP_Text placeholder)
                 placeholder.text = Localization.Text("Search by name or tag", "按名称或标签搜索");
             BuildCatalogCategoryChips();
-            if (_catalogPanel != null && _catalogPanel.activeInHierarchy && _catalogContentGo != null)
+            if (_catalogPanel == null || _catalogContentGo == null) return;
+            if (_catalogPanel.activeInHierarchy)
                 RefreshCatalogFilter();
+            else
+                _catalogUiDirty = true;
         }
     }
 }

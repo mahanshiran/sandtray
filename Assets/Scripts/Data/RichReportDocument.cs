@@ -12,6 +12,21 @@ namespace Sandplay.Data
     public static class RichReportDocument
     {
         [Serializable] private sealed class DraftRecord {public string BaseFingerprint;public AnalysisReport Report;}
+        [Serializable] public sealed class TemplateHeading
+        {
+            public string key, title;
+            public string[] translations;
+        }
+
+        private static readonly string[] TemplateHeadingKeys =
+            {"report.observations","report.client_voice","report.next_steps"};
+
+        public static TemplateHeading[] LocalizedTemplateHeadings() =>
+            Array.ConvertAll(TemplateHeadingKeys,key=>new TemplateHeading
+            {
+                key=key,title=Localization.Get(key),translations=Localization.ReportTranslations(key)
+            });
+
         public static bool IsRich(AnalysisReport report)=>report?.Sections?.RichTextVersion==1;
         private static string Paragraphs(string text)
         {
@@ -23,10 +38,14 @@ namespace Sandplay.Data
             if(IsRich(report))return report.Sections.RichHtml??"<p></p>";
             if(report!=null&&report.Sections==null)return Paragraphs(report.ResultText);
             var value=new StringBuilder();
-            void Section(string heading,string body){value.Append("<h2>").Append(WebUtility.HtmlEncode(Localization.Get(heading))).Append("</h2>").Append(Paragraphs(body));}
-            Section("report.observations",report?.Sections?.Observations);
-            Section("report.client_voice",report?.Sections?.ClientPerspective);
-            Section("report.next_steps",report?.Sections?.NextSteps);
+            var sections=report?.Sections;
+            var bodies=new[]{sections?.Observations,sections?.ClientPerspective,sections?.NextSteps};
+            for(int i=0;i<TemplateHeadingKeys.Length;i++)
+            {
+                string key=TemplateHeadingKeys[i];
+                value.Append("<h2 data-report-section=\"").Append(key).Append("\">")
+                    .Append(WebUtility.HtmlEncode(Localization.Get(key))).Append("</h2>").Append(Paragraphs(bodies[i]));
+            }
             return value.ToString();
         }
         public static string PrivateHtml(AnalysisReport report)=>IsRich(report)?report.Sections.PrivateHtml??"<p></p>":Paragraphs(report?.Sections?.PractitionerNotes);

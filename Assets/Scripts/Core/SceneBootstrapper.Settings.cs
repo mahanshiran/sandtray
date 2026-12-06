@@ -276,7 +276,8 @@ namespace Sandplay.Core
                 new[] { Localization.Get("settings.off"), Localization.Get("settings.on") },
                 Sandplay.Sand.ObjectImpressions.Enabled ? 1 : 0, value => Sandplay.Sand.ObjectImpressions.Enabled = value == 1);
             SettingsAction(_settingsRowsContent, "settings.restore", "Btn_RestoreDefaults", "settings.reset", RestoreDefaultColors);
-            SettingsAction(_settingsRowsContent, "shortcuts.title", "Btn_KeyboardShortcuts", "settings.configure", ShowKeyboardShortcutSettings);
+            if (SupportsDesktopControls(Application.platform))
+                SettingsAction(_settingsRowsContent, "controls.title", "Btn_ControlsSettings", "settings.configure", ShowDesktopControls);
             BuildSupportSettingsRows(_settingsRowsContent);
             SettingsAction(_settingsRowsContent, "credits.title", "Btn_Attributions", "settings.view", ShowAttributionsPanel);
         }
@@ -301,77 +302,28 @@ namespace Sandplay.Core
         private void ShowQRCodeDialog()
         {
             if (_qrCodeImage == null || _qrCodeImage.sprite == null) return;
-
-            // Full-screen dim backdrop
-            var dialog = new GameObject("QRCodeDialog");
-            dialog.transform.SetParent(_canvasGo.transform, false);
-            var dialogRT = dialog.AddComponent<RectTransform>();
-            dialogRT.anchorMin = Vector2.zero;
-            dialogRT.anchorMax = Vector2.one;
-            dialogRT.offsetMin = Vector2.zero;
-            dialogRT.offsetMax = Vector2.zero;
-
-            var dimBg = dialog.AddComponent<Image>();
-            dimBg.color = new Color(0, 0, 0, 0.85f);
-            Sandplay.UI.DialogBackdrop.Apply(dimBg);
-
-            // Tap backdrop to close
-            var dimBtn = dialog.AddComponent<Button>();
-            dimBtn.targetGraphic = dimBg;
-            var dimColors = dimBtn.colors;
-            dimColors.highlightedColor = dimBg.color;
-            dimColors.pressedColor = dimBg.color;
-            dimBtn.colors = dimColors;
-            dimBtn.onClick.AddListener(() => Destroy(dialog));
-
-            // Large QR image (centered, 250x250)
-            var bigQrGo = new GameObject("BigQR");
-            bigQrGo.transform.SetParent(dialog.transform, false);
-            var bigQrImg = bigQrGo.AddComponent<Image>();
-            bigQrImg.sprite = _qrCodeImage.sprite;
-            bigQrImg.color = Color.white;
-            bigQrImg.preserveAspect = true;
-            var bigQrRT = bigQrGo.GetComponent<RectTransform>();
-            bigQrRT.anchorMin = new Vector2(0.5f, 0.5f);
-            bigQrRT.anchorMax = new Vector2(0.5f, 0.5f);
-            bigQrRT.pivot = new Vector2(0.5f, 0.5f);
-            bigQrRT.anchoredPosition = new Vector2(0, 20);
-            bigQrRT.sizeDelta = new Vector2(250, 250);
-
-            // Room code text below QR
-            var net = NetworkBootstrapper.Instance;
-            string code = net != null ? net.RoomCode : "";
-            var codeLblGo = new GameObject("CodeLabel");
-            codeLblGo.transform.SetParent(dialog.transform, false);
-            var codeLbl = codeLblGo.AddComponent<TextMeshProUGUI>();
-            codeLbl.text = code;
-            codeLbl.font = GetUIFont();
-            codeLbl.fontSize = 28;
-            codeLbl.color = new Color(0.56f, 0.76f, 0.82f, 1f);
-            codeLbl.fontStyle = FontStyles.Bold;
-            codeLbl.alignment = TextAlignmentOptions.Center;
-            var codeLblRT = codeLblGo.GetComponent<RectTransform>();
-            codeLblRT.anchorMin = new Vector2(0.5f, 0.5f);
-            codeLblRT.anchorMax = new Vector2(0.5f, 0.5f);
-            codeLblRT.pivot = new Vector2(0.5f, 1f);
-            codeLblRT.anchoredPosition = new Vector2(0, -110);
-            codeLblRT.sizeDelta = new Vector2(300, 40);
-
-            // Hint text
-            var hintGo = new GameObject("Hint");
-            hintGo.transform.SetParent(dialog.transform, false);
-            var hintTxt = hintGo.AddComponent<TextMeshProUGUI>();
-            hintTxt.text = Localization.Get("qr.tap_close");
-            hintTxt.font = GetUIFont();
-            hintTxt.fontSize = 13;
-            hintTxt.color = new Color(0.6f, 0.6f, 0.6f);
-            hintTxt.alignment = TextAlignmentOptions.Center;
-            var hintRT = hintGo.GetComponent<RectTransform>();
-            hintRT.anchorMin = new Vector2(0.5f, 0.5f);
-            hintRT.anchorMax = new Vector2(0.5f, 0.5f);
-            hintRT.pivot = new Vector2(0.5f, 1f);
-            hintRT.anchoredPosition = new Vector2(0, -150);
-            hintRT.sizeDelta = new Vector2(300, 30);
+            var box = WorkspaceDialog(F("Share room", "分享房间"), 380, 404, false, centerOnPhone: true);
+            RaiseAboveSandboxToolbar(_clientDialog);
+            var qr = ClientRect(box, "BigQR", .5f, .5f, 0, 0);
+            qr.sizeDelta = new Vector2(176, 176);
+            qr.anchoredPosition = new Vector2(0, 35);
+            var image = qr.gameObject.AddComponent<Image>();
+            image.sprite = _qrCodeImage.sprite;
+            image.preserveAspect = true;
+            image.raycastTarget = false;
+            string code = NetworkBootstrapper.Instance?.RoomCode ?? "";
+            var codeButton = WorkspaceAction(box, code, () =>
+            {
+                if (IsValidJoinRoomCode(code)) GUIUtility.systemCopyBuffer = code;
+            });
+            codeButton.name = "CodeLabel";
+            codeButton.GetComponentInChildren<TMP_Text>().fontSizeMax = 23;
+            WorkspaceLayout.Bottom(codeButton.transform, .19f, .81f, 80, 46);
+            var hint = ClientText(box, F("Scan this QR code or enter the room code.", "请对方扫描二维码或输入房间码。"),
+                15, 0, 0, 1, 0, EntryMuted);
+            hint.alignment = TextAlignmentOptions.Center;
+            hint.enableWordWrapping = true;
+            WorkspaceLayout.Bottom(hint.transform, 0, 1, 17, 48, 16, 16);
         }
 
         // ── Network Catalog ────────────────────────────────────────────────────
@@ -526,7 +478,8 @@ namespace Sandplay.Core
                 _networkCatalogItems = hostItems;
                 PopulateCatalogItems(hostItems);
                 if (_catalogStatusText != null)
-                    _catalogStatusText.text = hostItems.Length == 0 ? "No items enabled by the host." : "";
+                    _catalogStatusText.text = hostItems.Length == 0
+                        ? Localization.Text("No items enabled by the host.", "主持人尚未启用任何物件。") : "";
                 _catalogFetching = false;
                 yield break;
             }
@@ -542,13 +495,15 @@ namespace Sandplay.Core
                 Sandplay.Objects.NetworkCatalogRegistry.RetainDependencies(cachedItems);
                 PopulateCatalogItems(cachedPlacementItems);
                 if (_catalogStatusText != null)
-                    _catalogStatusText.text = $"{cachedPlacementItems.Length} cached item(s). Updating…";
+                    _catalogStatusText.text = string.Format(
+                        Localization.Text("{0} cached item(s). Updating…", "已缓存 {0} 件物件，正在更新…"),
+                        cachedPlacementItems.Length);
                 // Models are loaded on demand, not all imported when opening the browser.
             }
             else
             {
                 if (_catalogStatusText != null)
-                    _catalogStatusText.text = "Loading…";
+                    _catalogStatusText.text = Localization.Get("board.loading_catalog");
             }
 
             // A successful API response is authoritative for new placement. The
@@ -567,7 +522,8 @@ namespace Sandplay.Core
                     PopulateCatalogItems(current);
                     NetworkBootstrapper.Instance?.BroadcastCatalogManifest();
                     if (_catalogStatusText != null)
-                        _catalogStatusText.text = current.Length == 0 ? "No items available." : "";
+                        _catalogStatusText.text = current.Length == 0
+                            ? Localization.Text("No items available.", "暂无可用物件。") : "";
                 },
                 err =>
                 {
@@ -578,12 +534,14 @@ namespace Sandplay.Core
                     if (cachedItems.Length > 0)
                     {
                         if (_catalogStatusText != null)
-                        _catalogStatusText.text = $"{_networkCatalogItems?.Length ?? 0} cached item(s) (offline).";
+                            _catalogStatusText.text = string.Format(
+                                Localization.Text("{0} cached item(s) (offline).", "离线模式，已缓存 {0} 件物件。"),
+                                _networkCatalogItems?.Length ?? 0);
                     }
                     else
                     {
                         if (_catalogStatusText != null)
-                            _catalogStatusText.text = $"Failed to load catalog.\n{err}";
+                            _catalogStatusText.text = Localization.Text("Failed to load catalog.", "无法加载物品目录。") + "\n" + err;
                         Debug.LogWarning($"[Catalog] Fetch error: {err}");
                     }
                 });
@@ -702,6 +660,7 @@ namespace Sandplay.Core
             yield return null;
             if (_catalogContentGo == null) yield break;
             if (_catalogSkeleton != null) Destroy(_catalogSkeleton);
+            var shelfLayout = _catalogContentGo.GetComponent<CatalogShelfResponsiveLayout>();
 
             // Clear old entries
             foreach (Transform child in _catalogContentGo.transform)
@@ -800,10 +759,10 @@ namespace Sandplay.Core
                     thumbImg.color = Color.clear;
                     thumbImg.raycastTarget = false;
                     var thumbRT = thumbGo.GetComponent<RectTransform>();
-                    thumbRT.anchorMin = thumbRT.anchorMax = new Vector2(.5f, 1);
-                    thumbRT.pivot = new Vector2(.5f, 1);
-                    thumbRT.anchoredPosition = new Vector2(0, -4);
-                    thumbRT.sizeDelta = Vector2.one * CatalogObjectPreview.ShelfSize;
+                    thumbRT.anchorMin = new Vector2(0, 1);
+                    thumbRT.anchorMax = new Vector2(1, 1);
+                    // Keep wide previews aligned to the label when fitting their aspect ratio.
+                    thumbRT.pivot = new Vector2(.5f, 0);
                     thumbImg.preserveAspect = true;
 
                     // === Download button (compact status action) ===
@@ -885,7 +844,7 @@ namespace Sandplay.Core
                     var lblGo = new GameObject("Label");
                     lblGo.transform.SetParent(row.transform, false);
                     var lbl = lblGo.AddComponent<TextMeshProUGUI>();
-                    lbl.text = item.display_name;
+                    lbl.text = Localization.CatalogObjectName(item.id, item.display_name);
                     lbl.fontSize = 10;
                     lbl.color = Color.white;
                     lbl.alignment = TextAlignmentOptions.Center;
@@ -900,6 +859,7 @@ namespace Sandplay.Core
                     lbl.enableWordWrapping = true;
                     lbl.overflowMode = TextOverflowModes.Ellipsis;
                     lbl.maxVisibleLines = 2;
+                    shelfLayout?.TrackPreview(thumbRT, lbl);
 
                     // Downloaded objects need no status badge or extra click target.
                     void MarkDownloaded()
@@ -1004,7 +964,7 @@ namespace Sandplay.Core
 
             var contentRT = _catalogContentGo.GetComponent<RectTransform>();
             contentRT.sizeDelta = new Vector2(0, Mathf.Abs(itemY) + 8f);
-            _catalogContentGo.GetComponent<CatalogShelfResponsiveLayout>()?.RefreshLayout();
+            shelfLayout?.RefreshLayout();
         }
 
         private void TrackLocalized(TextMeshProUGUI text, string key)
@@ -1015,6 +975,7 @@ namespace Sandplay.Core
         private void RefreshAllLocalizedTexts()
         {
             RefreshCatalogLanguage();
+            UpdateHostingExitButton();
             for (int i = _localizedTexts.Count - 1; i >= 0; i--)
             {
                 if (_localizedTexts[i].text == null)
@@ -1024,6 +985,7 @@ namespace Sandplay.Core
                 }
                 _localizedTexts[i].text.text = Localization.Get(_localizedTexts[i].key);
             }
+            UpdateAgoraControlState();
 
             // Main menu has many untracked texts (title, nav buttons, board list).
             // Destroy and rebuild it so it picks up the new language immediately.
@@ -1036,10 +998,10 @@ namespace Sandplay.Core
                 _mainMenuPanel = null;
                 _secondaryHomeHeader = null;
                 _secondaryHomeHeaderTitle = null;
-                _secondaryHomeHeaderNewBoard = null;
                 _secondaryHomeHeaderBell = null;
                 _secondaryHomeHeaderSettings = null;
                 _secondaryHomeHeaderAccount = null;
+                _settingsSignOut = null;
                 if (wasVisible) { ShowMainMenu(); ShowHomeSection(section); }
             }
             if (_settingsPanel != null)
@@ -1050,57 +1012,93 @@ namespace Sandplay.Core
             }
         }
 
-        private void CreateColorRow(string key, string displayLabel, System.Action<Color> onColorChanged, Color[] presetColors = null)
+        private void CreateColorRow(string key, string displayLabel, System.Action<Color> onColorChanged, Color[] presetColors)
         {
             string labelKey = key == "Sand Color" ? "settings.sand_color" : key == "Box Outer" ? "settings.box_outer" : key == "Box Inner" ? "settings.box_inner" : "settings.floor";
             var row = SettingsRow(_settingsRowsContent, labelKey);
             row.Find("Title").GetComponent<TMP_Text>().text = displayLabel;
-            var options = new List<string>();
-            if (presetColors != null)
-                foreach (var color in presetColors) options.Add("#" + ColorUtility.ToHtmlStringRGB(color));
-            var initial = GetInitialColorForLabel(key);
-            int currentIndex = options.Count;
-            options.Add("#" + ColorUtility.ToHtmlStringRGB(initial));
-            options.Add(Localization.Get("settings.custom_color"));
-            int Selected(Color color)
+            var current = GetInitialColorForLabel(key);
+            int currentIndex = presetColors.Length;
+            var customOption = new TMP_Dropdown.OptionData(Localization.Get("settings.custom_color"));
+            var choices = new string[currentIndex + 2];
+            var dropdown = SettingsDropdown(row, key + "Dropdown", choices, 0, null);
+            var palette = dropdown.gameObject.AddComponent<ColorSwatchSprites>();
+            var sprites = palette.Initialize(presetColors, current);
+            var currentOption = new TMP_Dropdown.OptionData(sprites[currentIndex]);
+            dropdown.options.Clear();
+            for (int i = 0; i < currentIndex; i++)
+                dropdown.options.Add(new TMP_Dropdown.OptionData(sprites[i]));
+            dropdown.options.Add(customOption);
+
+            Image Swatch(Transform parent, string name, float left, float right)
             {
-                if (presetColors != null)
-                    for (int i = 0; i < presetColors.Length; i++)
-                        if (ColorUtility.ToHtmlStringRGB(color) == ColorUtility.ToHtmlStringRGB(presetColors[i])) return i;
-                return currentIndex;
+                var rect = ClientRect(parent, name, 0, 0, 1, 1);
+                rect.offsetMin = new Vector2(left, 9);
+                rect.offsetMax = new Vector2(-right, -9);
+                var image = rect.gameObject.AddComponent<Image>();
+                image.raycastTarget = false;
+                return image;
             }
-            var previewRect = ClientRect(row, "CurrentColor", .55f,.25f,.075f,.50f);
-            var preview = previewRect.gameObject.AddComponent<Image>();
-            preview.color = initial;
-            ApplyHomeRoundedCorners(preview, 9f);
-            var previewOutline = previewRect.gameObject.AddComponent<Outline>();
-            previewOutline.effectColor = HomeCardBorder;
-            previewOutline.effectDistance = new Vector2(1, -1);
-            TMP_Dropdown dropdown = null;
+            dropdown.captionImage = Swatch(dropdown.transform, "SelectedColor", 10, 34);
+            var item = dropdown.itemText.transform.parent;
+            dropdown.itemImage = Swatch(item, "OptionColor", 20, 10);
+            dropdown.itemText.alignment = TextAlignmentOptions.MidlineLeft;
+
+            var outline = dropdown.GetComponent<Outline>() ?? dropdown.gameObject.AddComponent<Outline>();
+            outline.effectColor = HomeIsLight ? HomePrimary : DarkActionStyle.Border;
+            outline.effectDistance = new Vector2(1, -1);
+            var arrow = dropdown.transform.Find("Arrow");
+            foreach (var stroke in arrow.GetComponentsInChildren<Image>(true))
+            {
+                if (stroke.transform == arrow) continue;
+                stroke.color = HomeText;
+                stroke.rectTransform.localScale = Vector3.one * 1.35f;
+            }
+
+            void Refresh(Color color)
+            {
+                current = color;
+                Color32 rgb = new Color(color.r, color.g, color.b, 1);
+                int selected = Array.FindIndex(presetColors, preset =>
+                {
+                    Color32 candidate = new Color(preset.r, preset.g, preset.b, 1);
+                    return candidate.Equals(rgb);
+                });
+                if (selected == -1)
+                {
+                    palette.SetCurrent(color);
+                    if (dropdown.options[currentIndex] != currentOption)
+                        dropdown.options.Insert(currentIndex, currentOption);
+                    selected = currentIndex;
+                }
+                else
+                    dropdown.options.Remove(currentOption);
+                dropdown.SetValueWithoutNotify(selected);
+                dropdown.RefreshShownValue();
+            }
+
             void Apply(Color color)
             {
-                preview.color = color;
+                Refresh(color);
                 onColorChanged(color);
-                if (dropdown != null)
-                {
-                    dropdown.options[currentIndex].text = "#" + ColorUtility.ToHtmlStringRGB(color);
-                    dropdown.SetValueWithoutNotify(Selected(color));
-                    dropdown.captionText.text = "#" + ColorUtility.ToHtmlStringRGB(color);
-                }
             }
-            dropdown = SettingsDropdown(row, key + "Dropdown", options.ToArray(), Selected(initial), value =>
+
+            Refresh(current);
+            dropdown.onValueChanged.AddListener(value =>
             {
-                if (presetColors != null && value < presetColors.Length) Apply(presetColors[value]);
-                else if (value != currentIndex)
+                if (value < currentIndex)
+                    Apply(presetColors[value]);
+                else if (dropdown.options[value] == customOption)
                 {
-                    dropdown.SetValueWithoutNotify(Selected(preview.color));
-                    ShowColorPicker(preview.color, Apply);
+                    Refresh(current);
+                    ShowColorPicker(current, Apply);
                 }
             });
-            dropdown.GetComponent<RectTransform>().anchorMin = new Vector2(.65f,.20f);
-            dropdown.captionText.text = "#" + ColorUtility.ToHtmlStringRGB(initial);
-            previewRect.gameObject.AddComponent<Button>().onClick.AddListener(() => ShowColorPicker(preview.color, Apply));
-            _colorRows[key] = (null, null, null, preview, Apply);
+            _colorRows[key] = (Apply, color =>
+            {
+                if (dropdown.IsExpanded) dropdown.Hide();
+                Refresh(color);
+            });
         }
 
         private Color GetInitialColorForLabel(string label)
@@ -1149,37 +1147,10 @@ namespace Sandplay.Core
 
         private void RestoreDefaultColors()
         {
-            // Sand Color
-            if (_colorRows.ContainsKey("Sand Color"))
-            {
-                var row = _colorRows["Sand Color"];
-                row.preview.color = _defaultSandColor;
-                row.callback(_defaultSandColor);
-            }
-
-            // Box Outer
-            if (_colorRows.ContainsKey("Box Outer"))
-            {
-                var row = _colorRows["Box Outer"];
-                row.preview.color = _defaultWallOuterColor;
-                row.callback(_defaultWallOuterColor);
-            }
-
-            // Box Inner
-            if (_colorRows.ContainsKey("Box Inner"))
-            {
-                var row = _colorRows["Box Inner"];
-                row.preview.color = _defaultWallInnerColor;
-                row.callback(_defaultWallInnerColor);
-            }
-
-            // Floor
-            if (_colorRows.ContainsKey("Floor"))
-            {
-                var row = _colorRows["Floor"];
-                row.preview.color = _defaultFloorColor;
-                row.callback(_defaultFloorColor);
-            }
+            if (_colorRows.TryGetValue("Sand Color", out var sand)) sand.apply(_defaultSandColor);
+            if (_colorRows.TryGetValue("Box Outer", out var outer)) outer.apply(_defaultWallOuterColor);
+            if (_colorRows.TryGetValue("Box Inner", out var inner)) inner.apply(_defaultWallInnerColor);
+            if (_colorRows.TryGetValue("Floor", out var floor)) floor.apply(_defaultFloorColor);
 
             Sandplay.Sand.ObjectImpressions.Enabled = false;
             if (_objectImpressionsDropdown != null) _objectImpressionsDropdown.SetValueWithoutNotify(0);

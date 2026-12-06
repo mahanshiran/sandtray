@@ -64,6 +64,11 @@ namespace Sandplay.Core
         private Thread _reconnectThread;
         public event Action<int> OnReconnectAttempt; // passes attempt number
         public event Action OnReconnectGaveUp;
+        public event Action OnScheduledRoomClosed;
+        public event Action<bool> OnRelayInterrupted;
+        internal string RelayHostedSessionId { get; private set; }
+        internal string RelayScheduledSessionId { get; private set; }
+        private bool _recoverRelayBySession;
         private const int MaxReconnectAttempts = 10;
         private const float ReconnectIntervalSec = 3f;
 
@@ -129,7 +134,6 @@ namespace Sandplay.Core
 
         private void Update()
         {
-            UpdateRelayHeartbeat();
             // Drain queued actions on the main thread
             while (true)
             {
@@ -288,7 +292,8 @@ namespace Sandplay.Core
         // Relay: host creates room
         // ──────────────────────────────────────────────
 
-        public void StartHostRelay(string relayAddress, bool therapistMode = false)
+        public void StartHostRelay(string relayAddress, bool therapistMode = false, string clientCodeAccess = null,
+            string hostedSessionId = null)
         {
             int attempt = ++_relayAttempt;
             try
@@ -308,7 +313,7 @@ namespace Sandplay.Core
                     ? PlayerRole.Psychologist
                     : PlayerRole.Patient;
 
-                var thread = new Thread(() => RelayHostConnect(relayAddress, attempt)) { IsBackground = true };
+                var thread = new Thread(() => RelayHostConnect(relayAddress, attempt, clientCodeAccess, hostedSessionId)) { IsBackground = true };
                 thread.Start();
 
                 Debug.Log($"[Network] Connecting to relay at {relayAddress}:{Port}... (TherapistMode={therapistMode})");
@@ -322,12 +327,12 @@ namespace Sandplay.Core
             }
         }
 
-        private void RelayHostConnect(string relayAddress, int attempt)
+        private void RelayHostConnect(string relayAddress, int attempt, string clientCodeAccess, string hostedSessionId)
         {
             TcpClient socket = null;
             try
             {
-                string ticket = UseAuthenticatedRelay ? FetchRelayTicket(null, attempt) : null;
+                string ticket = UseAuthenticatedRelay ? FetchRelayTicket(null, attempt, clientCodeAccess, hostedSessionId) : null;
                 if (attempt != _relayAttempt) return;
                 socket = new TcpClient();
                 socket.Connect(relayAddress, Port);
@@ -346,11 +351,18 @@ namespace Sandplay.Core
                 NetMsgType type = (NetMsgType)body[0];
                 byte[] payload = new byte[msgLen - 1];
                 Buffer.BlockCopy(body, 1, payload, 0, payload.Length);
+                if (type == NetMsgType.JoinResult)
+                {
+                    NetSerializer.ReadJoinResult(payload, out _, out string reason);
+                    throw new IOException(reason);
+                }
 
                 if (type != NetMsgType.RoomCreated)
                     throw new Exception($"Expected RoomCreated, got {type}");
 
-                string roomCode = NetSerializer.ReadRoomCreated(payload);
+                string roomCode = NetSerializer.ReadRoomCreated(payload, out string confirmedSession);
+                if (hostedSessionId != null && hostedSessionId != confirmedSession)
+                    throw new RelayVersionException(new IOException("The relay did not confirm session recovery."));
 
                 EnqueueMain(() =>
                 {
@@ -389,6 +401,7 @@ namespace Sandplay.Core
         {
             try
             {
+                using var heartbeat = StartRelayHeartbeat(stream);
                 byte[] lenBuf = new byte[4];
                 while (_isOnline && socket.Connected)
                 {
@@ -402,6 +415,12 @@ namespace Sandplay.Core
                     NetMsgType type = (NetMsgType)body[0];
                     byte[] payload = new byte[msgLen - 1];
                     Buffer.BlockCopy(body, 1, payload, 0, payload.Length);
+
+                    if (type == NetMsgType.ScheduledRoomClosed)
+                    {
+                        EnqueueCurrentRelay(socket, () => OnScheduledRoomClosed?.Invoke());
+                        break;
+                    }
 
                     // Mirror to session recorder (background-thread safe).
                     // On the host, we tag relay-forwarded messages as Incoming so a replay
@@ -517,13 +536,14 @@ namespace Sandplay.Core
                     }
                 }
             }
-            catch (Exception) { /* disconnected from relay */ }
+            catch (Exception ex) { Debug.LogWarning($"[Network] Host relay read ended ({ex.GetType().Name}): {ex.Message}"); }
             finally
             {
                 EnqueueCurrentRelay(socket, () =>
                 {
                     if (_isOnline)
                     {
+                        StopRelay();
                         Cleanup();
                         _relayMode = false;
                         OnDisconnected?.Invoke();
@@ -614,7 +634,9 @@ namespace Sandplay.Core
             {
                 int sr = SandMaterialController.SplatResolution;
                 byte[] splatPixels = smc.GetSplatmapRegionBytes(0, 0, sr, sr);
-                var splatPayload = NetSerializer.WriteSplatmapRegion(0, 0, sr, sr, splatPixels);
+                bool supportsCompression = _sessionParticipants.Exists(participant =>
+                    participant.Token == recipientToken && participant.SupportsCompressedPaint);
+                var splatPayload = NetSerializer.WriteSplatmapSnapshot(splatPixels, supportsCompression);
                 SendSnapshotPart(recipientToken, NetMsgType.SplatmapRegion, splatPayload);
             }
             SendSnapshotPart(recipientToken, NetMsgType.SnapshotComplete, BitConverter.GetBytes(snapshotId));
@@ -624,8 +646,17 @@ namespace Sandplay.Core
         // Relay: client joins room
         // ──────────────────────────────────────────────
 
-        public void StartClientRelay(string relayAddress, string roomCode, PlayerRole requestedRole = PlayerRole.Observer)
+        private bool _watchOnly;
+        internal string RelayJoinFailure { get; private set; }
+
+        public void StartClientRelay(string relayAddress, string roomCode, PlayerRole requestedRole = PlayerRole.Observer,
+            bool watchOnly = false, bool recoverBySession = false, string expectedSessionId = null, bool scheduled = false)
         {
+            RelayJoinFailure = null;
+            RelayHostedSessionId = null;
+            RelayScheduledSessionId = null;
+            _recoverRelayBySession = recoverBySession;
+            _watchOnly = watchOnly;
             _snapshotReady = _snapshotApplied = false;
             _editRevision = _editSequence = _snapshotId = 0;
             _pendingEditorRole = PlayerRole.Observer;
@@ -640,13 +671,13 @@ namespace Sandplay.Core
             try
             {
                 _relayMode = true;
-                _requestedRole = requestedRole;
+                _requestedRole = watchOnly ? PlayerRole.Observer : requestedRole;
                 _lastRelayAddress = relayAddress;
                 _lastRoomCode = roomCode;
                 _isOnline = true;
                 _isHost = false;
 
-                var thread = new Thread(() => RelayClientConnect(relayAddress, roomCode, attempt)) { IsBackground = true };
+                var thread = new Thread(() => RelayClientConnect(relayAddress, roomCode, attempt, expectedSessionId, scheduled)) { IsBackground = true };
                 thread.Start();
 
                 Debug.Log($"[Network] Joining room {roomCode} via relay {relayAddress}:{Port}...");
@@ -660,7 +691,7 @@ namespace Sandplay.Core
             }
         }
 
-        private void RelayClientConnect(string relayAddress, string roomCode, int attempt)
+        private void RelayClientConnect(string relayAddress, string roomCode, int attempt, string expectedSessionId = null, bool scheduled = false)
         {
             TcpClient socket = null;
             try
@@ -689,9 +720,13 @@ namespace Sandplay.Core
                 if (type != NetMsgType.JoinResult)
                     throw new Exception($"Expected JoinResult, got {type}");
 
-                NetSerializer.ReadJoinResult(payload, out bool success, out string reason);
+                NetSerializer.ReadJoinResult(payload, out bool success, out string reason,
+                    out string hostedSessionId, out string scheduledSessionId);
                 if (!success)
-                    throw new Exception($"Join failed: {reason}");
+                    throw new IOException(reason);
+                if (expectedSessionId != null && !string.Equals(expectedSessionId,
+                    scheduled ? scheduledSessionId : hostedSessionId, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("The room does not match the session being recovered.");
 
                 EnqueueMain(() =>
                 {
@@ -700,6 +735,9 @@ namespace Sandplay.Core
                     _relayStream = stream;
                     _clientSocket = socket; // so existing code paths work
                     _roomCode = roomCode;
+                    RelayHostedSessionId = hostedSessionId;
+                    RelayScheduledSessionId = scheduledSessionId;
+                    _recoverRelayBySession |= hostedSessionId != null || scheduledSessionId != null;
 
                     _sessionElapsed.Start();
                     OnConnected?.Invoke();
@@ -729,6 +767,8 @@ namespace Sandplay.Core
                 EnqueueMain(() =>
                 {
                     if (attempt != _relayAttempt) return;
+                    string key = RelayJoinFailureKey(ex.Message);
+                    RelayJoinFailure = key == null ? null : Localization.Get(key);
                     _isOnline = false;
                     _relayMode = false;
                     OnDisconnected?.Invoke();
@@ -739,8 +779,10 @@ namespace Sandplay.Core
 
         private void RelayClientReceiveLoop(TcpClient socket, Stream stream)
         {
+            bool hostInterrupted = false;
             try
             {
+                using var heartbeat = StartRelayHeartbeat(stream);
                 byte[] lenBuf = new byte[4];
                 while (_isOnline && socket.Connected)
                 {
@@ -755,8 +797,21 @@ namespace Sandplay.Core
                     byte[] payload = new byte[msgLen - 1];
                     Buffer.BlockCopy(body, 1, payload, 0, payload.Length);
 
+                    if (type == NetMsgType.ScheduledRoomClosed)
+                    {
+                        EnqueueCurrentRelay(socket, () => OnScheduledRoomClosed?.Invoke());
+                        break;
+                    }
+                    if (type == NetMsgType.RoomInterrupted)
+                    {
+                        hostInterrupted = true;
+                        break;
+                    }
+
                     // Mirror to session recorder (background-thread safe)
-                    if (type != NetMsgType.SessionProfiles && type != NetMsgType.HostingLeaseStatus)
+                    bool compressedPaint = type == NetMsgType.SplatmapRegion &&
+                        NetSerializer.IsCompressedSplatmapSnapshot(payload);
+                    if (!compressedPaint && type != NetMsgType.SessionProfiles && type != NetMsgType.HostingLeaseStatus)
                         SessionRecorder.Instance?.Record(SessionRecorder.Direction.Incoming, type, payload);
 
                     EnqueueMain(() =>
@@ -766,7 +821,7 @@ namespace Sandplay.Core
                     });
                 }
             }
-            catch (Exception) { /* disconnected */ }
+            catch (Exception ex) { Debug.LogWarning($"[Network] Client relay read ended ({ex.GetType().Name}): {ex.Message}"); }
             finally
             {
                 EnqueueMain(() =>
@@ -787,7 +842,10 @@ namespace Sandplay.Core
 
                         // Attempt auto-reconnection via relay
                         if (!_removedFromSession && !string.IsNullOrEmpty(addr) && !string.IsNullOrEmpty(code))
-                            StartRelayReconnection(addr, code);
+                        {
+                            if (_recoverRelayBySession) OnRelayInterrupted?.Invoke(hostInterrupted);
+                            else StartRelayReconnection(addr, code);
+                        }
                     }
                 });
             }
@@ -1068,7 +1126,7 @@ namespace Sandplay.Core
                         if (SessionPlayer.IsReplayActive)
                             break;
                         if (_relayMode && !IsRoleAssignmentForThisParticipant(payload)) break;
-                        var role = NetSerializer.ReadRoleAssignment(payload);
+                        var role = _watchOnly ? PlayerRole.Observer : NetSerializer.ReadRoleAssignment(payload);
                         if (GameManager.Instance != null)
                             GameManager.Instance.NetworkRole = role;
                         Debug.Log($"[Network] Role assigned: {role}");
@@ -1202,8 +1260,28 @@ namespace Sandplay.Core
                         // Patient client is authoritative for its own splat paint - ignore echoes.
                         if (GameManager.Instance != null && GameManager.Instance.IsPatient)
                             break;
-                        NetSerializer.ReadSplatmapRegion(payload, out int spx, out int spy,
-                            out int spw, out int sph, out byte[] pixels);
+                        int spx, spy, spw, sph;
+                        byte[] pixels;
+                        try
+                        {
+                            NetSerializer.ReadSplatmapRegion(payload, out spx, out spy, out spw, out sph, out pixels,
+                                allowCompressedSnapshot: IsSynchronizing);
+                        }
+                        catch (Exception error) when (error is IOException || error is InvalidDataException)
+                        {
+                            if (IsSynchronizing)
+                            {
+                                _snapshotObjectFailed = true;
+                                _snapshotFailureReason = "The session paint could not be loaded.";
+                            }
+                            throw;
+                        }
+                        // Keep the replay encoding compatible with clients that predate compressed snapshots.
+                        var recorder = SessionRecorder.Instance;
+                        if (!SessionPlayer.IsReplayActive && recorder != null && recorder.IsRecording &&
+                            NetSerializer.IsCompressedSplatmapSnapshot(payload))
+                            recorder.Record(SessionRecorder.Direction.Incoming, type,
+                                NetSerializer.WriteSplatmapRegion(spx, spy, spw, sph, pixels));
                         Sandplay.Sand.SandSyncManager.SuppressNetworkSync = true;
                         SandMaterialController.Instance?.ApplySplatmapRegion(spx, spy, spw, sph, pixels);
                         Sandplay.Sand.SandSyncManager.SuppressNetworkSync = false;
@@ -1451,7 +1529,7 @@ namespace Sandplay.Core
             try
             {
                 var payload = NetSerializer.WriteRoleRequest(role);
-                if (_relayMode) payload = WriteSessionRole(role, _participantToken, _participantName);
+                if (_relayMode) payload = WriteSessionRole(role, _participantToken, _participantName, true);
                 var packet = NetSerializer.Pack(NetMsgType.RoleRequest, payload);
 
                 if (_relayMode)
@@ -2222,6 +2300,7 @@ namespace Sandplay.Core
 
         private void Cleanup()
         {
+            _watchOnly = false;
             _sessionElapsed.Reset();
             ClearSessionProfiles();
             _snapshotReady = _snapshotApplied = false;

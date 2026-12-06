@@ -67,6 +67,7 @@ namespace Sandplay.Data
         public bool Archived;
         public string SessionName;
         public string ScheduledReviewId;
+        public string[] DeletedScheduledReportIds;
         public string CreatedAt;
         public string ModifiedAt;
         public string TherapistNotes;

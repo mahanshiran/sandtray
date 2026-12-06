@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -8,51 +9,196 @@ namespace Sandplay.Core
 {
     public partial class SceneBootstrapper
     {
-        private void ShowKeyboardShortcutSettings()
+        private static readonly (string Name, (string Action, string Binding)[] Fixed, ShortcutAction[] Editable)[] ControlGroups =
         {
-            var box = ClientDialog(Localization.Get("shortcuts.title"), 850, 720);
+            ("camera", new[] {
+                ("orbit", "controls.mouse2_drag"), ("orbit_horizontal", "A / D"),
+                ("pan", "controls.mouse3_drag"), ("zoom", "controls.wheel"), ("zoom_in_out", "W / S"),
+                ("focus_object", "controls.mouse1_double"), ("view_cube", "controls.mouse1"),
+            }, Array.Empty<ShortcutAction>()),
+            ("objects", new[] {
+                ("select", "controls.mouse1"), ("move", "controls.mouse1_drag"),
+                ("box_select", "controls.mouse1_drag"), ("toggle_selection", "controls.shift_mouse1"),
+                ("add_box", "controls.shift_mouse1_drag"), ("transform_handles", "controls.mouse1_drag"),
+                ("fine_adjust", "Shift"),
+                ("cancel_transform", "Esc"),
+            }, new[] { ShortcutAction.Raise, ShortcutAction.Lower, ShortcutAction.RotateLeft,
+                ShortcutAction.RotateRight, ShortcutAction.Enlarge, ShortcutAction.Shrink }),
+            ("editing", Array.Empty<(string, string)>(), new[] { ShortcutAction.Undo, ShortcutAction.Redo,
+                ShortcutAction.Copy, ShortcutAction.Paste, ShortcutAction.Duplicate, ShortcutAction.Delete }),
+            ("tools", new[] {
+                ("sand_stroke", "controls.mouse1_drag"), ("place_catalog", "controls.mouse1_drag"),
+                ("scale_catalog", "controls.wheel"), ("cancel_catalog", "Esc"),
+            }, Array.Empty<ShortcutAction>()),
+            ("walk", new[] {
+                ("walk_move", "W / A / S / D"), ("walk_look", "controls.mouse_move"),
+                ("walk_jump", "Space"), ("walk_exit", "Esc"),
+            }, Array.Empty<ShortcutAction>()),
+            ("navigation", new[] {
+                ("focus_next", "Tab"), ("focus_previous", "Shift + Tab"),
+                ("focus_direction", "controls.arrow_keys"), ("activate_focused", "Enter / Space"),
+                ("focus_first_last", "Home / End"), ("scroll_page", "Page Up / Page Down"),
+                ("board_search", "controls.primary_f"), ("new_board", "controls.primary_n"),
+                ("close_menu", "Esc"),
+            }, Array.Empty<ShortcutAction>()),
+        };
+
+        private static bool SupportsDesktopControls(RuntimePlatform platform) =>
+            platform == RuntimePlatform.OSXPlayer || platform == RuntimePlatform.WindowsPlayer ||
+            platform == RuntimePlatform.OSXEditor || platform == RuntimePlatform.WindowsEditor;
+
+        private void ShowDesktopControls()
+        {
+            if (!SupportsDesktopControls(Application.platform)) return;
+            var box = WorkspaceDialog(Localization.Get("controls.title"), 910, 700, fullPage: true);
+            RaiseAboveSandboxToolbar(_clientDialog);
             var session = _clientDialog.AddComponent<ShortcutKeyCapture>();
             session.BeginSession();
-            ClientText(box, Localization.Get("shortcuts.hint"), 13, .05f, .765f, .90f, .085f, HomeMuted);
-            var search = ClientInput(box, "", Localization.Get("shortcuts.search"), .05f, .68f, .62f, .065f, 80);
-            var list = ClientScroll(box, "Shortcuts", .05f, .16f, .90f, .49f);
-            var status = ClientText(box, "", 12, .05f, .08f, .90f, .06f, HomeMuted);
-            void Populate(string query)
+            WorkspaceLayout.Top(box.GetComponentInChildren<TMP_Text>().transform, 0, 1, 12, 40, 20, 60);
+            WorkspaceLayout.Top(box.Find("Close"), 1, 1, 10, 44, -56, 10);
+            var legend = ClientText(box, Localization.Get("controls.mouse_legend"), 15, 0, 0, 1, 1, HomeMuted);
+            WorkspaceLayout.Top(legend.transform, 0, 1, 53, 28, 20, 20);
+
+            var search = ClientInput(box, "", Localization.Get("shortcuts.search"), 0, 0, 1, 1, 80);
+            search.name = "ControlSearch";
+            WorkspaceLayout.Top(search.transform, 0, 1, 90, 40, 20, 165);
+            var resetAll = WorkspaceAction(box, Localization.Get("controls.restore"), null);
+            resetAll.name = "RestoreControlDefaults";
+            WorkspaceLayout.Top(resetAll.transform, 1, 1, 90, 40, -155, 20);
+
+            var groups = ClientScroll(box, "ControlGroups", 0, 0, 1, 1);
+            WorkspaceLayout.Body(groups.parent, 0, .25f, 142, 46, 20, 4);
+            groups.GetComponent<VerticalLayoutGroup>().padding = new RectOffset(6, 8, 8, 8);
+            var list = ClientScroll(box, "ControlBindings", 0, 0, 1, 1);
+            WorkspaceLayout.Body(list.parent, .25f, 1, 142, 46, 6, 20);
+            var status = ClientText(box, Localization.Get("controls.edit_hint"), 15, 0, 0, 1, 1, HomeMuted);
+            status.name = "ControlStatus";
+            WorkspaceLayout.Bottom(status.transform, 0, 1, 9, 29, 20, 20);
+            var groupButtons = new Button[ControlGroups.Length];
+            int selectedGroup = 0;
+            for (int index = 0; index < ControlGroups.Length; index++)
             {
-                ClearClientChildren(list);
-                foreach (var action in ShortcutMap.Actions)
+                int group = index;
+                var button = ClientButton(groups, "controls.group." + ControlGroups[index].Name, 0, 0, 1, 0, () =>
                 {
-                    string name = Localization.Get("shortcuts.action." + action);
-                    string binding = KeyboardShortcuts.Label(action);
-                    if (!string.IsNullOrWhiteSpace(query) && (name + " " + binding).IndexOf(query.Trim(), StringComparison.OrdinalIgnoreCase) < 0) continue;
-                    var row = ClientRow(list, action.ToString(), 72);
-                    ClientText(row, name, 15, .025f, .40f, .43f, .48f, HomeText);
-                    ClientText(row, Localization.Get(KeyboardShortcuts.Map.IsCustom(action) ? "shortcuts.custom" : "shortcuts.default"),
-                        11, .025f, .09f, .43f, .28f, HomeMuted);
-                    ClientButton(row, binding, .48f, .17f, .32f, .66f,
-                        () => ShowShortcutRecorder(box, session, action, () => { Populate(search.text); status.text = Localization.Get("shortcuts.saved"); }));
-                    var reset = ClientButton(row, "shortcuts.reset", .82f, .17f, .155f, .66f, () =>
-                    {
-                        if (KeyboardShortcuts.TrySave(action, ShortcutMap.Default(action), out var error))
-                        { Populate(search.text); status.text = Localization.Get("shortcuts.saved"); }
-                        else status.text = ShortcutError(error);
-                    });
-                    reset.interactable = KeyboardShortcuts.Map.IsCustom(action);
-                }
-                if (list.childCount == 0) ClientText(ClientRow(list, "Empty", 60), Localization.Get("shortcuts.empty"), 14, .03f, .1f, .94f, .8f, HomeMuted);
+                    selectedGroup = group;
+                    search.SetTextWithoutNotify("");
+                    Populate("");
+                });
+                button.name = ControlGroups[index].Name;
+                button.gameObject.AddComponent<LayoutElement>().preferredHeight = 42;
+                button.GetComponentInChildren<TMP_Text>().alignment = TextAlignmentOptions.MidlineLeft;
+                groupButtons[index] = button;
             }
-            ClientButton(box, "shortcuts.reset_all", .70f, .68f, .25f, .065f, () =>
+            _clientDialog.GetComponent<KeyboardFocusScope>().Configure(true, CloseClientDialog, () =>
+            {
+                search.Select();
+                search.ActivateInputField();
+            });
+
+            void Populate(string query, bool resetScroll = true)
+            {
+                var scroll = list.parent.GetComponent<ScrollRect>();
+                float position = resetScroll ? 1 : scroll.verticalNormalizedPosition;
+                scroll.StopMovement();
+                ClearClientChildren(list);
+                query = query?.Trim() ?? "";
+                bool searching = query.Length > 0;
+                for (int index = 0; index < ControlGroups.Length; index++)
+                {
+                    var group = ControlGroups[index];
+                    bool selected = !searching && index == selectedGroup;
+                    StyleContentTab(groupButtons[index], selected, vertical: true);
+                    if (!selected && !searching) continue;
+
+                    string groupName = Localization.Get("controls.group." + group.Name);
+                    bool heading = false;
+                    Transform AddRow(string id, string name)
+                    {
+                        if (!heading)
+                        {
+                            AddSettingsSection(list, "controls.group." + group.Name);
+                            heading = true;
+                        }
+                        var row = ClientRow(list, id, 48);
+                        var label = ClientText(row, name, 16, 0, 0, 1, 1, EntryInk);
+                        WorkspaceLayout.Top(label.transform, 0, .57f, 3, 42, 12, 5);
+                        return row;
+                    }
+                    bool Match(string name, string binding) => !searching || (groupName + " " + name + " " + binding)
+                        .IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+
+                    foreach (var (id, keys) in group.Fixed)
+                    {
+                        string name = Localization.Get("controls.action." + id);
+                        string binding = keys == "controls.primary_f" ? KeyboardShortcuts.Label(new ShortcutBinding(KeyCode.F, true)) :
+                            keys == "controls.primary_n" ? KeyboardShortcuts.Label(new ShortcutBinding(KeyCode.N, true)) : Localization.Get(keys);
+                        if (!Match(name, binding)) continue;
+
+                        var row = AddRow(id, name);
+                        var keycap = ClientRect(row, "FixedBinding", 0, 0, 1, 1);
+                        WorkspaceLayout.Top(keycap, .57f, 1, 8, 32, 0, 8);
+                        var face = keycap.gameObject.AddComponent<Image>();
+                        face.color = HomeChromeButton;
+                        face.raycastTarget = false;
+                        ApplyHomeRoundedCorners(face, 7f);
+                        var label = ClientText(keycap, binding, 14, .025f, 0, .95f, 1, HomeText);
+                        label.alignment = TextAlignmentOptions.Center;
+                        label.enableWordWrapping = false;
+                    }
+                    foreach (var action in group.Editable)
+                    {
+                        string name = Localization.Get("shortcuts.action." + action);
+                        bool custom = KeyboardShortcuts.Map.IsCustom(action);
+                        string binding = KeyboardShortcuts.Label(action);
+                        if (action == ShortcutAction.Delete && !custom) binding += " / Backspace";
+                        if (!Match(name, binding)) continue;
+
+                        var row = AddRow(action.ToString(), name);
+                        var change = WorkspaceAction(row, binding, () => ShowShortcutRecorder(box, session, action, Saved));
+                        change.name = "ChangeBinding";
+                        change.GetComponentInChildren<TMP_Text>().color = SettingsValueColor;
+                        WorkspaceLayout.Top(change.transform, .57f, 1, 6, 36, 0, custom ? 74 : 8);
+                        if (!custom) continue;
+                        var restore = WorkspaceAction(row, Localization.Get("shortcuts.reset"), () =>
+                        {
+                            if (KeyboardShortcuts.TrySave(action, ShortcutMap.Default(action), out var error)) Saved();
+                            else status.text = ShortcutError(error);
+                        });
+                        restore.name = "RestoreBinding";
+                        WorkspaceLayout.Top(restore.transform, 1, 1, 6, 36, -69, 8);
+                    }
+                }
+                if (list.childCount == 0)
+                    ClientText(ClientRow(list, "Empty", 60), Localization.Get("controls.empty"), 15, .03f, .1f, .94f, .8f, HomeMuted);
+                resetAll.interactable = ShortcutMap.Actions.Any(KeyboardShortcuts.Map.IsCustom);
+                LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)list);
+                scroll.verticalNormalizedPosition = position;
+            }
+
+            void Saved()
+            {
+                Populate(search.text, resetScroll: false);
+                status.text = Localization.Get("shortcuts.saved");
+            }
+
+            void ConfirmReset()
             {
                 var overlay = ShortcutOverlay(box, out var card, 460, 280);
+                void Close() => DestroyShortcutOverlay(overlay);
+                overlay.AddComponent<KeyboardFocusScope>().Configure(true, Close);
                 ClientText(card, Localization.Get("shortcuts.reset_confirm"), 18, .07f, .43f, .86f, .45f, HomeText);
-                ClientButton(card, "dialog.cancel", .07f, .10f, .40f, .20f, () => DestroyShortcutOverlay(overlay));
-                ClientButton(card, "shortcuts.reset_all", .53f, .10f, .40f, .20f, () =>
+                ClientButton(card, "dialog.cancel", .07f, .10f, .40f, .20f, Close);
+                ClientButton(card, "controls.restore", .53f, .10f, .40f, .20f, () =>
                 {
-                    status.text = Localization.Get(KeyboardShortcuts.ResetAll() ? "shortcuts.saved" : "shortcuts.save_error");
-                    Populate(search.text); DestroyShortcutOverlay(overlay);
+                    Close();
+                    if (KeyboardShortcuts.ResetAll()) Saved();
+                    else status.text = Localization.Get("shortcuts.save_error");
                 }, true);
-            });
-            search.onValueChanged.AddListener(Populate);
+            }
+
+            resetAll.onClick.AddListener(ConfirmReset);
+            search.onValueChanged.AddListener(query => Populate(query));
             Populate("");
         }
 
@@ -81,6 +227,7 @@ namespace Sandplay.Core
         private void ShowShortcutRecorder(Transform parent, ShortcutKeyCapture session, ShortcutAction action, Action saved)
         {
             var overlay = ShortcutOverlay(parent, out var card, 530, 420);
+            overlay.AddComponent<KeyboardFocusScope>().Configure(true);
             var draft = KeyboardShortcuts.Map.Get(action);
             ClientText(card, Localization.Get("shortcuts.action." + action), 22, .07f, .82f, .86f, .11f, HomeText);
             ClientText(card, Localization.Get("shortcuts.press"), 13, .07f, .64f, .86f, .15f, HomeMuted);

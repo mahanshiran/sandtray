@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -12,6 +13,110 @@ namespace Sandplay.Core
     {
         private CultureInfo ClientDateCulture => Localization.Culture;
 
+        private float RenderClientHeader(ClientRecord client, float inset)
+        {
+            bool compact = _compactClientPage;
+            const float actionTop = 12, actionHeight = 40, gap = 6;
+            float right = inset;
+            void PlaceAction(Transform control, float width)
+            {
+                WorkspaceLayout.Top(control, 1, 1, actionTop, actionHeight, -right - width, right);
+                right += width + gap;
+            }
+            if (CanShowChats && _chatsPage != null && HasLinkedChatAccount(client))
+            {
+                var chat = BuildClientChatShortcut(_clientDetail, "MessageClient", () => OpenLinkedClientChat(client), client: client);
+                PlaceAction(chat.transform, 40);
+            }
+            var more = ClientButton(_clientDetail, "", 0, 0, 0, 0, () => ShowClientActions(client));
+            StyleWorkspaceAction(more);
+            AddHomeIconGraphic(more.transform, "more", new Vector2(.24f, .24f), new Vector2(.76f, .76f), EntryInk);
+            PlaceAction(more.transform, 40);
+            var edit = ClientButton(_clientDetail, "clients.edit", 0, 0, 0, 0, () => ShowClientEditor(client));
+            StyleWorkspaceAction(edit);
+            PlaceAction(edit.transform, 76);
+
+            TMP_Text HeaderText(Transform parent, string id, string value, int size, Color color, bool wraps = false)
+            {
+                var text = ClientText(parent, value, size, 0, 0, 1, 1, color);
+                text.name = id;
+                text.enableWordWrapping = wraps;
+                return text;
+            }
+            if (compact)
+            {
+                var back = ClientButton(_clientDetail, "‹", 0, 0, 0, 0, () =>
+                {
+                    _clientProfileOpen = false;
+                    UpdateClientDirectoryVisibility();
+                });
+                StyleWorkspaceAction(back);
+                WorkspaceLayout.Top(back.transform, 0, 0, actionTop, actionHeight, inset, -inset - 40);
+                var pageTitle = HeaderText(_clientDetail, "ClientPageTitle", Localization.Get("clients.title"), 19, EntryInk);
+                pageTitle.fontStyle = FontStyles.Bold;
+                WorkspaceLayout.Top(pageTitle.transform, 0, 1, actionTop, actionHeight, inset + 46, right);
+            }
+
+            float headerTop = compact ? 61 : 14;
+            float avatarSize = compact ? 50 : 56;
+            var avatar = RenderClientRecordAvatar(_clientDetail, client, 0, 0, 0, 0, null, circular: true);
+            WorkspaceLayout.Top(avatar.parent, 0, 0, headerTop, avatarSize, inset, -inset - avatarSize);
+            float left = inset + avatarSize + 12;
+            float top = headerTop;
+            float TextRight() => !compact && top < actionTop + actionHeight ? right : inset;
+            void Line(string id, string value, int font, float height, Color color, bool bold = false)
+            {
+                var text = HeaderText(_clientDetail, id, value, font, color);
+                if (bold) text.fontStyle = FontStyles.Bold;
+                WorkspaceLayout.Top(text.transform, 0, 1, top, height, left, TextRight());
+                top += height;
+            }
+            Line("ClientName", client.Name, compact ? 20 : 24, 30, EntryInk, bold: true);
+            if (!string.IsNullOrWhiteSpace(client.Email)) Line("ClientEmail", client.Email, 13, 21, HomeMuted);
+
+            string accountName = client.Account?.DisplayName;
+            if (string.IsNullOrWhiteSpace(accountName)) accountName = client.Account?.AccountCode;
+            if (!string.IsNullOrWhiteSpace(accountName))
+            {
+                accountName = accountName.Trim();
+                var row = ClientRect(_clientDetail, "LinkedAccount", 0, 0, 1, 1);
+                WorkspaceLayout.Top(row, 0, 1, top, 30, left, TextRight());
+                var label = HeaderText(row, "LinkedAccountLabel", Localization.Get("clients.linked_account", accountName), 13, HomeMuted);
+                label.rectTransform.offsetMax = new Vector2(-52f, 0);
+                var copy = ClientButton(row, F("Copy", "复制"), 1, 0, 0, 1, () => GUIUtility.systemCopyBuffer = accountName);
+                copy.name = "CopyLinkedAccount";
+                ((RectTransform)copy.transform).offsetMin = new Vector2(-48, 0);
+                StyleWorkspaceAction(copy);
+                top += 30;
+            }
+
+            top = Mathf.Max(top, headerTop + avatarSize) + 6;
+            void Paragraph(string id, string value)
+            {
+                if (string.IsNullOrWhiteSpace(value)) return;
+                const float height = 36;
+                var text = HeaderText(_clientDetail, id, value, 14, HomeMuted, wraps: true);
+                text.alignment = TextAlignmentOptions.TopLeft;
+                WorkspaceLayout.Top(text.transform, 0, 1, top, height, inset, inset);
+                top += height;
+            }
+            string dob = string.IsNullOrEmpty(client.DateOfBirth) ? "" : ClientDateLabel(client.DateOfBirth);
+            Paragraph("ClientMetadata", string.Join("  ·  ", new[] { client.Reference, dob, ClientGenderLabel(client.Gender), client.Phone }
+                .Where(value => !string.IsNullOrWhiteSpace(value))));
+            Paragraph("ClientNotes", client.Notes);
+            return top + 4;
+        }
+
+        private string ClientGenderLabel(string gender)
+        {
+            switch (gender)
+            {
+                case "male": return Localization.Get("clients.gender_male");
+                case "female": return Localization.Get("clients.gender_female");
+                default: return "";
+            }
+        }
+
         private string ClientDateLabel(string iso)
         {
             return DateTime.TryParseExact(iso, "yyyy-MM-dd", CultureInfo.InvariantCulture,
@@ -22,8 +127,28 @@ namespace Sandplay.Core
 
         private Transform ClientRecordAvatar(Transform parent, ClientRecord client,
             float x, float y, float w, float h)
+            => RenderClientRecordAvatar(parent, client, x, y, w, h, null, false);
+
+        private static ClientRecord FindAvatarClient(ClientRecord[] records, int userId) =>
+            userId > 0 ? Array.Find(records, client => client?.Account?.UserId == userId && client.Account.Backend == BackendClient.BaseUrl) : null;
+
+        private void SetContactAvatar(Transform avatar, int userId, string url, Graphic placeholder, ClientRecord client)
         {
-            var square = ClientAvatar(parent, client?.Name, client?.PhotoFile, x, y, w, h);
+            avatar.gameObject.AddComponent<AccountAvatar>().SetPerson(userId, url, placeholder,
+                ReadClientAvatarPhoto(client?.PhotoFile), client?.AccountPhotoSuppressed == true);
+        }
+
+        private byte[] ReadClientAvatarPhoto(string photoFile)
+        {
+            if (string.IsNullOrEmpty(photoFile)) return null;
+            try { return ClientStore.ReadPhoto(photoFile); }
+            catch (Exception) { return null; }
+        }
+
+        private Transform RenderClientRecordAvatar(Transform parent, ClientRecord client,
+            float x, float y, float w, float h, string accountAvatarUrl, bool circular)
+        {
+            var square = ClientAvatar(parent, client?.Name, client?.PhotoFile, x, y, w, h, circular);
             var photo = square.GetComponentInChildren<RawImage>();
             var link = client?.Account;
             if (photo.enabled || client?.AccountPhotoSuppressed == true || link == null ||
@@ -31,67 +156,68 @@ namespace Sandplay.Core
                 return square;
             string scope = ProfileImageCache.AccountScope;
             bool Current() => this != null && square != null && photo != null &&
-                square.gameObject.activeInHierarchy && scope == ProfileImageCache.AccountScope;
-            void ShowPerson(FriendPerson person)
+                photo.gameObject.activeInHierarchy && scope == ProfileImageCache.AccountScope;
+            void ShowPhoto(byte[] bytes)
             {
-                if (!Current() || person == null || person.id != link.UserId) return;
-                AccountAvatar.LoadPublicPhoto(person.avatar_url, bytes =>
+                if (!Current() || bytes == null) return;
+                var owner = photo.GetComponent<ClientAvatarTexture>();
+                bool loaded = false;
+                try { loaded = owner.Set(photo, bytes); } catch (Exception) { }
+                photo.enabled = loaded;
+                if (loaded)
                 {
-                    if (!Current() || bytes == null) return;
-                    // Updating the existing view cannot write or replace a therapist's local photo.
-                    var owner = photo.GetComponent<ClientAvatarTexture>();
-                    bool loaded = false;
-                    try { loaded = owner.Set(photo, bytes); } catch (Exception) { }
-                    photo.enabled = loaded;
-                    if (loaded)
-                    {
-                        float aspect = (float)photo.texture.width / photo.texture.height;
-                        photo.uvRect = aspect > 1 ? new Rect((1 - 1 / aspect) / 2, 0, 1 / aspect, 1)
-                            : new Rect(0, (1 - aspect) / 2, 1, aspect);
-                        foreach (var label in square.GetComponentsInChildren<TMP_Text>()) label.gameObject.SetActive(false);
-                    }
-                });
+                    float aspect = (float)photo.texture.width / photo.texture.height;
+                    photo.uvRect = aspect > 1 ? new Rect((1 - 1 / aspect) / 2, 0, 1 / aspect, 1)
+                        : new Rect(0, (1 - aspect) / 2, 1, aspect);
+                    foreach (var label in photo.transform.parent.GetComponentsInChildren<TMP_Text>()) label.gameObject.SetActive(false);
+                }
             }
             var service = FriendsClient.Instance;
             service.EnsureAccount();
             var known = Array.Find(service.State?.people ?? new FriendPerson[0], p => p != null && p.id == link.UserId);
-            if (known != null && !string.IsNullOrEmpty(known.avatar_url)) ShowPerson(known);
-            else if (!string.IsNullOrWhiteSpace(link.AccountCode))
+            string url = string.IsNullOrWhiteSpace(accountAvatarUrl) ? known?.avatar_url : accountAvatarUrl;
+            AccountAvatar.LoadAccountPhoto(link.UserId, url, image =>
             {
+                if (image != null) { ShowPhoto(image); return; }
+                if (!Current() || !string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(link.AccountCode)) return;
                 // Older linked records have no saved photo. Resolve by account identity, never by name.
                 ProfileImageCache.Shared.Get(scope, "client-account-lookup:" + link.UserId + ":" + link.AccountCode,
-                    complete => service.Request<FriendPerson>("search/?code=" + Uri.EscapeDataString(link.AccountCode), null,
-                        person => complete(person != null && person.id == link.UserId
-                            ? System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(person)) : null, 300),
-                        error => complete(null, 30)), bytes =>
+                    complete =>
+                    {
+                        if (!Application.isPlaying) { complete(null, 30); return; }
+                        service.Request<FriendPerson>("search/?code=" + Uri.EscapeDataString(link.AccountCode), null,
+                            person => complete(person != null && person.id == link.UserId
+                                ? System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(person)) : null, 300),
+                            error => complete(null, 30));
+                    }, bytes =>
                     {
                         if (!Current() || bytes == null) return;
-                        ShowPerson(JsonUtility.FromJson<FriendPerson>(System.Text.Encoding.UTF8.GetString(bytes)));
+                        var person = JsonUtility.FromJson<FriendPerson>(System.Text.Encoding.UTF8.GetString(bytes));
+                        if (person?.id == link.UserId) AccountAvatar.LoadPublicPhoto(person.avatar_url, ShowPhoto);
                     });
-            }
+            });
             return square;
         }
 
         private Transform ClientAvatar(Transform parent, string name, string photoFile,
-            float x, float y, float w, float h)
+            float x, float y, float w, float h, bool circular = false)
         {
             var outer = ClientRect(parent, "Avatar", x, y, w, h);
             var square = ClientRect(outer, "Square", 0, 0, 1, 1);
             var aspect = square.gameObject.AddComponent<AspectRatioFitter>();
             aspect.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
             aspect.aspectRatio = 1;
-            byte[] bytes = null;
-            try { bytes = ClientStore.ReadPhoto(photoFile); } catch (Exception) { /* initials fallback */ }
-            SetClientAvatar(square, name, bytes);
+            SetClientAvatar(square, name, ReadClientAvatarPhoto(photoFile), circular);
             return square;
         }
 
-        private void SetClientAvatar(Transform square, string name, byte[] bytes)
+        private void SetClientAvatar(Transform square, string name, byte[] bytes, bool circular = false)
         {
             ClearClientChildren(square);
             var background = ClientRect(square, "Background", 0, 0, 1, 1).gameObject.AddComponent<Image>();
             background.color = HomeAvatarBackground;
-            ApplyHomeRoundedCorners(background, 10f);
+            if (circular) background.sprite = SessionAvatars.Circle();
+            else ApplyHomeRoundedCorners(background, 10f);
             background.gameObject.AddComponent<Mask>().showMaskGraphic = true;
             var raw = ClientRect(background.transform, "Photo", 0, 0, 1, 1).gameObject.AddComponent<RawImage>();
             raw.raycastTarget = false;
@@ -162,13 +288,8 @@ namespace Sandplay.Core
             overlay.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, HomeIsLight ? .42f : .72f);
             Sandplay.UI.DialogBackdrop.Apply(overlay.gameObject.GetComponent<Image>());
             var card = ClientRect(overlay, "Calendar", .5f, .5f, 0, 0);
-            var available = ((RectTransform)parent).rect.size;
-            card.sizeDelta = new Vector2(Mathf.Min(480, available.x - 24), Mathf.Min(550, available.y - 24));
-            card.gameObject.AddComponent<Image>().color = HomeCard;
-            ApplyHomeRoundedCorners(card.GetComponent<Image>(), 14f);
-            var outline = card.gameObject.AddComponent<Outline>();
-            outline.effectColor = HomeCardBorder;
-            outline.effectDistance = new Vector2(1,-1);
+            PlaceWorkspaceDialog(card, 480, 550);
+            StyleWorkspaceCard(card.gameObject.AddComponent<Image>());
             void Close()
             {
                 overlay.gameObject.SetActive(false);
@@ -214,6 +335,7 @@ namespace Sandplay.Core
                     for (int i = 0; i < 7; i++) weekdays[i] = ClientDateCulture.DateTimeFormat.GetShortestDayName((DayOfWeek)((i+1)%7));
                     for (int i = 0; i < 7; i++)
                         ClientText(grid, weekdays[i], 12, i / 7f, .87f, 1 / 7f, .12f, HomeMuted).alignment = TextAlignmentOptions.Center;
+                    var today = DateTime.Today;
                     int offset = ((int)month.DayOfWeek + 6) % 7;
                     for (int day = 1; day <= DateTime.DaysInMonth(month.Year, month.Month); day++)
                     {
@@ -223,6 +345,17 @@ namespace Sandplay.Core
                             .72f - (index / 7) * .142f, 1 / 7f - .012f, .13f,
                             () => { selected = date; Render(); }, selected?.Date == date);
                         button.interactable = date >= minimum && date <= maximum;
+                        if (date == today)
+                        {
+                            var dayNumber = button.GetComponentInChildren<TMP_Text>();
+                            dayNumber.rectTransform.anchorMin = new Vector2(0, .40f);
+                            dayNumber.rectTransform.anchorMax = Vector2.one;
+                            dayNumber.rectTransform.offsetMin = dayNumber.rectTransform.offsetMax = Vector2.zero;
+                            var todayLabel = ClientText(button.transform, F("Today", "今天"), 9,
+                                .04f, .04f, .92f, .36f, dayNumber.color);
+                            todayLabel.alignment = TextAlignmentOptions.Center;
+                            todayLabel.raycastTarget = false;
+                        }
                     }
                 }
                 else

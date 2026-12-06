@@ -62,6 +62,74 @@ namespace Sandplay.Tests
             Assert.AreEqual(Localization.Get("save.load_failed"), method.Invoke(null, new object[] { false, null }));
         }
 
+        [Test] public void NewBoardReportExistsBeforeEditingAndCanBeDeletedIndependently()
+        {
+            manager.AssignClient("Test board", "");
+            var draft = manager.CreateBoardReportDraft("Test board");
+            var immediatelySaved = manager.LoadSessionData("Test board");
+            Assert.That(immediatelySaved.ClientId, Is.Null.Or.Empty);
+            Assert.That(immediatelySaved.Reports[0].ReportId, Is.EqualTo(draft.ReportId));
+            Assert.That(immediatelySaved.Reports[0].ResultText, Is.Empty);
+            Assert.That(immediatelySaved.Reports[0].AuthorUserId, Is.EqualTo(author.UserId));
+            Assert.That(immediatelySaved.Reports[0].Sections, Is.Not.Null);
+
+            manager.UpdateAnalysisReportText("Test board", draft.ReportId, "", "First observation");
+            Assert.That(manager.LoadSessionData("Test board").Reports[0].ResultText, Is.EqualTo("First observation"));
+            manager.DeleteAnalysisReportAsync("Test board", draft.ReportId, () => { }, error => Assert.Fail(error));
+            var boardAfterDeletion = manager.LoadSessionData("Test board");
+            Assert.That(boardAfterDeletion.Reports, Is.Empty);
+            Assert.That(boardAfterDeletion.HeightmapBase64, Is.EqualTo(immediatelySaved.HeightmapBase64));
+        }
+
+        [Test] public void LocalReportFilterShowsOwnBoardReportsInPendingAndDone()
+        {
+            manager.AssignClient("Test board", "");
+            var review = manager.LoadSessionData("Test board");
+            review.ScheduledReviewId = Guid.NewGuid().ToString("D");
+            manager.RestoreScheduledTest("Test review", JsonUtility.ToJson(review));
+            manager.CreateBoardReportDraft("Test review");
+            var draft = manager.CreateBoardReportDraft("Test board");
+            var board = manager.LoadSessionData("Test board");
+            board.Reports.Add(new AnalysisReport { ReportId = "another-author", AuthorUserId = 902 });
+            File.WriteAllText(BoardPath, JsonUtility.ToJson(board));
+            var userType = typeof(BackendClient).GetProperty(nameof(BackendClient.UserType));
+            var originalType = author.UserType;
+            userType.SetValue(author, "psychologist");
+            var canvas = new GameObject("Reports", typeof(RectTransform));
+            try
+            {
+                var scene = canvas.AddComponent<SceneBootstrapper>();
+                typeof(SceneBootstrapper).GetMethod("EnsureReportWorkAccount", Private).Invoke(scene, null);
+                typeof(SceneBootstrapper).GetMethod("BuildTherapistReportsPage", Private).Invoke(scene, new object[] { canvas.transform });
+                var page = canvas.transform.Find("TherapistReportsPage");
+                var content = page.Find("ReportWorkList/Content");
+                void Click(string name) => page.Find(name).GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                void AssertBoardReport()
+                {
+                    Assert.That(content.childCount, Is.EqualTo(1));
+                    Assert.That(content.GetChild(0).name, Is.EqualTo("BoardReport"));
+                    Assert.That(content.GetChild(0).Find("ReportThumbnail"), Is.Not.Null);
+                    Assert.That(content.GetChild(0).GetComponentsInChildren<UnityEngine.UI.Button>(), Has.Length.EqualTo(3));
+                    StringAssert.Contains("Test board", content.GetChild(0).Find("Text").GetComponent<TMPro.TMP_Text>().text);
+                }
+                Click("ReportKindFilters/ReportKindLocal");
+                AssertBoardReport();
+                Click("DoneReportsTab");
+                Assert.That(content.GetChild(0).name, Is.EqualTo("EmptyReports"));
+
+                manager.UpdateAnalysisReportText("Test board", draft.ReportId, "", "First observation");
+                Click("DoneReportsTab");
+                AssertBoardReport();
+                Click("PendingReportsTab");
+                Assert.That(content.GetChild(0).name, Is.EqualTo("EmptyReports"));
+            }
+            finally
+            {
+                userType.SetValue(author, originalType);
+                UnityEngine.Object.DestroyImmediate(canvas);
+            }
+        }
+
         [Test] public void ScheduledReviewGetsItsOwnStableIdentityAndKeepsItWhenRefreshed()
         {
             var snapshot=manager.LoadSessionData("Test board");
@@ -72,7 +140,7 @@ namespace Sandplay.Tests
             var review=manager.LoadSessionData("Test review");
             Assert.IsTrue(Guid.TryParse(review.BoardHistoryId,out _));
             Assert.AreNotEqual(snapshot.BoardHistoryId,review.BoardHistoryId);
-            Assert.IsNull(review.LocalCapacityId);
+            Assert.That(review.LocalCapacityId, Is.Null.Or.Empty);
             Assert.AreEqual("Boards/"+review.BoardHistoryId,AggregateCapacityStore.ReportAggregate(review));
             string identity=review.BoardHistoryId;
             review.LocalCapacityId="review-storage-slot";
@@ -83,6 +151,39 @@ namespace Sandplay.Tests
             Assert.AreEqual(identity,review.BoardHistoryId);
             Assert.AreEqual("review-storage-slot",review.LocalCapacityId);
             Assert.AreEqual("Keep this report",review.Reports.Find(r=>r.ReportId=="local-report").ResultText);
+        }
+
+        [Test] public void DeletedScheduledReportStaysDeletedWhenTheCachedReviewIsRestored()
+        {
+            const string board = "Test review";
+            var snapshot = manager.LoadSessionData("Test board");
+            snapshot.ScheduledReviewId = Guid.NewGuid().ToString("D");
+            snapshot.Reports.Add(new AnalysisReport { ReportId = "deleted", ResultText = "Deleted report" });
+            snapshot.Reports.Add(new AnalysisReport { ReportId = "draft", ResultText = "Independent draft" });
+            var olderCopy = JsonUtility.ToJson(snapshot);
+            manager.RestoreScheduledTest(board, olderCopy);
+            manager.ApplyScheduledReportDeletions(board, new[] { "deleted" });
+            manager.RestoreScheduledTest(board, olderCopy);
+            var review = manager.LoadSessionData(board);
+            Assert.That(review.Reports.ConvertAll(report => report.ReportId), Is.EqualTo(new[] { "draft" }));
+            Assert.That(review.HeightmapBase64, Is.EqualTo(snapshot.HeightmapBase64));
+            var backup = JsonUtility.FromJson<SessionData>(File.ReadAllText(Path.Combine(directory, board + ".json.bak")));
+            Assert.That(backup.Reports.ConvertAll(report => report.ReportId), Is.EqualTo(new[] { "draft" }));
+        }
+
+        [Test] public void CachedScheduledReviewsStayOutOfBoardListsWithoutLosingDrafts()
+        {
+            var snapshot = manager.LoadSessionData("Test board");
+            snapshot.ScheduledReviewId = Guid.NewGuid().ToString("D");
+            snapshot.Reports.Add(new AnalysisReport { ReportId = "draft", ResultText = "Saved draft" });
+            string cachedName = "Test review_" + snapshot.ScheduledReviewId;
+            manager.RestoreScheduledTest(cachedName, JsonUtility.ToJson(snapshot));
+
+            var visible = manager.GetSavedSessions(includeArchived: true).ConvertAll(entry => entry.SessionName);
+            Assert.That(visible, Is.EqualTo(new[] { "Test board" }));
+            var withReviews = manager.GetSavedSessions(includeScheduledReviews: true).ConvertAll(entry => entry.SessionName);
+            Assert.That(withReviews, Does.Contain(cachedName));
+            Assert.That(manager.LoadSessionData(cachedName).Reports[0].ResultText, Is.EqualTo("Saved draft"));
         }
 
         [Test] public void LegacyScheduledReviewIdentityIsRepairedWithoutChangingTheTable()
@@ -208,6 +309,43 @@ namespace Sandplay.Tests
                 manager.SaveNewSession("Disk failure", () => saved = true, error => failure = error);
                 Assert.IsFalse(saved); Assert.IsNotNull(failure); Assert.IsFalse(manager.BoardReady);
                 Assert.IsFalse(File.Exists(Path.Combine(directory, "Disk failure.json")));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                typeof(GameManager).GetProperty("Instance").SetValue(null, prior);
+            }
+        }
+
+        [Test]
+        public void ScheduledReportSavesAndDeletesWithTableCapacityEnforced()
+        {
+            var prior = GameManager.Instance;
+            var go = new GameObject("ReportTestConfig");
+            typeof(GameManager).GetProperty("Instance").SetValue(null, null);
+            try
+            {
+                var game = go.AddComponent<GameManager>();
+                typeof(GameManager).GetProperty("Instance").SetValue(null, game);
+                config.LocalTableCapacityEnforcement = true;
+                game.Initialize(config);
+                Assert.IsTrue(manager.CapacityEnforced);
+
+                const string board = "Test review";
+                var snapshot = manager.LoadSessionData("Test board");
+                snapshot.ScheduledReviewId = Guid.NewGuid().ToString("D");
+                manager.RestoreScheduledTest(board, JsonUtility.ToJson(snapshot));
+
+                var report = new AnalysisReport { Source = "manual", ResultText = "Scheduled report" };
+                bool saved = false;
+                manager.AppendAnalysisReportAsync(board, report, () => saved = true, Assert.Fail);
+                Assert.IsTrue(saved);
+                Assert.AreEqual(report.ResultText, manager.LoadSessionData(board).Reports.Find(r => r.ReportId == report.ReportId)?.ResultText);
+
+                bool deleted = false;
+                manager.DeleteAnalysisReportAsync(board, report.ReportId, () => deleted = true, Assert.Fail);
+                Assert.IsTrue(deleted);
+                Assert.IsFalse(manager.LoadSessionData(board).Reports.Exists(r => r.ReportId == report.ReportId));
             }
             finally
             {
@@ -1040,8 +1178,51 @@ namespace Sandplay.Tests
             typeof(SceneBootstrapper).GetMethod("ReturnToMenu", Private).Invoke(bootstrap, null);
             Assert.IsTrue(manager.AutoSaveActive);
             Assert.AreEqual("Test board", typeof(SceneBootstrapper).GetField("_currentBoardName", Private).GetValue(bootstrap));
-            Assert.IsFalse(ui.transform.Find("LockedDialog/Box/Btn_Upgrade").gameObject.activeSelf);
+            Assert.IsNull(ui.transform.Find("LockedDialog/Box/Btn_Upgrade"));
             Assert.AreEqual(Localization.Get("save.title"), ui.transform.Find("LockedDialog/Box/Title").GetComponent<TMPro.TMP_Text>().text);
+        }
+
+        [Test]
+        public void LiveReviewKeepsTheSavedTrayForThatSession()
+        {
+            var board = manager.LoadSessionData("Test board");
+            board.BoardHistoryId = Guid.NewGuid().ToString("N");
+            board.TherapistNotes = "Private board notes";
+            File.WriteAllText(BoardPath, JsonUtility.ToJson(board));
+            var save = typeof(SessionManager).GetMethod("SaveLiveReview", Private);
+            var load = typeof(SessionManager).GetMethod("LoadLiveReview", Private);
+            var delete = typeof(SessionManager).GetMethod("DeleteLiveReview", Private);
+            var entryType = save.GetParameters()[0].ParameterType;
+            var entry = Activator.CreateInstance(entryType, nonPublic: true);
+            string id = Guid.NewGuid().ToString("D");
+            entryType.GetField("Id").SetValue(entry, id);
+            entryType.GetField("Host").SetValue(entry, true);
+            entryType.GetField("BoardName").SetValue(entry, board.SessionName);
+            entryType.GetField("BoardHistoryId").SetValue(entry, Guid.NewGuid().ToString("N"));
+            Assert.That(save.Invoke(manager, new object[] { entry, null }), Is.Null);
+            entryType.GetField("BoardHistoryId").SetValue(entry, board.BoardHistoryId);
+            Assert.That(save.Invoke(manager, new object[] { entry, DateTimeOffset.UnixEpoch }), Is.Null);
+            Assert.That(save.Invoke(manager, new object[] { entry, null }), Is.Not.Null);
+
+            sand.Heightmap[0] += 2;
+            Assert.That(manager.TrySaveCurrentBoard(), Is.True);
+            var snapshot = (SessionData)load.Invoke(manager, new object[] { id, false });
+            Assert.That(snapshot.HeightmapBase64, Is.EqualTo(board.HeightmapBase64));
+            Assert.That(snapshot.HeightmapBase64, Is.Not.EqualTo(manager.LoadSessionData("Test board").HeightmapBase64));
+            Assert.That(snapshot.TherapistNotes, Is.Null.Or.Empty);
+            Assert.That(snapshot.ClientId, Is.Null.Or.Empty);
+            Assert.That(snapshot.Reports, Is.Empty);
+            Assert.That(load.Invoke(manager, new object[] { id, true }), Is.Null);
+            Assert.That(manager.GetSavedSessions().Count, Is.EqualTo(1));
+
+            manager.PrepareBoard(snapshot.SessionName, null);
+            typeof(SessionManager).GetMethod("ApplyLiveReview", Private).Invoke(manager, new object[] { snapshot });
+            Assert.That(manager.BoardReady, Is.True);
+            Assert.That(manager.AutoSaveActive, Is.False);
+            Assert.That(sand.Heightmap[0], Is.EqualTo(snapshot.DecodeHeightmap()[0]));
+
+            delete.Invoke(manager, new object[] { id, false });
+            Assert.That(load.Invoke(manager, new object[] { id, false }), Is.Null);
         }
 
         [Test]

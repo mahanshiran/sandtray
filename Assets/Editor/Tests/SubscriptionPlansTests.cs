@@ -8,18 +8,19 @@ namespace Sandplay.Tests
     public class SubscriptionPlansTests
     {
         [Test]
-        public void NormalAccountShowsOnlyPlusUsingExistingPersonalProduct()
+        public void NormalAccountShowsFreeThenPlusUsingExistingPersonalProduct()
         {
-            CollectionAssert.AreEqual(new[] { "personal_pro" }, SubscriptionPlans.VisibleCodes("normal"));
+            CollectionAssert.AreEqual(new[] { "free", "personal_pro" }, SubscriptionPlans.VisibleCodes("normal"));
+            Assert.IsNull(SubscriptionPlans.Product("free"));
             Assert.AreEqual("Plus", SubscriptionPlans.DisplayName("personal_pro"));
             Assert.AreEqual("sandtray.personal.pro.monthly", SubscriptionPlans.Product("personal_pro"));
             Assert.AreEqual("personal_basic", SubscriptionPlans.Code("sandtray.personal.basic.monthly"));
         }
 
         [Test]
-        public void TherapistAccountShowsOnlyTherapistPlans()
+        public void TherapistAccountShowsFreeThenTherapistPlans()
         {
-            CollectionAssert.AreEqual(new[] { "therapist_plus", "therapist_pro" },
+            CollectionAssert.AreEqual(new[] { "free", "therapist_plus", "therapist_pro" },
                 SubscriptionPlans.VisibleCodes("psychologist"));
         }
 

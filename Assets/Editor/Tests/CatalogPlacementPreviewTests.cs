@@ -141,7 +141,7 @@ namespace Sandplay.Tests
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
                 typeof(ObjectPlacer).GetField("_sandMesh", privateInstance).SetValue(placer, sand);
                 var resolve = typeof(ObjectPlacer).GetMethod("ResolveFoundationPlacement", privateInstance);
-                var call = new object[] { Vector3.zero, model, sand, true, true, false, null, null };
+                var call = new object[] { Vector3.zero, model, sand, true, true, false, null, null, true };
                 var pos = (Vector3)resolve.Invoke(placer, call);
                 var foundation = (SandFoundation)call[6];
                 Assert.IsNotNull(foundation);
@@ -172,7 +172,7 @@ namespace Sandplay.Tests
                 Assert.That(sand.GetHeight(right.x, right.y), Is.EqualTo(pos.y).Within(.001f));
 
                 var placed = command.PlacedObject;
-                call = new object[] { Vector3.right * 4, placed.gameObject, sand, true, true, false, null, placed };
+                call = new object[] { Vector3.right * 4, placed.gameObject, sand, true, true, false, null, placed, true };
                 var moved = (Vector3)resolve.Invoke(placer, call);
                 var move = new MoveObjectCommand(placed, pos, Quaternion.identity, moved, Quaternion.identity,
                     placer, foundation, (SandFoundation)call[6]);
@@ -231,7 +231,7 @@ namespace Sandplay.Tests
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
                 typeof(ObjectPlacer).GetField("_sandMesh", privateInstance).SetValue(placer, sand);
                 var resolve = typeof(ObjectPlacer).GetMethod("ResolveFoundationPlacement", privateInstance);
-                var call = new object[] { contact, model, sand, true, true, false, null, null };
+                var call = new object[] { contact, model, sand, true, true, false, null, null, true };
                 var pos = (Vector3)resolve.Invoke(placer, call);
                 var foundation = (SandFoundation)call[6];
                 Assert.IsNotNull(foundation);

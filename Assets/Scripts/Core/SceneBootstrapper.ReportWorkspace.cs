@@ -7,6 +7,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 using Sandplay.Data;
+using Sandplay.UI;
 namespace Sandplay.Core
 {
     public partial class SceneBootstrapper
@@ -24,7 +25,7 @@ namespace Sandplay.Core
             input.customCaretColor = true;
             input.caretColor = HomePrimary;
             input.selectionColor = new Color(HomePrimary.r,HomePrimary.g,HomePrimary.b,.30f);
-            var outline = input.gameObject.AddComponent<Outline>();
+            var outline = input.GetComponent<Outline>() ?? input.gameObject.AddComponent<Outline>();
             outline.effectColor = HomeCardBorder;
             outline.effectDistance = new Vector2(1,-1);
         }
@@ -38,12 +39,17 @@ namespace Sandplay.Core
                 image.color = primary ? HomePrimary : HomeChromeButton;
                 var colors = button.colors;
                 colors.normalColor = Color.white;
-                colors.highlightedColor = HomeIsLight ? new Color(.92f,.98f,.97f) : new Color(.82f,.90f,.90f);
+                colors.highlightedColor = new Color(.92f,.98f,.97f);
                 colors.selectedColor = colors.highlightedColor;
                 colors.pressedColor = new Color(.78f,.86f,.86f);
                 colors.disabledColor = new Color(.55f,.58f,.60f,.55f);
                 colors.colorMultiplier = 1;
                 button.colors = colors;
+                if (!HomeIsLight)
+                {
+                    DarkActionStyle.ApplyTint(button);
+                    if (!primary) DarkActionStyle.ApplyBorder(image);
+                }
                 var label = button.GetComponentInChildren<TMP_Text>();
                 if (label != null) label.color = button.interactable ? (primary ? Color.white : HomeText) : HomeMuted;
             }
@@ -67,6 +73,214 @@ namespace Sandplay.Core
 
         private float _testReportDockFraction=Sandplay.UI.ResizableReportDock.DefaultReportFraction;
         private Action<Action> _requestTestReportNavigation;
+        private Action _exitBoardReportReview;
+
+        private AnalysisReport FindBoardReport(string board, string id) => string.IsNullOrWhiteSpace(id) ? null :
+            SessionManager.Instance?.LoadSessionData(board)?.Reports?.Find(report => report != null && !report.Archived && report.ReportId == id);
+
+        private static void MoveUnassignedReportDraft(string board, AnalysisReport newReport)
+        {
+            try
+            {
+                var recovered = RichReportDocument.LoadDraft(board, null);
+                if (recovered == null) return;
+                recovered.ReportId = newReport.ReportId;
+                RichReportDocument.WriteDraft(board, newReport.ReportId, recovered, ReportSharingText.Fingerprint(newReport));
+                RichReportDocument.DeleteDraft(board, null);
+            }
+            catch (Exception error) { Debug.LogWarning("[Reports] Could not move the previous draft: " + error.GetType().Name); }
+        }
+
+        private void AddBoardReportRow(Transform list, string board, AnalysisReport report, TMP_Text status,
+            string label, string subtitle, bool fromReportsPage = false)
+        {
+            var row = ClientRow(list, "BoardReport", 82);
+            StyleWorkspaceCard(row.GetComponent<Image>());
+            AddLocalReportThumbnail(row, report, board);
+            var title = ClientText(row, label, 18, 0, 0, 1, 0, EntryInk);
+            title.fontStyle = FontStyles.Bold;
+            title.enableWordWrapping = false;
+            title.richText = false;
+            var meta = ClientText(row, subtitle, 14, 0, 0, 1, 0, HomeMuted);
+            meta.enableWordWrapping = false;
+            meta.richText = false;
+            AddCompletedReportActions(row, title, meta, () => ShowBoardReportPreview(board, report, fromReportsPage),
+                () => OpenBoardReportForWriting(board, report.ReportId, status, fromReportsPage),
+                () => ConfirmBoardReportDeletion(board, report, fromReportsPage),
+                !string.IsNullOrWhiteSpace(report.ReportId) && SessionManager.CanEditReport(report));
+        }
+
+        private void AddCompletedReportActions(Transform row, TMP_Text title, TMP_Text meta, Action viewReport,
+            Action writeReport, Action deleteReport, bool editable = true)
+        {
+            var view = WorkspaceAction(row, "report.view", viewReport);
+            var write = WorkspaceAction(row, F("Write report", "撰写报告"), writeReport, true);
+            var delete = WorkspaceAction(row, "reports.delete", deleteReport);
+            delete.GetComponent<Image>().color = WorkspaceDanger;
+            delete.GetComponentInChildren<TMP_Text>().color = Color.white;
+            write.interactable = delete.interactable = editable;
+            WorkspaceLayout.Track(row, size =>
+            {
+                bool narrow = size.x < 560;
+                row.GetComponent<LayoutElement>().preferredHeight = narrow ? 126 : 82;
+                WorkspaceLayout.Top(title.transform, 0, 1, 10, 31, 86, narrow ? 12 : size.x * .55f + 12);
+                WorkspaceLayout.Top(meta.transform, 0, 1, 42, 26, 86, narrow ? 12 : size.x * .55f + 12);
+                float left = narrow ? 0 : .45f;
+                float part = (1 - left) / 3;
+                int top = narrow ? 78 : 20;
+                WorkspaceLayout.Top(view.transform, left, left + part, top, 38, 8, 4);
+                WorkspaceLayout.Top(write.transform, left + part, left + part * 2, top, 38, 4, 4);
+                WorkspaceLayout.Top(delete.transform, left + part * 2, 1, top, 38, 4, 8);
+            });
+        }
+
+        private void ReturnToBoardReportList(string board, bool fromReportsPage)
+        {
+            if (fromReportsPage)
+            {
+                CloseClientDialog();
+                RefreshTherapistReportsPage();
+            }
+            else OpenBoardReportList(board);
+        }
+
+        private void OpenBoardReportForWriting(string board, string id, TMP_Text status, bool fromReportsPage = false)
+        {
+            if (!SessionManager.CanEditReport(FindBoardReport(board, id)))
+            {
+                status.text = Localization.Get("report.author_only");
+                return;
+            }
+            int epoch = LocalAccountStorage.Epoch;
+            CloseClientDialog();
+            SetNewBoardHosting(false);
+            _pendingScheduleStartId = null;
+
+            void ReturnToReports()
+            {
+                if (_enterSandboxRoutine != null)
+                {
+                    StopCoroutine(_enterSandboxRoutine);
+                    _enterSandboxRoutine = null;
+                }
+                HideBoardLoadingOverlay();
+                SessionManager.Instance?.PrepareBoard(null, null);
+                _currentBoardName = null;
+                CloseClientDialog();
+                ShowMainMenu();
+                if (epoch == LocalAccountStorage.Epoch && IsHomeMenuActive && !fromReportsPage) OpenBoardReportList(board);
+            }
+
+            EnterAuthorizedSandbox(board, false, 0, 0, null, null, null, null, openBoardReport: () =>
+            {
+                if (epoch == LocalAccountStorage.Epoch && SessionManager.CanEditReport(FindBoardReport(board, id)))
+                    OpenReportWorkspaceRecord(board, false, id);
+                else ReturnToReports();
+            }, exitBoardReview: ReturnToReports);
+        }
+
+        private void ShowBoardReportPreview(string board, AnalysisReport report, bool fromReportsPage)
+        {
+            var session = SessionManager.Instance?.LoadSessionData(board);
+            var fresh = string.IsNullOrWhiteSpace(report.ReportId) ? report :
+                session?.Reports?.Find(item => item != null && !item.Archived && item.ReportId == report.ReportId);
+            if (fresh == null) { ReturnToBoardReportList(board, fromReportsPage); return; }
+            ShowSavedReportPreview(fresh, () => ReturnToBoardReportList(board, fromReportsPage),
+                (area, close, status) => TryShowReportRecipientReview(board, session, fresh, area, null, close, status));
+        }
+
+        private void ShowSavedReportPreview(AnalysisReport report, Action returnToList,
+            Func<Transform, Action, TMP_Text, bool> showRecipients)
+        {
+            var box = WorkspaceDialog(Localization.Get("report.view"), 865, 690, fullPage: true);
+            var dialog = _clientDialog;
+            int epoch = LocalAccountStorage.Epoch;
+            bool Current() => dialog != null && _clientDialog == dialog && epoch == LocalAccountStorage.Epoch;
+            void Back() { if (Current()) returnToList(); }
+            var close = box.Find("Close").GetComponent<Button>();
+            close.onClick.RemoveAllListeners();
+            close.onClick.AddListener(Back);
+            dialog.GetComponent<KeyboardFocusScope>().Configure(true, Back);
+            WorkspaceLayout.Top(box.GetComponentInChildren<TMP_Text>().transform, 0, 1, 12, 45, 18, 64);
+            var area = ClientRect(box, "ReportDocument", 0, 0, 1, 1);
+            var status = ClientText(box, "", 14, 0, 0, 1, 1, HomeMuted);
+            WorkspaceLayout.Bottom(status.transform, 0, 1, 8, 30, 18, 18);
+            WorkspaceLayout.Body(area, 0, 1, 65, 12, 12, 12);
+            if (showRecipients(area, Back, status))
+            {
+                status.gameObject.SetActive(false);
+                return;
+            }
+            WorkspaceLayout.Body(area, 0, 1, 65, 44, 12, 12);
+            area.gameObject.AddComponent<RichReportEditor>().Initialize(area, new RichReportEditor.Document
+            {
+                html = RichReportDocument.PublicHtml(report),
+                readOnly = true,
+                light = HomeIsLight,
+                language = Localization.LanguageCode,
+                templateHeadings = RichReportDocument.LocalizedTemplateHeadings(),
+            }, Current, null, null, error => { if (Current()) status.text = error; });
+        }
+
+        private void LayoutReportWriterActions(RectTransform card, Button reviewPdf, Button send, Button save,
+            bool showSend)
+        {
+            var close = card.Find("Close");
+            WorkspaceLayout.Top(close, 1, 1, 8, 34, -44, 8);
+            float width = card.rect.width;
+            float half = Mathf.Max(0, (width - 66f) * .5f);
+            float secondary = showSend ? Mathf.Max(0, (half - 6f) * .5f) : half;
+            if (reviewPdf != null) WorkspaceLayout.Top(reviewPdf.transform, 0, 0, 8, 34, 8, -8 - secondary);
+            if (send != null)
+            {
+                send.gameObject.SetActive(showSend);
+                WorkspaceLayout.Top(send.transform, 0, 0, 8, 34, 14 + secondary, -8 - half);
+            }
+            if (save != null) WorkspaceLayout.Top(save.transform, 0, 1, 8, 34, 14 + half, 52);
+        }
+
+        private void ConfirmBoardReportDeletion(string board, AnalysisReport report, bool fromReportsPage)
+        {
+            var box = WorkspaceDialog(F("Delete report?", "删除报告？"), 500, 230,
+                fullPage: false, centerOnPhone: true);
+            var dialog = _clientDialog;
+            int epoch = LocalAccountStorage.Epoch;
+            bool Current() => dialog != null && _clientDialog == dialog && epoch == LocalAccountStorage.Epoch;
+            void Back() { if (Current()) ReturnToBoardReportList(board, fromReportsPage); }
+            var close = box.Find("Close").GetComponent<Button>();
+            close.onClick.RemoveAllListeners();
+            close.onClick.AddListener(Back);
+            dialog.GetComponent<KeyboardFocusScope>().Configure(true, Back);
+            WorkspaceLayout.Top(box.GetComponentInChildren<TMP_Text>().transform, 0, 1, 12, 45, 18, 64);
+            var message = ClientText(box, F("This removes the report from this board. The board stays in your workspace.",
+                "此操作会删除该沙盘的报告，沙盘仍保留在工作空间中。"), 16, 0, 0, 1, 1, HomeMuted);
+            WorkspaceLayout.Top(message.transform, 0, 1, 67, 57, 18, 18);
+            var cancel = WorkspaceAction(box, Localization.Get("dialog.cancel"), Back);
+            var delete = WorkspaceAction(box, Localization.Get("reports.delete"), null);
+            delete.GetComponent<Image>().color = WorkspaceDanger;
+            delete.GetComponentInChildren<TMP_Text>().color = Color.white;
+            WorkspaceLayout.Bottom(cancel.transform, 0, .5f, 14, 44, 18, 5);
+            WorkspaceLayout.Bottom(delete.transform, .5f, 1, 14, 44, 5, 18);
+            delete.onClick.AddListener(() =>
+            {
+                if (!Current()) return;
+                var fresh = FindBoardReport(board, report.ReportId);
+                if (!SessionManager.CanEditReport(fresh)) { Back(); return; }
+                delete.interactable = false;
+                SessionManager.Instance.DeleteAnalysisReportAsync(board, fresh.ReportId, () =>
+                {
+                    try { RichReportDocument.DeleteDraft(board, fresh.ReportId); }
+                    catch (Exception error) { Debug.LogWarning("[Reports] Draft recovery cleanup failed: " + error.GetType().Name); }
+                    _localReportWorkCountsKnown = false;
+                    Back();
+                }, error =>
+                {
+                    if (!Current()) return;
+                    delete.interactable = true;
+                    message.text = error;
+                });
+            });
+        }
 
         private Transform CreateDockedReportWorkspace(string title)
         {
@@ -97,6 +311,101 @@ namespace Sandplay.Core
             var camera=FindAnyObjectByType<Sandplay.Camera.SandboxCamera>()?.GetComponent<UnityEngine.Camera>();
             dock.Initialize((RectTransform)_safeArea.transform,card,camera,_testReportDockFraction,1f);
             return card;
+        }
+
+        private (Button Button, Func<bool> Cancel) AddReportTraySnip(ResizableReportDock dock,
+            Func<RichReportEditor> activeEditor, Func<bool> current, Func<bool> canSnip, Action<string> showError)
+        {
+            if (dock.SceneCamera == null) return (null, () => false);
+            Button snip = null;
+            Image snipIcon=null;
+            RectTransform snipSurface=null;
+            void SetSnipActive(bool active)
+            {
+                snipSurface.gameObject.SetActive(active);
+                if(snip==null)return;
+                var label=snip.GetComponentInChildren<TMP_Text>();
+                label.text=Localization.Get(active?"dialog.cancel":"report.snip");
+                if(snipIcon!=null)
+                {
+                    snipIcon.enabled=!active;
+                    label.rectTransform.offsetMin=new Vector2(active?0:27,0);
+                    label.rectTransform.offsetMax=new Vector2(active?0:-8,0);
+                }
+            }
+            bool CancelSnip()
+            {
+                if(snipSurface==null||!snipSurface.gameObject.activeSelf)return false;
+                SetSnipActive(false);
+                return true;
+            }
+            var tray=ClientRect(dock.transform,"ReportTrayControls",0,0,0,1);
+            void FitTrayControls()
+            {
+                CancelSnip();
+                tray.anchorMin=new Vector2(1f-1f/dock.ReportFraction,0);
+            }
+            dock.LayoutChanged+=FitTrayControls;
+            snipSurface=ClientRect(tray,"Snip selection",0,0,1,1);
+            snipSurface.gameObject.AddComponent<Image>().color=new Color(0,0,0,.22f);
+            var outline=ClientRect(snipSurface,"Selection outline",0,0,0,0);
+            outline.pivot=Vector2.zero;
+            var tint=outline.gameObject.AddComponent<Image>();
+            tint.color=new Color(.25f,.8f,.8f,.15f);tint.raycastTarget=false;
+            void AddEdge(string name,float x,float y,float width,float height,Vector2 thickness)
+            {
+                var edge=ClientRect(outline,name,x,y,width,height);
+                edge.sizeDelta=thickness;
+                var image=edge.gameObject.AddComponent<Image>();
+                image.color=Color.white;image.raycastTarget=false;
+            }
+            AddEdge("Top",0,1,1,0,new Vector2(0,2));
+            AddEdge("Bottom",0,0,1,0,new Vector2(0,2));
+            AddEdge("Left",0,0,0,1,new Vector2(2,0));
+            AddEdge("Right",1,0,0,1,new Vector2(2,0));
+            outline.gameObject.SetActive(false);
+            snipSurface.gameObject.AddComponent<Sandplay.UI.ReportTraySnip>().Initialize(
+                outline,dock.SceneCamera,jpeg=>
+                {
+                    CancelSnip();
+                    if(!current()||!canSnip()||!(activeEditor()?.CanInsertTraySnip??false))return;
+                    if(jpeg==null||jpeg.Length==0)
+                    {
+                        showError(Localization.Get("report.snip_failed"));
+                        return;
+                    }
+                    activeEditor().InsertTraySnip(jpeg,Localization.Get("report.snip_alt"));
+                });
+            var hint=ClientRect(snipSurface,"Snip instructions",1,1,0,0);
+            hint.pivot=Vector2.one;hint.anchoredPosition=new Vector2(-12,-58);
+            hint.sizeDelta=new Vector2(258,42);
+            var hintBackground=hint.gameObject.AddComponent<Image>();
+            hintBackground.color=HomeCard;hintBackground.raycastTarget=false;
+            ApplyHomeRoundedCorners(hintBackground,6);
+            ClientText(hint,Localization.Get("report.snip_hint"),
+                13,.05f,0,.9f,1,HomeText).alignment=TextAlignmentOptions.Center;
+            FitTrayControls();
+            snip=ClientButton(tray,"report.snip",1,1,0,0,()=>
+            {
+                if(!current()||!canSnip()||!(activeEditor()?.CanInsertTraySnip??false)||CancelSnip())return;
+                SetSnipActive(true);
+            },true);
+            var snipRect=(RectTransform)snip.transform;
+            snipRect.pivot=Vector2.one;snipRect.anchoredPosition=new Vector2(-12,-12);
+            snipRect.sizeDelta=new Vector2(112,40);
+            var sprite=LoadIconRaw("report-snip");
+            if(sprite!=null)
+            {
+                var iconRect=ClientRect(snipRect,"Snip icon",0,.5f,0,0);
+                iconRect.anchoredPosition=new Vector2(19,0);
+                iconRect.sizeDelta=new Vector2(21,21);
+                snipIcon=iconRect.gameObject.AddComponent<Image>();
+                snipIcon.sprite=sprite;
+                snipIcon.raycastTarget=false;
+                snipIcon.preserveAspect=true;
+            }
+            SetSnipActive(false);
+            return (snip, CancelSnip);
         }
 
         private void OpenReportWorkspaceRecord(string board, bool newReport, string reportId = null)
@@ -139,11 +448,12 @@ namespace Sandplay.Core
             Sandplay.UI.RichReportEditor richEditor=null;
             var editorView=ClientRect(box,"Report content",.02f,.12f,.96f,.65f);
             editorView.gameObject.AddComponent<Image>().color=HomeCard;
-            bool narrow=card.rect.width<850;
             var workspaceTitle=box.GetComponentInChildren<TMP_Text>();
             if(workspaceTitle!=null)workspaceTitle.gameObject.SetActive(false);
             var status=ClientText(box,"",12,0,0,1,1,HomeMuted);status.richText=false;
             Button save=null,export=null,share=null;
+            Button snip=null;
+            Func<bool> CancelSnip = () => false;
             // Fixed-height chrome leaves the rest of the safe area for writing.
             void Place(RectTransform rect,float left,float bottom,float right,float top)
             {
@@ -152,26 +462,14 @@ namespace Sandplay.Core
             }
             void Layout()
             {
-                float w=card.rect.width,h=card.rect.height;
-                narrow=w<850;
+                float w=card.rect.width;
                 float editorTop=50;
                 Place(editorView,8,8,8,editorTop);
-                var closeRect=(RectTransform)box.Find("Close");
-                Place(closeRect,w-44,h-42,8,8);
                 status.gameObject.SetActive(false);
                 richEditor?.SetStatus(status.text);
-                bool canShare=BackendClient.Instance.IsTherapistAccount;
-                // Secondary actions share the left half; Save owns the right half.
-                // Compact top actions replace the title and leave no bottom footer.
-                float half=(w-66f)*.5f;
-                float secondary=canShare?(half-6f)*.5f:half;
-                if(export!=null)Place((RectTransform)export.transform,8,h-42,w-8-secondary,8);
-                if(share!=null)
-                {
-                    share.gameObject.SetActive(canShare);
-                    Place((RectTransform)share.transform,14+secondary,h-42,w-8-half,8);
-                }
-                if(save!=null)Place((RectTransform)save.transform,14+half,h-42,52,8);
+                if(snip!=null)
+                    snip.interactable=confirmation==null&&(richEditor?.CanInsertTraySnip??false);
+                LayoutReportWriterActions(card, export, share, save, BackendClient.Instance.IsTherapistAccount);
                 foreach(var button in new[]{export,share,save})
                     if(button!=null)
                     {
@@ -182,6 +480,7 @@ namespace Sandplay.Core
             void GuardChange(Action next)
             {
                 if(!Current() || confirmation!=null)return;
+                CancelSnip();
                 if(!dirty){next();return;}
                 pending=next;richEditor?.Suspend(true);
                 var overlay=ClientRect(box,"Discard report draft",0,0,1,1);
@@ -191,15 +490,28 @@ namespace Sandplay.Core
                 ClientButton(overlay,"Discard",.52f,.30f,.42f,.10f,()=>{var action=pending;RemoveReportOverlay(confirmation);confirmation=null;pending=null;dirty=false;RichReportDocument.DeleteDraft(board,selected?.ReportId);action?.Invoke();});
             }
             var close=box.Find("Close")?.GetComponent<Button>();
-            if(close!=null){close.onClick.RemoveAllListeners();close.onClick.AddListener(()=>GuardChange(() => { CloseClientDialog(); if (_clientsPage != null && _clientsPage.activeInHierarchy) RefreshClientsPage(); }));}
+            void CloseReport()
+            {
+                if (_exitBoardReportReview != null) { _exitBoardReportReview(); return; }
+                CloseClientDialog();
+                if (_clientsPage != null && _clientsPage.activeInHierarchy) RefreshClientsPage();
+            }
+            if(close!=null){close.onClick.RemoveAllListeners();close.onClick.AddListener(()=>GuardChange(CloseReport));}
             if(docked)
             {
+                var dock=dialog.GetComponent<Sandplay.UI.ResizableReportDock>();
                 _requestTestReportNavigation=next=>GuardChange(()=>{CloseClientDialog();next?.Invoke();});
-                dialog.GetComponent<Sandplay.UI.KeyboardFocusScope>().Configure(false,()=>GuardChange(CloseClientDialog));
-                dialog.GetComponent<Sandplay.UI.ResizableReportDock>().LayoutChanged+=Layout;
+                dialog.GetComponent<Sandplay.UI.KeyboardFocusScope>().Configure(false,()=>
+                {
+                    if(!CancelSnip())GuardChange(CloseReport);
+                });
+                dock.LayoutChanged+=Layout;
+                (snip, CancelSnip) = AddReportTraySnip(dock, () => richEditor, Current,
+                    () => confirmation == null, message => status.text = message);
             }
             void Render(AnalysisReport report,AnalysisReport recoveredDraft=null)
             {
+                CancelSnip();
                 var contentReport=recoveredDraft??report;
                 selected=report;original=report?.ResultText??"";
                 originalFingerprint=report==null?null:ReportSharingText.Fingerprint(report);
@@ -211,8 +523,14 @@ namespace Sandplay.Core
                 draft=contentReport?.Sections;
                 richEditor.Initialize(surface,new Sandplay.UI.RichReportEditor.Document {
                     html=RichReportDocument.PublicHtml(contentReport),privateHtml="",
-                    readOnly=!editable,light=HomeIsLight
-                },Current,()=>dirty=true,value=>
+                    readOnly=!editable,light=HomeIsLight,language=Localization.LanguageCode,
+                    templateHeadings=RichReportDocument.LocalizedTemplateHeadings()
+                },Current,()=>
+                {
+                    dirty = true;
+                    export.interactable = false;
+                    if (share != null) share.interactable = false;
+                },value=>
                 {
                     if(!Current())return;
                     draft=RichReportDocument.Sections(value.html,value.text,"","");
@@ -226,23 +544,36 @@ namespace Sandplay.Core
                     }
                     catch(Exception){status.text=F("Draft backup failed. Keep this report open and save again.","草稿备份失败，请保持报告打开并再次保存。");}
                 },message=>{if(Current()){status.text=message;}});
-                save.interactable=editable;export.interactable=report!=null;
-                if(share!=null)share.interactable=report!=null&&editable;
-                status.text=recoveredDraft!=null?F("Recovered your draft. Save to finish.","已恢复草稿，请保存以完成。"):Localization.Get("report.local_notice");
+                bool savedContent = !string.IsNullOrWhiteSpace(report?.ResultText);
+                save.interactable=editable;export.interactable=savedContent && !dirty;
+                if(share!=null)share.interactable=savedContent && editable && !dirty;
+                status.text=recoveredDraft!=null?F("Recovered your draft. Save to finish.","已恢复草稿，请保存以完成。"):
+                    Localization.Get(!savedContent && BackendClient.Instance.IsTherapistAccount ? "report.save_before_sending" : "report.local_notice");
                 Layout();StyleReportActions(box);
-                if(testReport)save.GetComponentInChildren<TMP_Text>().text=F("Save and complete","保存并完成");
+                UpdateSaveLabel();
+            }
+            void UpdateSaveLabel()
+            {
+                bool pendingTest = testReport && _testReportBoards[board].report_state != "done";
+                save.GetComponentInChildren<TMP_Text>().text = pendingTest
+                    ? F("Save and complete", "保存并完成") : Localization.Get("manual.save");
             }
             string pendingReportId=Guid.NewGuid().ToString("N");
             void SavedReport(AnalysisReport report)
             {
-                dirty=false;RichReportDocument.DeleteDraft(board,selected?.ReportId);RichReportDocument.DeleteDraft(board,null);Render(report);
+                dirty=false;RichReportDocument.DeleteDraft(board,selected?.ReportId);
+                if(newReport)RichReportDocument.DeleteDraft(board,null);
+                Render(report);
                 if(!testReport){status.text=Localization.Get("manual.saved");return;}
                 save.interactable=false;
+                export.interactable=share.interactable=false;
                 status.text=F("Saved on this device. Confirming report completion…","已保存到本机，正在确认报告完成…");
                 CompleteTestReport(board,report,error=>
                 {
                     if(!Current())return;
                     save.interactable=true;
+                    export.interactable=share.interactable=string.IsNullOrEmpty(error);
+                    UpdateSaveLabel();
                     status.text=string.IsNullOrEmpty(error)?F("Report saved to cloud · Done","报告已保存到云端 · 已完成"):
                         F("Saved on this device. Completion is not confirmed; save again to retry.\n","已保存到本机，尚未确认完成；请再次保存以重试。\n")+error;
                 });
@@ -251,6 +582,7 @@ namespace Sandplay.Core
             {
                 if(!Current())return;
                 if(selected!=null && !SessionManager.CanEditReport(selected)){status.text=Localization.Get("report.author_only");return;}
+                CancelSnip();
                 richEditor.Snapshot(value=>SaveDocument(value));
             },true);
             void SaveDocument(Sandplay.UI.RichReportEditor.Document value)
@@ -278,8 +610,26 @@ namespace Sandplay.Core
                 catch(InvalidOperationException){status.text=Localization.Get("reports.edit_stale");}
                 catch(Exception){status.text=Localization.Get("clients.storage_error");}
             }
-            export=ClientButton(box,"report.export",.68f,.015f,.30f,.065f,()=>GuardChange(()=>ExportReportPdf(selected,board,export,(TextMeshProUGUI)status)));
-            share=ClientButton(box,F("Send report","发送报告"),0,0,1,1,()=>GuardChange(()=>SendSavedReportToClient(board,selected,share,status)));
+            export=ClientButton(box,"report.export",.68f,.015f,.30f,.065f,()=>GuardChange(() =>
+                ExportReportPdf(selected, board, export, (TextMeshProUGUI)status, review: ShowInlinePdfReview)));
+            void ShowInlinePdfReview(AnalysisReport report, Action<string, bool, bool> confirmed)
+            {
+                if (!Current() || confirmation != null || dirty) return;
+                var preview = ClientRect(box, "ReportPdfReview", 0, 0, 1, 1);
+                confirmation = preview.gameObject;
+                confirmation.AddComponent<Image>().color = HomeCard;
+                richEditor.Suspend(true);
+                void Close()
+                {
+                    RemoveReportOverlay(confirmation);
+                    confirmation = null;
+                    richEditor.Suspend(false);
+                }
+                confirmation.AddComponent<KeyboardFocusScope>().Configure(true, Close);
+                ClientText(preview, Localization.Get("reports.review_title"), 20, .04f, .87f, .92f, .10f, HomeText);
+                BuildPrivatePdfReview(preview, report, () => Current() && confirmation == preview.gameObject, Close, confirmed);
+            }
+            share=ClientButton(box,"report.send",0,0,1,1,()=>GuardChange(()=>SendSavedReportToClient(board,selected,share,status,richEditor)));
             Layout();
             var initialReports = newReport ? null : manager.LoadSessionData(board)?.Reports;
             var requestedReport = newReport || reportId == null ? null : initialReports?
@@ -299,7 +649,8 @@ namespace Sandplay.Core
                 while(dialog!=null && _clientDialog==dialog)
                 {
                     if(!Current()){Destroy(dialog);if(_clientDialog==dialog)_clientDialog=null;yield break;}
-                    richEditor?.Suspend(confirmation!=null||box.Find("ReportRecipientReview")!=null);
+                    var recipientReview=box.Find("ReportRecipientReview");
+                    richEditor?.Suspend(confirmation!=null||(recipientReview!=null&&recipientReview.gameObject.activeSelf));
                     Layout();
                     yield return new WaitForSeconds(.5f);
                 }

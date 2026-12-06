@@ -44,10 +44,12 @@ namespace Sandplay.Objects
             EventBus.Publish(new ObjectSelectedEvent { PlacedObject = _selectedPlaced });
         }
 
-        public static Bounds ObjectBounds(PlacedObject obj)
+        public static Bounds ObjectBounds(PlacedObject obj) => ModelBounds(obj.gameObject);
+
+        private static Bounds ModelBounds(GameObject model)
         {
-            var renderers = obj.GetComponentsInChildren<Renderer>();
-            if (renderers.Length == 0) return new Bounds(obj.transform.position, Vector3.one * .1f);
+            var renderers = model.GetComponentsInChildren<Renderer>();
+            if (renderers.Length == 0) return new Bounds(model.transform.position, Vector3.one * .1f);
             var bounds = renderers[0].bounds;
             foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
             return bounds;

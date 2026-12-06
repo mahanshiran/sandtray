@@ -17,10 +17,13 @@ internal sealed class RelayTickets : IDisposable
     readonly Func<long> clock;
     const int Capacity = 10000;
     readonly string? storePath;
+    readonly string region;
     readonly FileStream? ownership;
 
-    internal RelayTickets(string secret, Func<long>? clock = null, string? storePath = null)
+    internal RelayTickets(string secret, Func<long>? clock = null, string? storePath = null, string region = "hk")
     {
+        if (region != "hz" && region != "hk") throw new ArgumentException("Unknown relay region.");
+        this.region = region;
         key = Encoding.UTF8.GetBytes(secret);
         if (key.Length < 32) throw new ArgumentException("A dedicated signing key of at least 32 bytes is required.");
         this.clock = clock ?? (() => DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -44,10 +47,13 @@ internal sealed class RelayTickets : IDisposable
     }
 
     internal bool TryConsume(string ticket, string purpose, string? room, out string account,
-        out string? organization)
+        out string? organization, out string? requiredHost, out string? clientCodeAccess, out string? hostedSessionId)
     {
         account = "";
         organization = null;
+        requiredHost = null;
+        clientCodeAccess = null;
+        hostedSessionId = null;
         if (ticket == null || ticket.Length > 4096 || (purpose != "host" && purpose != "join")) return false;
         try
         {
@@ -62,21 +68,30 @@ internal sealed class RelayTickets : IDisposable
             var b = body.RootElement;
             if (!Unique(h) || !Unique(b) || h.GetProperty("alg").GetString() != "HS256" ||
                 h.GetProperty("typ").GetString() != "JWT" || h.TryGetProperty("crit", out _)) return false;
-            if (b.GetProperty("iss").GetString() != "sandtray-api" ||
-                b.GetProperty("aud").GetString() != "sandtray-relay" ||
-                b.GetProperty("purpose").GetString() != purpose) return false;
+            if (b.GetProperty("iss").GetString() != "sandtray-api" || b.GetProperty("purpose").GetString() != purpose) return false;
+            string? audience = b.GetProperty("aud").GetString();
+            bool clientJoin = audience == "sandtray-relay-client-room";
+            if (audience != "sandtray-relay" && (!clientJoin || purpose != "join")) return false;
+            string? issuerRegion = b.TryGetProperty("region", out var claim) ? claim.GetString() : "hk";
+            if (issuerRegion != region) return false;
             long now = clock(), expiry = b.GetProperty("exp").GetInt64();
             long issued = b.GetProperty("iat").GetInt64(), notBefore = b.GetProperty("nbf").GetInt64();
             if (issued > now || notBefore > now || expiry <= now || issued < now - 60 ||
                 expiry > now + 60 || expiry <= issued || expiry - issued > 60) return false;
             string? id = b.GetProperty("sub").GetString(), nonce = b.GetProperty("jti").GetString();
-            if (string.IsNullOrEmpty(id) || id.Length > 20 || !long.TryParse(id, out var numeric) || numeric <= 0 ||
-                numeric.ToString(System.Globalization.CultureInfo.InvariantCulture) != id ||
+            if (!IsAccountId(id) ||
                 string.IsNullOrEmpty(nonce) || nonce.Length < 16 || nonce.Length > 128) return false;
+            if (clientJoin)
+            {
+                requiredHost = b.GetProperty("required_host").GetString();
+                if (!IsAccountId(requiredHost) || requiredHost == id) return false;
+            }
+            else if (b.TryGetProperty("required_host", out _)) return false;
             if (purpose == "join")
             {
                 if (room == null || b.GetProperty("room").GetString() != room) return false;
-                if (b.TryGetProperty("organization", out _)) return false;
+                if (b.TryGetProperty("organization", out _) || b.TryGetProperty("client_code_access", out _) ||
+                    b.TryGetProperty("hosted_session_id", out _)) return false;
             }
             else
             {
@@ -87,6 +102,17 @@ internal sealed class RelayTickets : IDisposable
                     if (!Guid.TryParseExact(value, "D", out var parsed) ||
                         parsed.ToString("D") != value) return false;
                     organization = value;
+                }
+                if (b.TryGetProperty("client_code_access", out var clientCodeClaim))
+                {
+                    clientCodeAccess = clientCodeClaim.GetString();
+                    if (organization != null || (clientCodeAccess != "linked" && !IsAccountId(clientCodeAccess))) return false;
+                }
+                if (b.TryGetProperty("hosted_session_id", out var hostedClaim))
+                {
+                    hostedSessionId = hostedClaim.GetString();
+                    if (organization != null || !Guid.TryParseExact(hostedSessionId, "D", out var idValue) ||
+                        idValue.ToString("D") != hostedSessionId) return false;
                 }
             }
             lock (gate)
@@ -112,7 +138,7 @@ internal sealed class RelayTickets : IDisposable
                 }
                 used.Add(nonce, expiry);
             }
-            account = id;
+            account = id!;
             return true;
         }
         catch (Exception ex) when (ex is JsonException || ex is FormatException ||
@@ -121,7 +147,17 @@ internal sealed class RelayTickets : IDisposable
     }
 
     internal bool TryConsume(string ticket, string purpose, string? room, out string account) =>
-        TryConsume(ticket, purpose, room, out account, out _);
+        TryConsume(ticket, purpose, room, out account, out _, out _, out _, out _);
+
+    internal bool TryConsume(string ticket, string purpose, string? room, out string account,
+        out string? organization, out string? requiredHost, out string? clientCodeAccess) =>
+        TryConsume(ticket, purpose, room, out account, out organization, out requiredHost, out clientCodeAccess, out _);
+
+    internal static bool AllowsRoomJoin(string? requiredHost, string host, string? clientCodeAccess, string client) =>
+        requiredHost == null || (requiredHost == host && (clientCodeAccess == "linked" || clientCodeAccess == client));
+
+    static bool IsAccountId(string? value) => !string.IsNullOrEmpty(value) && value.Length <= 20 &&
+        long.TryParse(value, out var id) && id > 0 && id.ToString(System.Globalization.CultureInfo.InvariantCulture) == value;
 
     public void Dispose() => ownership?.Dispose();
 

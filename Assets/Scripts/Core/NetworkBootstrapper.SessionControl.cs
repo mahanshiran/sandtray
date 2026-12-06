@@ -12,13 +12,13 @@ namespace Sandplay.Core
             public string Token;
             public string Name;
             public bool RequestsEditing;
+            public bool SupportsCompressedPaint;
         }
 
         private string _participantToken = Guid.NewGuid().ToString("N");
         private string _participantName = "Participant";
         private readonly List<SessionParticipant> _sessionParticipants = new List<SessionParticipant>();
         private string _editorToken;
-        private float _nextHeartbeat;
         private bool _removedFromSession;
         private string _hostDisplayName = "Host";
         public string SessionEditorName { get; private set; } = "";
@@ -82,12 +82,25 @@ namespace Sandplay.Core
             }
         }
 
-        private void UpdateRelayHeartbeat()
+        private static System.Threading.Timer StartRelayHeartbeat(Stream stream)
         {
-            if (!_relayMode || !_isOnline || _relayStream == null) return;
-            if (Time.realtimeSinceStartup < _nextHeartbeat) return;
-            _nextHeartbeat = Time.realtimeSinceStartup + 5f;
-            SendToRelay(NetSerializer.Pack(NetMsgType.RelayPing, Array.Empty<byte>()));
+            // The short handshake timeout and Unity's frame rate are independent of
+            // an established call. Keep this timer scoped to its own receive loop.
+            stream.ReadTimeout = 45000;
+            byte[] ping = NetSerializer.Pack(NetMsgType.RelayPing, Array.Empty<byte>());
+            return new System.Threading.Timer(_ =>
+            {
+                // Other outbound traffic already keeps the room alive.
+                if (!System.Threading.Monitor.TryEnter(stream)) return;
+                try
+                {
+                    stream.Write(ping, 0, ping.Length);
+                    stream.Flush();
+                }
+                catch (IOException) { /* The receive loop handles disconnection. */ }
+                catch (ObjectDisposedException) { }
+                finally { System.Threading.Monitor.Exit(stream); }
+            }, null, 5000, 5000);
         }
         public bool EditingPaused { get; private set; }
         public IReadOnlyList<SessionParticipant> SessionParticipants => _sessionParticipants;
@@ -108,7 +121,12 @@ namespace Sandplay.Core
         }
 
         // A routing token, NOT authenticated identity. Relay-side identity is a separate milestone.
+        private const int CompressedPaintCapability = 0x31504C53;
+
         public static byte[] WriteSessionRole(PlayerRole role, string token, string name)
+            => WriteSessionRole(role, token, name, false);
+
+        public static byte[] WriteSessionRole(PlayerRole role, string token, string name, bool supportsCompressedPaint)
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream))
@@ -116,13 +134,19 @@ namespace Sandplay.Core
                 writer.Write((byte)role);
                 writer.Write(token);
                 writer.Write(name ?? "Participant");
+                if (supportsCompressedPaint) writer.Write(CompressedPaintCapability);
                 return stream.ToArray();
             }
         }
 
         public static bool TryReadSessionRole(byte[] payload, out PlayerRole role, out string token, out string name)
+            => TryReadSessionRole(payload, out role, out token, out name, out _);
+
+        public static bool TryReadSessionRole(byte[] payload, out PlayerRole role, out string token, out string name,
+            out bool supportsCompressedPaint)
         {
             role = PlayerRole.Observer; token = null; name = null;
+            supportsCompressedPaint = false;
             if (payload == null || payload.Length < 3 || payload.Length > 1024) return false;
             try
             {
@@ -130,6 +154,8 @@ namespace Sandplay.Core
                 using (var reader = new BinaryReader(stream))
                 {
                     role = (PlayerRole)reader.ReadByte(); token = reader.ReadString(); name = reader.ReadString();
+                    supportsCompressedPaint = stream.Length - stream.Position == sizeof(int) &&
+                        reader.ReadInt32() == CompressedPaintCapability;
                     return Guid.TryParseExact(token, "N", out _) && name.Length <= 100 && Enum.IsDefined(typeof(PlayerRole), role);
                 }
             }
@@ -145,7 +171,7 @@ namespace Sandplay.Core
         private void HandleSessionRoleRequest(byte[] payload)
         {
             if (!_isHost || !_relayMode) return;
-            if (!TryReadSessionRole(payload, out var requested, out var token, out var name))
+            if (!TryReadSessionRole(payload, out var requested, out var token, out var name, out var supportsCompressedPaint))
             {
                 Debug.LogWarning("[Session] Participant needs the updated app for editing approval.");
                 // Legacy clients remain observers. Never broadcast an untargeted editor grant.
@@ -159,6 +185,7 @@ namespace Sandplay.Core
                 _connectedClients = _sessionParticipants.Count;
                 OnClientCountChanged?.Invoke(_connectedClients);
             }
+            participant.SupportsCompressedPaint = supportsCompressedPaint;
             participant.RequestsEditing = requested == PlayerRole.Patient && token != _editorToken;
             // In "Client edits" mode, the first joiner becomes editor on registration.
             // SetSessionEditor sends both the role revision and a fresh snapshot.

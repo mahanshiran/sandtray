@@ -31,6 +31,21 @@ var join = Sign(Claims("unique-nonce-00006", purpose: "join", room: "ABCDEF"));
 Check(!validator.TryConsume(join, "host", null, out _));
 Check(!validator.TryConsume(join, "join", "ZZZZZZ", out _));
 Check(validator.TryConsume(join, "join", "ABCDEF", out _));
+var scopedJoinClaims = Claims("scoped-client-join-001", purpose: "join", room: "ABCDEF")
+    .Replace("\"aud\":\"sandtray-relay\"", "\"aud\":\"sandtray-relay-client-room\"");
+Check(!validator.TryConsume(Sign(scopedJoinClaims), "join", "ABCDEF", out _));
+var scopedJoin = Sign(scopedJoinClaims.TrimEnd('}') + ",\"required_host\":\"21\"}");
+Check(!validator.TryConsume(scopedJoin, "join", "OTHER1", out _));
+Check(validator.TryConsume(scopedJoin, "join", "ABCDEF", out var client, out _, out var requiredHost, out _));
+Check(client == "42" && requiredHost == "21");
+Check(RelayTickets.AllowsRoomJoin(requiredHost, "21", "linked", client));
+Check(RelayTickets.AllowsRoomJoin(requiredHost, "21", "42", client));
+Check(!RelayTickets.AllowsRoomJoin(requiredHost, "21", "43", client));
+Check(!RelayTickets.AllowsRoomJoin(requiredHost, "21", null, client));
+Check(!RelayTickets.AllowsRoomJoin(requiredHost, "22", "linked", client));
+Check(RelayTickets.AllowsRoomJoin(null, "21", null, client));
+var roomHost = Sign(Claims("scoped-host-room-0001").TrimEnd('}') + ",\"client_code_access\":\"linked\"}");
+Check(validator.TryConsume(roomHost, "host", null, out _, out _, out _, out var roomScope) && roomScope == "linked");
 foreach (string malformed in new[] { "", "a.b.c", "...", new string('a', 4097), Sign("{}"), Sign("[]") })
     Check(!validator.TryConsume(malformed, "host", null, out _));
 var raced = Sign(Claims("unique-nonce-00007"));

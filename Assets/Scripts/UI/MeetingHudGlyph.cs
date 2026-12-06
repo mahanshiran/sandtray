@@ -7,7 +7,7 @@ namespace Sandplay.UI
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed class MeetingHudGlyph : MaskableGraphic
     {
-        public enum Kind { Microphone, CameraOff, Monitor, Edit, Gear, AddPerson, VideoOff, Trash, Pause, Camera }
+        public enum Kind { Microphone, CameraOff, Monitor, Edit, Gear, AddPerson, VideoOff, Trash, Pause, Camera, MicrophoneOff }
         public Kind Icon;
 
         protected override void OnPopulateMesh(VertexHelper vh)
@@ -64,6 +64,7 @@ namespace Sandplay.UI
             switch (Icon)
             {
                 case Kind.Microphone:
+                case Kind.MicrophoneOff:
                     // Capsule microphone, curved cradle, and a short stand.
                     void Arc(Vector2 center, float radius, float start, float end)
                     {
@@ -84,6 +85,8 @@ namespace Sandplay.UI
                     Line(c + new Vector2(.23f, .01f) * s, c + new Vector2(.23f, .08f) * s);
                     Line(c + new Vector2(0, -.22f) * s, c + new Vector2(0, -.34f) * s);
                     Line(c + new Vector2(-.14f, -.34f) * s, c + new Vector2(.14f, -.34f) * s);
+                    if (Icon == Kind.MicrophoneOff)
+                        Line(c + new Vector2(-.32f, .34f) * s, c + new Vector2(.32f, -.34f) * s, w * 1.15f);
                     break;
                 case Kind.Camera:
                 case Kind.CameraOff:

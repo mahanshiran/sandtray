@@ -9,13 +9,42 @@ import Image from '@tiptap/extension-image';
 import { TextStyleKit } from '@tiptap/extension-text-style';
 import TextAlign from '@tiptap/extension-text-align';
 import { TableKit } from '@tiptap/extension-table';
-import { cleanHTML, bridgePayload, MAX_IMAGE_BYTES, MAX_DOCUMENT_BYTES } from './document.mjs';
+import { cleanHTML, bridgePayload, MAX_IMAGE_BYTES, MAX_DOCUMENT_BYTES, REPORT_SECTION_ATTRIBUTE } from './document.mjs';
+import { reportContextMenu } from './context-menu.mjs';
 
 function hasContent(editor){let found=false;editor.state.doc.descendants(node=>{if(node.type.name==='image'||node.type.name==='paragraph'&&node.textContent.trim())found=true;});return found;}
 function plain(editor){const text=editor.getText({blockSeparator:'\n\n'});return text.trim()||!editor.getHTML().includes('<img')?text:'[Image]';}
 let active, publicEditor, editing=false, suppressed=false, snapshotTimer, readOnly=false;
+let drawCaret=false, caretFrame=0, caretPosition='';
+const caret=document.createElement('div');
+caret.id='report-caret';caret.hidden=true;caret.setAttribute('aria-hidden','true');
+document.body.appendChild(caret);
+function hideCaret(){
+  caret.hidden=true;caretPosition='';
+  publicEditor?.view.dom.classList.remove('report-caret-visible');
+}
+function updateCaret(){
+  if(!drawCaret||caretFrame)return;
+  caretFrame=requestAnimationFrame(()=>{
+    caretFrame=0;
+    const view=publicEditor?.view;
+    const selection=view?.state.selection;
+    if(readOnly||!editing||!view||document.activeElement!==view.dom||view.composing||!selection.$cursor
+      ||document.body.classList.contains('suspended')){hideCaret();return;}
+    const {left,top,bottom}=view.coordsAtPos(selection.head);
+    if(bottom<=top||bottom<=0||top>=window.innerHeight){hideCaret();return;}
+    const position=`${left}/${top}/${bottom}`;
+    if(position===caretPosition)return;
+    caretPosition=position;
+    caret.style.left=`${left}px`;caret.style.top=`${top}px`;caret.style.height=`${bottom-top}px`;
+    caret.hidden=false;view.dom.classList.add('report-caret-visible');
+    const blink=caret.getAnimations?.()[0];
+    if(blink)blink.currentTime=0;
+  });
+}
 const notice=document.querySelector('#notice');
 const send=value=>{ if(window.Unity?.call)window.Unity.call(encodeURIComponent(JSON.stringify(value))); };
+const contextMenu=reportContextMenu(()=>publicEditor,send,insertImage,notice);
 function snapshot(request='') {
   if(!publicEditor)return;
   bridgePayload({type:'snapshot',request,hasContent:hasContent(publicEditor),html:publicEditor.getHTML(),text:hasContent(publicEditor)?plain(publicEditor):'',
@@ -33,13 +62,35 @@ const DocumentLimits=Extension.create({name:'documentLimits',addProseMirrorPlugi
   }
   return true;
 }})];}});
+const ReportTemplateHeading = Extension.create({
+  name: 'reportTemplateHeading',
+  addGlobalAttributes() {
+    return [{
+      types: ['heading'],
+      attributes: {
+        reportSection: {
+          default: null,
+          parseHTML: node => node.getAttribute(REPORT_SECTION_ATTRIBUTE),
+          renderHTML: ({level, reportSection}) => level === 2 && reportSection ? {[REPORT_SECTION_ATTRIBUTE]: reportSection} : {},
+        },
+      },
+    }];
+  },
+});
 function makeEditor(element){return new Editor({element,
-  extensions:[DocumentLimits,StarterKit.configure({link:false}),Image.configure({allowBase64:true,resize:{enabled:true,directions:['top-left','top-right','bottom-left','bottom-right'],minWidth:48,minHeight:32,alwaysPreserveAspectRatio:true}}),TextStyleKit,TextAlign.configure({types:['heading','paragraph']}),TableKit.configure({table:{resizable:true}})],
+  extensions:[DocumentLimits,ReportTemplateHeading,StarterKit.configure({link:false}),Image.configure({allowBase64:true,resize:{enabled:true,directions:['top-left','top-right','bottom-left','bottom-right'],minWidth:48,minHeight:32,alwaysPreserveAspectRatio:true}}),TextStyleKit,TextAlign.configure({types:['heading','paragraph']}),TableKit.configure({table:{resizable:true}})],
   editorProps:{attributes:{'aria-label':'Report document',spellcheck:'true'},
-    handlePaste(view,event){const images=[...(event.clipboardData?.files||[])].filter(f=>f.type.startsWith('image/'));if(!images.length)return false;event.preventDefault();images.forEach(file=>insertImage(file));return true;},
+    handlePaste(view,event){
+      const clipboard=event.clipboardData;
+      // Keep rich report images in their original format and size when HTML and bitmap are both offered.
+      if(clipboard?.getData('text/html').includes('data:image/'))return false;
+      const images=[...(clipboard?.files||[])].filter(f=>f.type.startsWith('image/'));
+      if(!images.length)return false;
+      event.preventDefault();images.forEach(file=>insertImage(file));return true;
+    },
     handleDrop(view,event){const files=[...(event.dataTransfer?.files||[])].filter(f=>f.type.startsWith('image/'));if(!files.length)return false;event.preventDefault();files.forEach(file=>insertImage(file));return true;},
     transformPastedHTML:html=>cleanHTML(window,html)},
-  onFocus:({editor})=>focus(editor),onUpdate:changed,onSelectionUpdate:refreshToolbar,
+  onFocus:({editor})=>focus(editor),onUpdate:changed,onSelectionUpdate:refreshToolbar,onTransaction:updateCaret,
 });}
 function refreshToolbar(){if(!active)return;for(const button of document.querySelectorAll('[data-mark]')){const checked=active.isActive(button.dataset.mark);button.classList.toggle('selected',checked);button.setAttribute('aria-pressed',String(checked));}}
 function command(fn){if(readOnly)return;try{fn(active.chain().focus()).run();refreshToolbar();}catch(e){notice.textContent=e.message;}}
@@ -83,20 +134,40 @@ document.querySelector('#custom-color').onkeydown=e=>{if(e.key==='Enter'){e.prev
 document.addEventListener('mousedown',e=>{if(!e.target.closest('#color-control')){palette.hidden=true;colorButton.setAttribute('aria-expanded','false');}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){palette.hidden=true;colorButton.setAttribute('aria-expanded','false');}});
 document.querySelector('#align').onchange=e=>command(c=>c.setTextAlign(e.target.value));
-document.querySelector('#image').onclick=()=>document.querySelector('#file').click();
-document.querySelector('#file').onchange=e=>{for(const file of e.target.files)insertImage(file);e.target.value='';};
-document.addEventListener('focusin',()=>{editing=true;send({type:'focus',focused:true});});
+const imageButton=document.querySelector('#image'), imagePicker=document.querySelector('#file');
+imageButton.onclick=()=>imagePicker.click();
+imagePicker.onchange=e=>{for(const file of e.target.files)insertImage(file);e.target.value='';};
+document.addEventListener('focusin',()=>{editing=true;send({type:'focus',focused:true});updateCaret();});
 document.addEventListener('focusout',()=>setTimeout(()=>{if(!document.hasFocus()){editing=false;send({type:'focus',focused:false});}},0));
-window.addEventListener('blur',()=>{editing=false;send({type:'focus',focused:false});});
+document.addEventListener('focusout',updateCaret);
+document.addEventListener('selectionchange',updateCaret);
+document.addEventListener('scroll',updateCaret,true);
+document.addEventListener('compositionstart',hideCaret);
+document.addEventListener('compositionend',updateCaret);
+window.addEventListener('resize',updateCaret);
+window.addEventListener('blur',()=>{editing=false;hideCaret();send({type:'focus',focused:false});});
 window.SandtrayReport={
- load(value){closeFormattingMenu();palette.hidden=true;colorSelection=null;suppressed=true;publicEditor?.destroy();publicEditor=makeEditor(document.querySelector('#public'));active=publicEditor;
-   publicEditor.commands.setContent(cleanHTML(window,value.html),{emitUpdate:false});
+ load(value){hideCaret();drawCaret=!!value.drawCaret;closeFormattingMenu();palette.hidden=true;colorSelection=null;suppressed=true;publicEditor?.destroy();const paper=document.querySelector('#public');paper.lang=value.language||'en';publicEditor=makeEditor(paper);active=publicEditor;
+   publicEditor.commands.setContent(cleanHTML(window,value.html,value.templateHeadings),{emitUpdate:false});
    readOnly=!!value.readOnly;publicEditor.setEditable(!readOnly);
+   contextMenu.configure(paper.lang,value.nativeClipboard);
+   imagePicker.disabled=imageButton.hidden=readOnly||!!value.hideImagePicker;
    document.body.classList.toggle('readonly',readOnly);document.body.classList.toggle('light',!!value.light);
-   suppressed=false;send({type:'ready'});snapshot();},
+   setDocumentZoom(value.zoom || 100);suppressed=false;send({type:'ready'});snapshot();},
  status(value){document.querySelector('#save-status').textContent=value.text||'';},
- snapshot, suspend(value){document.body.classList.toggle('suspended',value);if(value){closeFormattingMenu();document.activeElement?.blur();send({type:'focus',focused:false});}},
- blur(){document.activeElement?.blur();send({type:'focus',focused:false});},
+ contextMenuAt(x,y){
+   closeFormattingMenu();palette.hidden=true;colorButton.setAttribute('aria-expanded','false');
+   if(!contextMenu.open(x,y,document.elementFromPoint(x,y)))contextMenu.close();
+ },
+ insertTraySnip({src, alt}){
+   if(readOnly||!publicEditor||document.body.classList.contains('suspended'))return;
+   if(!/^data:image\/jpeg;base64,[a-z0-9+/]+={0,2}$/i.test(src)||src.length>22+Math.ceil(MAX_IMAGE_BYTES/3)*4)return;
+   const previous=publicEditor.state.doc;
+   publicEditor.chain().insertContentAt(publicEditor.state.selection.to, {type:'image',attrs:{src,alt}}).scrollIntoView().run();
+   if(!previous.eq(publicEditor.state.doc))notice.textContent='';
+ },
+ snapshot, suspend(value){document.body.classList.toggle('suspended',value);if(value){closeFormattingMenu();this.blur();}},
+ blur(){contextMenu.close();document.activeElement?.blur();hideCaret();send({type:'focus',focused:false});},
 };
 
 // View-only scaling stays outside the ProseMirror document and bridge payload.
@@ -108,6 +179,7 @@ function fitDocumentWidth(){
   const available=viewport.clientWidth-parseFloat(styles.paddingLeft)-parseFloat(styles.paddingRight);
   if(available>0&&paper.offsetWidth>0)
     paper.style.zoom=String(available/paper.offsetWidth*documentZoom/100);
+  updateCaret();
 }
 function setDocumentZoom(value){
   documentZoom=Math.max(50,Math.min(100,value));

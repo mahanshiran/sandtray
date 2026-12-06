@@ -37,6 +37,7 @@ namespace Sandplay.Editor
             project.SetBuildProperty(target, "SKIP_INSTALL", "NO");
             project.SetBuildProperty(target, "INSTALL_PATH", "$(LOCAL_APPS_DIR)");
             AddNestedSigning(project, target, output);
+            AddDesktopChatPlugin(project, target, output);
             project.WriteToFile(projectPath);
             RemovePrematurePluginSigning(projectPath);
             var entitlements = new PlistDocument();
@@ -55,6 +56,22 @@ namespace Sandplay.Editor
                 project.AddShellScriptBuildPhase(target, "Sign Agora Nested Frameworks", "/bin/bash",
                     "/bin/bash \"$PROJECT_DIR/SignAgoraNested.sh\"");
             project.SetBuildProperty(target, "ENABLE_USER_SCRIPT_SANDBOXING", "NO");
+        }
+
+        private static void AddDesktopChatPlugin(PBXProject project, string target, string output)
+        {
+            File.Copy(Path.Combine(Application.dataPath, "Editor", "Native~", "SandtrayChatNotifications.m"),
+                Path.Combine(output, "SandtrayChatNotifications.m"), true);
+            const string phase = "Build Sandtray Chat Notifications";
+            if (project.WriteToString().Contains(phase)) return;
+            project.AddShellScriptBuildPhase(target, phase, "/bin/sh",
+                "set -eu\n" +
+                "plugins=\"$TARGET_BUILD_DIR/$PLUGINS_FOLDER_PATH\"\n" +
+                "mkdir -p \"$plugins\"\n" +
+                "library=\"$plugins/libSandtrayDesktopChat.dylib\"\n" +
+                "xcrun --sdk macosx clang -dynamiclib -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -fobjc-arc " +
+                "-framework AppKit -framework UserNotifications -o \"$library\" \"$PROJECT_DIR/SandtrayChatNotifications.m\"\n" +
+                "codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$library\"\n");
         }
 
         private static void RemovePrematurePluginSigning(string projectPath)

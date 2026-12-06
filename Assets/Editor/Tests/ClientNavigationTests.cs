@@ -19,7 +19,7 @@ namespace Sandplay.Tests
             typeof(BackendClient).GetProperty("UserType").SetValue(client, type);
             typeof(BackendClient).GetProperty("AccessToken").SetValue(client, loggedIn ? "test-only-not-sent" : "");
         }
-        private void Refresh() => typeof(SceneBootstrapper).GetMethod("RefreshAccountTypeSettings", Flags).Invoke(bootstrap, null);
+        private void Refresh() => typeof(SceneBootstrapper).GetMethod("RefreshAccountSettings", Flags).Invoke(bootstrap, null);
         [SetUp]
         public void SetUp()
         {
@@ -43,34 +43,88 @@ namespace Sandplay.Tests
             typeof(BackendClient).GetProperty("UserType").SetValue(client, oldType);
             Object.DestroyImmediate(root);
         }
-        [TestCase("normal", false, true)]
-        [TestCase("psychologist", false, true)]
-        [TestCase("normal", true, false)]
-        [TestCase("psychologist", true, false)]
-        [TestCase("client", false, false)]
-        [TestCase("admin", false, false)]
-        public void AccountTypePromptOnlyAppliesToUnfinishedPublicAccounts(string type, bool selected, bool expected)
-        {
-            bool previous = client.AccountTypeSelected;
-            try
-            {
-                SetAccount(type);
-                typeof(BackendClient).GetProperty("AccountTypeSelected").SetValue(client, selected);
-                Assert.AreEqual(expected, client.NeedsAccountTypeSelection);
-            }
-            finally { typeof(BackendClient).GetProperty("AccountTypeSelected").SetValue(client, previous); }
-        }
-
         [Test]
-        public void ClientAccountOnlyShowsSchedulesAndCanOpenSettings()
+        public void ClientAccountShowsHomeSchedulesAndReportsAndCanOpenSettings()
         {
+            var reportsNav = new GameObject("reports", typeof(RectTransform));
+            reportsNav.transform.SetParent(root.transform);
+            nav["reports"] = reportsNav;
             SetAccount("client"); Refresh();
-            foreach (var entry in nav)
-                Assert.AreEqual(entry.Key == "schedules", entry.Value.activeSelf, entry.Key);
+            foreach (var key in new[] { "home", "boards", "clients", "organization", "schedules", "reports", "multiplayer" })
+                Assert.AreEqual(key == "home" || key == "schedules" || key == "reports", nav[key].activeSelf, key);
             typeof(SceneBootstrapper).GetMethod("ShowHomeSection", Flags).Invoke(bootstrap, new object[] { "settings" });
             Assert.AreEqual("settings", typeof(SceneBootstrapper).GetField("_activeHomeNav", Flags).GetValue(bootstrap));
             typeof(SceneBootstrapper).GetMethod("ShowHomeSection", Flags).Invoke(bootstrap, new object[] { "boards" });
-            Assert.AreEqual("schedules", typeof(SceneBootstrapper).GetField("_activeHomeNav", Flags).GetValue(bootstrap));
+            Assert.AreEqual("home", typeof(SceneBootstrapper).GetField("_activeHomeNav", Flags).GetValue(bootstrap));
+        }
+
+        [Test]
+        public void ClientReportsOpenInTheMainContentArea()
+        {
+            SetAccount("client");
+            var transport = typeof(FriendsClient).GetField("TestTransport", Flags);
+            var service = FriendsClient.Instance;
+            var originalTransport = transport.GetValue(service);
+            transport.SetValue(service, (System.Action<string,object,System.Action<string>,System.Action<string>>)
+                ((path, body, success, failure) => success(path.StartsWith("reports/received/")
+                    ? "{\"items\":[{\"table_name\":\"Shared test report\"}]}" : "{}")));
+            try
+            {
+                typeof(SceneBootstrapper).GetMethod("BuildReportsPage", Flags).Invoke(bootstrap, null);
+                typeof(SceneBootstrapper).GetMethod("OpenReceivedReports", Flags).Invoke(bootstrap, null);
+                Refresh();
+                Assert.That(typeof(SceneBootstrapper).GetField("_activeHomeNav", Flags).GetValue(bootstrap), Is.EqualTo("reports"));
+                Assert.That(root.transform.Find("ClientDialog"), Is.Null);
+                var reports = root.transform.Find("ReportsPage/ReceivedReportsPage");
+                Assert.That(reports.gameObject.activeInHierarchy, Is.True);
+                var row = reports.Find("ReceivedReports/Content/SharedReport");
+                Assert.That(row, Is.Not.Null);
+                var thumbnail = System.Array.Find(row.GetComponentsInChildren<RectTransform>(true), item => item.name == "ReportThumbnail");
+                Assert.That(thumbnail, Is.Not.Null);
+                Assert.That(thumbnail.offsetMin.x, Is.GreaterThanOrEqualTo(0));
+                Assert.That(thumbnail.rect.size, Is.EqualTo(Vector2.one * 64));
+                Assert.That(thumbnail.Find("Icon").gameObject.activeSelf, Is.True);
+                typeof(SceneBootstrapper).GetMethod("ShowHomeSection", Flags).Invoke(bootstrap, new object[] { "schedules" });
+                Assert.That(reports.gameObject.activeInHierarchy, Is.False);
+            }
+            finally { transport.SetValue(service, originalTransport); }
+        }
+
+        [Test]
+        public void ChatBadgeChangesOnTheSchedulePage()
+        {
+            SetAccount("client");
+            typeof(SceneBootstrapper).GetField("_activeHomeNav", Flags).SetValue(bootstrap, "schedules");
+            var chat = new GameObject("ChatNav", typeof(RectTransform));
+            chat.transform.SetParent(root.transform, false);
+            var service = FriendsClient.Instance;
+            var transport = typeof(FriendsClient).GetField("TestTransport", Flags);
+            var originalTransport = transport.GetValue(service);
+            try
+            {
+                int unread = 1;
+                transport.SetValue(service, (System.Action<string, object, System.Action<string>, System.Action<string>>)
+                    ((path, _, success, failure) => success(path == "heartbeat/" ? "{\"ok\":true}" :
+                        JsonUtility.ToJson(new FriendsState
+                        {
+                            me = new FriendPerson { id = client.UserId },
+                            people = new[] { new FriendPerson { id = 15, code = "therapist", user_type = "psychologist",
+                                state = "accepted", unread = unread } }
+                        }))));
+                typeof(SceneBootstrapper).GetMethod("WireChatNavBadge", Flags).Invoke(bootstrap, new object[] { chat.transform, null });
+                var badge = chat.GetComponentInChildren<TMPro.TMP_Text>(true);
+                service.Refresh();
+                Assert.That(badge.text, Is.EqualTo("1"));
+                Assert.That(badge.transform.parent.gameObject.activeSelf, Is.True);
+                unread = 2;
+                service.Refresh();
+                Assert.That(badge.text, Is.EqualTo("2"));
+                unread = 0;
+                service.Refresh();
+                Assert.That(badge.transform.parent.gameObject.activeSelf, Is.False);
+                Assert.That(typeof(SceneBootstrapper).GetField("_activeHomeNav", Flags).GetValue(bootstrap), Is.EqualTo("schedules"));
+            }
+            finally { transport.SetValue(service, originalTransport); }
         }
 
         [Test]
@@ -164,8 +218,14 @@ namespace Sandplay.Tests
             root.GetComponent<RectTransform>().sizeDelta = new Vector2(width, height);
             var profile = new Sandplay.Data.ClientRecord { Name = "Test client", Email = "test@example.com" };
             typeof(SceneBootstrapper).GetMethod("ShowAuthorizedClientEditor", Flags)
-                .Invoke(bootstrap, new object[] { profile });
+                .Invoke(bootstrap, new object[] { profile, null, true });
             var card = root.transform.Find("ClientDialog/Card");
+            var viewport = (RectTransform)card.Find("ProfileForm");
+            var heading = card.GetComponentInChildren<TMPro.TMP_Text>();
+            Assert.That(heading.text, Is.EqualTo(Localization.Get("clients.profile")));
+            Assert.That(viewport.anchorMax.y, Is.EqualTo(1));
+            Assert.That(viewport.offsetMax.y, Is.EqualTo(width < height ? -62f : -56f).Within(.01f));
+            Assert.That(viewport.offsetMax.y, Is.LessThan(heading.rectTransform.offsetMin.y));
             var fields = card.Find("ProfileForm/Content/ReportResultReceiver/ReceiverFields");
             var submit = card.Find("clients.save").GetComponent<UnityEngine.UI.Button>();
             var footer = card.Find("ProfileError").GetComponent<TMPro.TMP_Text>();
@@ -178,7 +238,6 @@ namespace Sandplay.Tests
             foreach (string key in errors)
                 Assert.AreEqual(Localization.Get(key), fields.Find(key).GetComponent<TMPro.TMP_Text>().text);
             Assert.AreEqual(Localization.Get(errors[0]), footer.text);
-            var viewport = (RectTransform)card.Find("ProfileForm");
             var firstError = RectTransformUtility.CalculateRelativeRectTransformBounds(viewport, fields.Find(errors[0]));
             Assert.That(firstError.min.y, Is.GreaterThanOrEqualTo(viewport.rect.yMin - 1f));
             Assert.That(firstError.max.y, Is.LessThanOrEqualTo(viewport.rect.yMax + 1f));
@@ -214,7 +273,7 @@ namespace Sandplay.Tests
                 ReportReceiver = new Sandplay.Data.ClientReportReceiver { ClientSelf = true }
             };
             typeof(SceneBootstrapper).GetMethod("ShowAuthorizedClientEditor", Flags)
-                .Invoke(bootstrap, new object[] { profile });
+                .Invoke(bootstrap, new object[] { profile, null, true });
             var card = root.transform.Find("ClientDialog/Card");
             var submit = card.Find("clients.save").GetComponent<UnityEngine.UI.Button>();
             var spinner = submit.transform.Find("Spinner").gameObject;

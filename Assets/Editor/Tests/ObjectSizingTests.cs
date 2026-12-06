@@ -142,8 +142,10 @@ namespace Sandplay.Tests
                 ghost=(GameObject)typeof(CatalogDragHandler).GetField("_ghost",Private).GetValue(drag);
                 Assert.IsNotNull(ghost);
                 Assert.AreEqual(.6f*size,ghost.transform.localScale.x,.0001f);
-                typeof(CatalogDragHandler).GetMethod("PlaceAtPosition",Private).Invoke(drag,new object[]{Vector3.zero});
-                var placer=UnityEngine.Object.FindAnyObjectByType<ObjectPlacer>();var placed=placer.PlacedObjects.Single();
+                var placer=UnityEngine.Object.FindAnyObjectByType<ObjectPlacer>();
+                typeof(CatalogDragHandler).GetMethod("PlaceAtPosition",Private)
+                    .Invoke(drag, new object[] { placer, Vector3.zero, ghost.transform.rotation, drag.PlacementScale, null });
+                var placed=placer.PlacedObjects.Single();
                 Assert.AreEqual(ghost.transform.localScale,placed.transform.localScale);
                 Assert.AreEqual(size,placed.Serialize().Scale,.0001f);
                 var duplicate=placer.DuplicateObject(placed,Vector3.forward,false);
@@ -217,8 +219,9 @@ namespace Sandplay.Tests
                 Assert.That(Vector3.Angle(ghost.transform.forward, facing), Is.LessThan(.05f));
                 Assert.That(Vector3.Angle(ghost.transform.up, Vector3.up), Is.LessThan(.05f));
 
-                typeof(CatalogDragHandler).GetMethod("PlaceAtPosition", Private).Invoke(drag, new object[] { ghost.transform.position });
                 var placer = UnityEngine.Object.FindAnyObjectByType<ObjectPlacer>();
+                typeof(CatalogDragHandler).GetMethod("PlaceAtPosition", Private).Invoke(drag,
+                    new object[] { placer, ghost.transform.position, ghost.transform.rotation, drag.PlacementScale, null });
                 var placed = placer.PlacedObjects.Single();
                 Assert.AreEqual(ghost.transform.position, placed.transform.position);
                 Assert.That(Quaternion.Angle(placed.transform.rotation, ghost.transform.rotation), Is.LessThan(.05f));

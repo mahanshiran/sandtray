@@ -129,6 +129,8 @@ namespace Sandplay.Core
             SearchIcon(_organizationClientsRefreshButton.transform,Sandplay.UI.RecordSearchGlyph.Kind.Refresh,HomeText);
             _organizationClientsRefreshButton.onClick.AddListener(ForceRefreshOrganizationClients);
             _organizationTherapistClientList=ClientScroll(panel,"OrganizationClientList",.01f,.025f,.275f,.79f);
+            UseMobileList(_organizationTherapistClientList, ForceRefreshOrganizationClients,
+                layout: mobile => _organizationClientsRefreshButton.gameObject.SetActive(!mobile));
             _organizationTherapistClientDetail=ClientRect(panel,"ClientDetailPane",.305f,.025f,.685f,.86f);
             var detailImage=_organizationTherapistClientDetail.gameObject.AddComponent<Image>();detailImage.color=HomeCard;ApplyHomeRoundedCorners(detailImage,12f);
             var detailOutline=_organizationTherapistClientDetail.gameObject.AddComponent<Outline>();detailOutline.effectColor=HomeCardBorder;detailOutline.effectDistance=new Vector2(1,-1);

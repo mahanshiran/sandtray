@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 
@@ -24,11 +25,13 @@ namespace Sandplay.Data
     public static class PersonalClientSync
     {
         public enum Decision { Equal, Upload, Download, Conflict }
+        private static readonly JsonSerializerSettings RecordJsonSettings = new JsonSerializerSettings { DateParseHandling = DateParseHandling.None };
+
         public static bool Same(PersonalClientSyncItem a, PersonalClientSyncItem b)
         {
             bool absentA = a == null || a.deleted, absentB = b == null || b.deleted;
             if (absentA || absentB) return absentA == absentB;
-            return a.photo_base64 == b.photo_base64 && JToken.DeepEquals(JToken.Parse(a.record_json), JToken.Parse(b.record_json));
+            return a.photo_base64 == b.photo_base64 && JToken.DeepEquals(SyncRecord(a.record_json), SyncRecord(b.record_json));
         }
         public static Decision Decide(PersonalClientSyncItem baseline, PersonalClientSyncItem local, PersonalClientSyncItem remote)
         {
@@ -45,9 +48,50 @@ namespace Sandplay.Data
             byte[] photo = store.ReadPhoto(record.PhotoFile);
             if (!string.IsNullOrEmpty(record.PhotoFile) && photo == null)
                 throw new IOException("A client photo is missing. Restore or remove the photo before syncing.");
-            return new PersonalClientSyncItem { id = record.Id, record_json = JsonUtility.ToJson(record),
+            return new PersonalClientSyncItem { id = record.Id, record_json = SyncRecord(JsonUtility.ToJson(record)).ToString(Formatting.None),
                 photo_base64 = photo == null ? "" : Convert.ToBase64String(photo) };
         }
+
+        private static JToken SyncRecord(string json)
+        {
+            var record = JsonConvert.DeserializeObject<JToken>(json, RecordJsonSettings);
+            if (!(record is JObject profile)) return record;
+            var gender = profile["Gender"];
+            if (gender?.Type == JTokenType.Null || (gender?.Type == JTokenType.String && (string)gender == ""))
+                profile.Remove("Gender");
+            if (profile["ReportReceiver"] is JObject receiver)
+            {
+                // Older profiles omitted the flag. Only a client explicitly added as a second recipient changes the record.
+                var includeClient = receiver["IncludeClient"];
+                if (includeClient?.Type == JTokenType.Boolean && !(bool)includeClient)
+                    receiver.Remove("IncludeClient");
+
+                // Unity serializes a null inline receiver as a default-valued object.
+                bool IsDefaultField(JProperty field)
+                {
+                    switch (field.Name)
+                    {
+                        case "ClientSelf":
+                            return field.Value.Type == JTokenType.Boolean && !(bool)field.Value;
+                        case "Name":
+                        case "Email":
+                        case "Phone":
+                        case "Relationship":
+                            return field.Value.Type == JTokenType.Null ||
+                                   (field.Value.Type == JTokenType.String && (string)field.Value == "");
+                        default:
+                            return false;
+                    }
+                }
+                if (receiver.Properties().All(IsDefaultField)) profile.Remove("ReportReceiver");
+            }
+            else if (profile["ReportReceiver"]?.Type == JTokenType.Null)
+            {
+                profile.Remove("ReportReceiver");
+            }
+            return profile;
+        }
+
         public static PersonalClientSyncState ReadState(string path)
         {
             PersonalClientSyncState Read(string file)

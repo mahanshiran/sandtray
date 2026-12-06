@@ -23,6 +23,24 @@ namespace Sandplay.Tests
                 var pixels=sprite.texture.GetPixels32();
                 Assert.Greater(pixels.Count(p=>p.a>0),100,"Object must be visible.");
                 Assert.Greater(pixels.Count(p=>p.a==0),1000,"Background must stay transparent.");
+                int width = sprite.texture.width;
+                var visible = Enumerable.Range(0, pixels.Length).Where(i => pixels[i].a > 0).ToArray();
+                Assert.AreEqual(visible.Min(i => i % width), sprite.rect.xMin);
+                Assert.AreEqual(visible.Max(i => i % width) + 1, sprite.rect.xMax);
+                Assert.AreEqual(visible.Min() / width, sprite.rect.yMin);
+                Assert.AreEqual(visible.Max() / width + 1, sprite.rect.yMax);
+                var cached = CatalogObjectPreview.LoadCached(item);
+                Assert.IsNotNull(cached);
+                try
+                {
+                    Assert.AreEqual(sprite.rect, cached.rect);
+                    Assert.IsFalse(cached.texture.isReadable);
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(cached.texture);
+                    UnityEngine.Object.DestroyImmediate(cached);
+                }
                 Assert.IsTrue(item.LoadedPrefab.GetComponentsInChildren<MeshFilter>(true).All(f=>f.sharedMesh!=null));
             }
             finally { UnityEngine.Object.DestroyImmediate(sprite.texture);UnityEngine.Object.DestroyImmediate(sprite); }

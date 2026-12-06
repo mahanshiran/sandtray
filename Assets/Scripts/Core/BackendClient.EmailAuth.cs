@@ -13,12 +13,16 @@ namespace Sandplay.Core
         {
             var guard = CaptureCredentialGuard();
             int epoch = Sandplay.Data.LocalAccountStorage.Epoch;
-            StartCoroutine(Post(BaseUrl + "/auth/" + operation + "/", JsonUtility.ToJson(data), authenticated ? AccessToken : null,
+            void Submit(string region) => StartCoroutine(Post(AccountRegion.ApiFor(region) + "/auth/" + operation + "/", JsonUtility.ToJson(data), authenticated ? AccessToken : null,
                 json =>
                 {
                     if (authenticated && (!guard() || epoch != Sandplay.Data.LocalAccountStorage.Epoch)) return;
                     done?.Invoke(JsonUtility.FromJson<EmailAuthResult>(json)?.detail ?? "Done.");
                 }, error => { if (!authenticated || guard()) failed?.Invoke(error); }));
+            if (!authenticated && !string.IsNullOrWhiteSpace(data.email))
+                ResolveAccountRegion(data.email, Submit, failed);
+            else
+                Submit(AccountRegion.Current);
         }
     }
 }

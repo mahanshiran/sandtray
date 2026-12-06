@@ -109,6 +109,26 @@ namespace Sandplay.UI
             _listScroll.horizontal = false; _listScroll.movementType = ScrollRect.MovementType.Clamped;
             _listScroll.scrollSensitivity = 28;
             AddScrollbar(viewport, _listScroll);
+            var gestures = viewport.gameObject.AddComponent<MobileListGestures>();
+            var pull = Label(viewport, "PullToRefresh", "", 13, Ink);
+            WorkspaceLayout.Top(pull.transform, .5f, .5f, 8, 32, -92, -92);
+            pull.alignment = TextAlignmentOptions.Center;
+            pull.raycastTarget = false;
+            pull.gameObject.SetActive(false);
+            gestures.Initialize(LoadUserCatalogs, null, progress =>
+            {
+                if (pull == null) return;
+                pull.gameObject.SetActive(progress > .18f);
+                pull.text = progress < 1 ? L("Pull to refresh", "下拉刷新") : L("Release to refresh", "松开刷新");
+            }, () => !_loading);
+            WorkspaceLayout.Track(card, size =>
+            {
+                var window = ((RectTransform)transform).rect.size;
+                bool mobile = MobileListGestures.UseGestures(window.x > 0 ? window : size);
+                gestures.SetMobile(mobile);
+                _refreshButton.gameObject.SetActive(!mobile);
+                Top(_search.GetComponent<RectTransform>(), 0, 0, mobile ? 0 : -120, 44);
+            });
 
             _countText = Label(card, "ObjectCount", "", 12, Muted);
             Bottom(_countText.rectTransform, 28, 16, -12, 26, 0, 0.3f);
@@ -278,7 +298,9 @@ namespace Sandplay.UI
             {
                 if (query.Length > 0 &&
                     (obj.display_name ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
-                    (obj.category ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    (Localization.CatalogObjectName(obj.id, obj.display_name) ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    (obj.category ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    SceneBootstrapper.CatalogCategoryLabel(obj.category ?? "custom").IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 rows.Add(new KeyValuePair<CatalogObjectData, Image>(obj, CreateObjectItem(obj)));
             }
             _countText.text = string.Format(L("{0} objects", "{0} 个物件"), rows.Count);
@@ -317,9 +339,10 @@ namespace Sandplay.UI
             var image = thumb.gameObject.AddComponent<Image>();
             image.preserveAspect = true; image.raycastTarget = false; image.enabled = false;
 
-            var name = Label(row, "Name", obj.display_name, 18, Ink);
+            var name = Label(row, "Name", Localization.CatalogObjectName(obj.id, obj.display_name), 18, Ink);
             Bottom(name.rectTransform,12,112,-12,28,0,1);name.fontStyle=FontStyles.Bold;
-            var category = Label(row, "Category", (obj.category ?? L("Custom", "自定义")).ToUpperInvariant(), 10, Accent);
+            var category = Label(row, "Category",
+                SceneBootstrapper.CatalogCategoryLabel(obj.category ?? "custom").ToUpperInvariant(), 10, Accent);
             Bottom(category.rectTransform,12,89,-12,20,0,1);
             string detail = !string.IsNullOrWhiteSpace(obj.description) ? obj.description
                 : obj.tags != null && obj.tags.Length > 0 ? string.Join(" · ", obj.tags)
@@ -504,7 +527,7 @@ namespace Sandplay.UI
             var catalog = _userCatalogs.Find(c => c.id == _selectedCatalogId);
             if (catalog == null || !catalog.can_edit_objects) return;
             string path = "catalogs/" + _selectedCatalogId + "/objects/" + obj.id + "/";
-            var card = Menu(obj.display_name);
+            var card = Menu(Localization.CatalogObjectName(obj.id, obj.display_name));
             Option(card,L("Rename", "重命名"),0,()=>EditName(obj.display_name,value=>Mutate(path,"PATCH","display_name",value)));
             Option(card,L("Move to catalog", "移动到目录"),1,()=>
             {
@@ -679,13 +702,17 @@ namespace Sandplay.UI
 
         private Button Button(Transform parent, string name, string title, Color background, Color foreground, Action onClick)
         {
+            bool secondary = !Light && (ColorsMatch(background, Raised) ||
+                (!string.IsNullOrEmpty(title) && ColorsMatch(background, Surface)));
             var rt = Rect(parent, name, Vector2.zero, Vector2.one);
-            var image = Background(rt, background); _round?.Invoke(image);
+            var image = Background(rt, secondary ? DarkActionStyle.Fill : background); _round?.Invoke(image);
             var button = rt.gameObject.AddComponent<Button>(); button.targetGraphic = image;
             var colors = button.colors; colors.highlightedColor = new Color(1.12f, 1.12f, 1.12f);
             colors.pressedColor = new Color(0.82f, 0.82f, 0.82f); button.colors = colors;
+            if (!Light) DarkActionStyle.ApplyTint(button);
+            if (secondary) DarkActionStyle.ApplyBorder(image);
             button.onClick.AddListener(() => onClick());
-            var label = Label(rt, "Label", title, 14, foreground);
+            var label = Label(rt, "Label", title, 14, secondary ? Ink : foreground);
             label.rectTransform.offsetMin = new Vector2(8, 0); label.rectTransform.offsetMax = new Vector2(-8, 0);
             label.alignment = TextAlignmentOptions.Center;
             return button;
@@ -694,16 +721,13 @@ namespace Sandplay.UI
         private TMP_InputField Input(Transform parent, string name, string placeholder)
         {
             var rt = Rect(parent, name, Vector2.zero, Vector2.one);
-            var image = Background(rt, Raised); _round?.Invoke(image);
+            _round?.Invoke(Background(rt, Raised));
             var viewport = Rect(rt, "Viewport", Vector2.zero, Vector2.one);
             viewport.offsetMin = new Vector2(14, 6); viewport.offsetMax = new Vector2(-14, -6);
             viewport.gameObject.AddComponent<RectMask2D>();
             var value = Label(viewport, "Text", "", 14, Ink);
             var hint = Label(viewport, "Placeholder", placeholder, 14, Muted);
-            var input = rt.gameObject.AddComponent<TMP_InputField>();
-            input.targetGraphic = image; input.textViewport = viewport;
-            input.textComponent = (TextMeshProUGUI)value; input.placeholder = hint;
-            return input;
+            return RuntimeTextInput.Add(rt, viewport, value, hint);
         }
 
         private TMP_Dropdown Dropdown(Transform parent, string name, float popupHeight)

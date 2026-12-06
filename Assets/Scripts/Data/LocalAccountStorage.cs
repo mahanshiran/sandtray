@@ -10,15 +10,16 @@ namespace Sandplay.Data
     /// <summary>A process-pinned account scope. Identity changes latch it closed until restart.</summary>
     public sealed class LocalStorageScope
     {
-        private readonly Func<int> identity;
-        private readonly int owner;
+        private readonly Func<bool> matchesOwner;
         private bool invalidated;
         public string Directory { get; }
         public LocalStorageScope(string directory, int user, Func<int> currentIdentity)
-        { Directory = directory; owner = user; identity = currentIdentity; }
+            : this(directory, () => currentIdentity() == user) { }
+        public LocalStorageScope(string directory, Func<bool> matchesOwner)
+        { Directory = directory; this.matchesOwner = matchesOwner; }
         public bool IsCurrent
         {
-            get { if (identity() != owner) invalidated = true; return !invalidated; }
+            get { if (!matchesOwner()) invalidated = true; return !invalidated; }
         }
         public void Invalidate() => invalidated = true;
         public void RequireCurrent()
@@ -62,7 +63,9 @@ namespace Sandplay.Data
             activationStatus = LocalOwnershipActivation.Inspect(root);
             enabled = activationStatus.Enabled;
             int user = User;
-            scope = new LocalStorageScope(enabled ? AccountPath(root, BackendClient.BaseUrl, user) : root, user, () => User);
+            string authority = BackendClient.BaseUrl;
+            scope = new LocalStorageScope(enabled ? AccountPath(root, authority, user) : root,
+                () => User == user && BackendClient.BaseUrl == authority);
         }
         public static bool RequiresRestart
         {

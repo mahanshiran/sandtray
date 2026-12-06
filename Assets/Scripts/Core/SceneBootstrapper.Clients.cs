@@ -6,6 +6,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using Sandplay.Data;
+using Sandplay.UI;
 
 namespace Sandplay.Core
 {
@@ -38,44 +39,85 @@ namespace Sandplay.Core
                 });
         }
 
+        private bool _clientProfileOpen;
+        private GameObject _clientDirectoryChrome;
+        private Button _clientActiveFilter;
+        private bool _compactClientPage;
+
         private void BuildClientsPage()
         {
+            _clientProfileOpen = false;
             _clientsPage = CreateHomePrimaryPage("ClientsPage");
-            ClientText(_clientsPage.transform, Localization.Get("clients.title"), 30,
-                .01f, .91f, .65f, .07f, HomeText);
-            _clientStatus = ClientText(_clientsPage.transform, "", 12,
-                .01f, 0f, .98f, .022f, HomeMuted);
-            ClientButton(_clientsPage.transform, "clients.new", .85f, .91f, .14f, .065f,
-                () => ShowClientEditor(null), true);
-            var search = ClientInput(_clientsPage.transform, "", Localization.Get("clients.search"),
-                .01f, .83f, .225f, .055f, 100);
-            _clientSearchInput = search;
-            search.SetTextWithoutNotify(_clientSearch);
-            search.onValueChanged.AddListener(value => { _clientSearch = value; RefreshClientList(); });
-            _clientArchivedToggleButton = CreateMenuButton(_clientsPage.transform, "ArchivedClientsToggle", "",
-                new Vector2(.245f,.83f), new Vector2(.285f,.885f), HomeCard);
-            ApplyHomeRoundedCorners(_clientArchivedToggleButton.GetComponent<Image>(), 10f);
-            var archiveOutline = _clientArchivedToggleButton.gameObject.AddComponent<Outline>();
-            archiveOutline.effectColor = HomeCardBorder;
-            archiveOutline.effectDistance = new Vector2(1,-1);
-            SearchIcon(_clientArchivedToggleButton.transform, Sandplay.UI.RecordSearchGlyph.Kind.Archive, HomeMuted);
-            _clientArchivedToggleButton.onClick.AddListener(() =>
+            var page = _clientsPage.transform;
+            var chrome = ClientRect(page, "DirectoryControls", 0, 0, 1, 1);
+            _clientDirectoryChrome = chrome.gameObject;
+            var heading = AddHomePageTitle(chrome, Localization.Get("clients.title"), Vector2.zero, Vector2.one);
+            _clientStatus = ClientText(chrome, "", 14, 0, 0, 0, 0, HomeMuted);
+            var create = ClientButton(chrome, "clients.new", 0, 0, 0, 0, () => ShowClientEditor(null), true);
+            StyleWorkspaceAction(create, true);
+            var settings = WorkspaceSettings(chrome);
+            var chats = BuildClientChatShortcut(chrome, "ClientChats", () => ShowHomeSection("chats"), showUnread: true);
+            _clientSearchInput = ClientInput(chrome, _clientSearch, Localization.Get("clients.search"), 0, 0, 0, 0, 100);
+            _clientSearchInput.onValueChanged.AddListener(value => { _clientSearch = value; RefreshClientList(); });
+            StyleWorkspaceCard(_clientSearchInput.GetComponent<Image>());
+            var archiveFilters = CreateWorkspaceFilterRow(chrome, "ClientArchiveFilters", 0, 0, 1, 1);
+            _clientActiveFilter = CreateWorkspaceFilterChip(archiveFilters, F("Active", "在访"), F("Active", "在访"),
+                () => SetClientArchiveFilter(false), !_includeArchivedClients);
+            _clientArchivedToggleButton = CreateWorkspaceFilterChip(archiveFilters, "clients.archived", Localization.Get("clients.archived"),
+                () => SetClientArchiveFilter(true), _includeArchivedClients);
+            _clientList = ClientScroll(chrome, "ClientList", 0, 0, 1, 1);
+            _clientList.GetComponent<VerticalLayoutGroup>().padding = new RectOffset(3, 10, 4, 8);
+            _clientList.parent.GetComponent<Image>().color = Color.clear;
+            _clientDetail = ClientRect(page, "ClientDetail", 0, 0, 1, 1);
+            StyleWorkspaceCard(_clientDetail.gameObject.AddComponent<Image>());
+            var sync = BuildPersonalClientSyncControls(chrome, out var syncStatus, out var pullToSync);
+            UseMobileList(_clientList, pullToSync, layout: mobile => RenderClientSyncAction(sync, mobile), layoutRoot: page);
+            WorkspaceLayout.Track(page, size =>
             {
-                _includeArchivedClients = !_includeArchivedClients;
-                RefreshClientsPage();
+                bool compact = WorkspaceLayout.Compact(size);
+                bool modeChanged = _compactClientPage != compact;
+                _compactClientPage = compact;
+                float left = compact ? 1 : .35f;
+                float unit = compact ? WorkspaceLayout.PhoneUnit(size) : 1;
+                chats.gameObject.SetActive(CanShowChats);
+                WorkspaceLayout.Top(heading.transform, 0, 1, 0, 48 * unit, 0, compact ? 206 * unit : 356);
+                settings.gameObject.SetActive(compact);
+                WorkspaceLayout.Top(settings.transform, 1, 1, 1, 44 * unit, -44 * unit);
+                WorkspaceLayout.Top(chats.transform, 1, 1, 1, 44 * unit, compact ? -94 * unit : -44, compact ? 50 * unit : 0);
+                WorkspaceLayout.Top(create.transform, compact ? 0 : 1, 1, compact ? 55 * unit : 1,
+                    46 * unit, compact ? 0 : -222, compact ? 0 : 52);
+                WorkspaceLayout.Top(sync.transform, 1, 1, 1, 44 * unit,
+                    compact ? -202 * unit : -354, compact ? 100 * unit : 234);
+                WorkspaceLayout.Top(syncStatus.transform, 0, compact ? 1 : left, compact ? 105 * unit : 49,
+                    30 * unit, 0, compact ? 0 : 8);
+                WorkspaceLayout.Top(_clientSearchInput.transform, 0, left, compact ? 141 * unit : 88,
+                    46 * unit, 0, compact ? 0 : 8);
+                float filterTop = compact ? 195 * unit : 142;
+                WorkspaceLayout.Top(archiveFilters, 0, left, filterTop, 44 * unit, 0, compact ? 0 : 8);
+                WorkspaceLayout.Body(_clientList.parent, 0, left, filterTop + 52 * unit, 20, 0, compact ? 0 : 8);
+                WorkspaceLayout.Body(_clientDetail, compact ? 0 : left, 1, compact ? 0 : 57, 0, compact ? 0 : 12);
+                WorkspaceLayout.Top(_clientStatus.transform, 0, left, Mathf.Max(0, size.y - 20), 20);
+                UpdateClientDirectoryVisibility();
+                if (modeChanged && _clientsPage.activeInHierarchy && CanUsePersonalClientDirectory && !_independentOrganizationClientMode)
+                    RefreshClientDetail();
             });
-            _clientList = ClientScroll(_clientsPage.transform, "ClientList", .01f, .025f, .275f, .79f);
-            _clientList.GetComponent<VerticalLayoutGroup>().padding = new RectOffset(0, 0, 8, 8);
-            _clientDetail = ClientRect(_clientsPage.transform, "ClientDetail", .305f, .025f, .685f, .86f);
-            var detailImage = _clientDetail.gameObject.AddComponent<Image>();
-            detailImage.color = HomeCard;
-            ApplyHomeRoundedCorners(detailImage, 12f);
-            var detailOutline = _clientDetail.gameObject.AddComponent<Outline>();
-            detailOutline.effectColor = HomeCardBorder;
-            detailOutline.effectDistance = new Vector2(1,-1);
-            BuildPersonalClientSyncControls();
             _homePages["clients"] = _clientsPage;
-            _clientsPage.SetActive(false);
+        }
+
+        private void SetClientArchiveFilter(bool archived)
+        {
+            if (_includeArchivedClients == archived) return;
+            _includeArchivedClients = archived;
+            _selectedClientId = "";
+            _clientProfileOpen = false;
+            RefreshClientsPage();
+        }
+
+        private void UpdateClientDirectoryVisibility()
+        {
+            bool showProfile = _compactClientPage && _clientProfileOpen && !string.IsNullOrEmpty(_selectedClientId);
+            _clientDirectoryChrome.SetActive(!showProfile);
+            _clientDetail.gameObject.SetActive(!_compactClientPage || showProfile);
         }
 
         private void RefreshClientsPage()
@@ -97,12 +139,8 @@ namespace Sandplay.Core
                 _organizationTherapistClientsPanel.SetActive(false);
             try
             {
-                if (_clientArchivedToggleButton != null)
-                {
-                    _clientArchivedToggleButton.GetComponent<Image>().color = _includeArchivedClients ? HomePrimary : HomeCard;
-                    var archiveGlyph = _clientArchivedToggleButton.GetComponentInChildren<Sandplay.UI.RecordSearchGlyph>();
-                    if (archiveGlyph != null) archiveGlyph.color = _includeArchivedClients ? Color.white : HomeMuted;
-                }
+                StyleWorkspaceFilterChip(_clientActiveFilter, !_includeArchivedClients);
+                StyleWorkspaceFilterChip(_clientArchivedToggleButton, _includeArchivedClients);
                 _clientStatus.text = ClientStore.RecoveredFromBackup ? Localization.Get("clients.recovered") : "";
                 RefreshClientList();
                 RefreshClientDetail();
@@ -169,7 +207,7 @@ namespace Sandplay.Core
                     guard();
                     var manager = SessionManager.Instance;
                     if(manager==null)throw new InvalidOperationException("Unable to access saved tables.");
-                    foreach(var table in manager.GetSavedSessions(includeArchived:true).Where(t=>t.ClientId==client.Id))
+                    foreach(var table in manager.GetSavedSessions(includeArchived:true, includeScheduledReviews:true).Where(t=>t.ClientId==client.Id))
                         manager.AssignClient(table.SessionName, "");
                     if(manager.CurrentClientId==client.Id)manager.CurrentClientId="";
                 }, () =>
@@ -184,7 +222,31 @@ namespace Sandplay.Core
                     confirm.interactable=cancel.interactable=true;
                 });
             });
-            confirm.GetComponent<Image>().color = new Color(.65f,.18f,.22f);
+            StyleWorkspaceAction(cancel);
+            StyleWorkspaceAction(confirm, true);
+            confirm.GetComponent<Image>().color = WorkspaceDanger;
+        }
+
+        private void ShowClientActions(ClientRecord client)
+        {
+            var box = ClientDialog(client.Name, 460, 310);
+            var archive = ClientButton(box, client.Archived ? "clients.restore" : "clients.archive", .06f, .52f, .88f, .19f, () =>
+            {
+                try
+                {
+                    client.Archived = !client.Archived;
+                    ClientStore.Save(client);
+                    CloseClientDialog();
+                    _includeArchivedClients = client.Archived;
+                    RefreshClientsPage();
+                }
+                catch (Exception) { _clientStatus.text = Localization.Get("clients.storage_error"); }
+            });
+            StyleWorkspaceAction(archive);
+            var delete = ClientButton(box, F("Delete client", "删除来访者"), .06f, .26f, .88f, .19f,
+                () => ConfirmDeleteClient(client));
+            StyleWorkspaceAction(delete);
+            delete.GetComponentInChildren<TMP_Text>().color = WorkspaceDanger;
         }
 
         private void RefreshClientList()
@@ -197,7 +259,7 @@ namespace Sandplay.Core
                     _clientStatus.text = Localization.Get("clients.recovered");
                 var tables = SessionManager.Instance?.GetSavedSessions() ?? new List<SessionListEntry>();
                 ClearClientChildren(_clientList);
-                foreach (var client in clients.Where(c => _includeArchivedClients || !c.Archived)
+                foreach (var client in clients.Where(c => c.Archived == _includeArchivedClients)
                     .Where(c => string.IsNullOrWhiteSpace(_clientSearch) ||
                         ((c.Name ?? "") + " " + (c.Reference ?? "") + " " + c.Id + " " + (c.Account?.AccountCode ?? "")).IndexOf(_clientSearch.Trim(), StringComparison.OrdinalIgnoreCase) >= 0)
                     .OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))
@@ -213,134 +275,90 @@ namespace Sandplay.Core
         {
             string id = client?.Id ?? "";
             var tables = allTables.Where(t => (t.ClientId ?? "") == id).ToList();
-            var row = ClientRow(_clientList, "Client", 72);
+            var row = ClientRow(_clientList, "Client", 76 * WorkspaceTouchScale);
             bool selected = _selectedClientId == id;
-            row.GetComponent<Image>().color = selected ? HomePrimary : HomeCard;
-            ApplyHomeRoundedCorners(row.GetComponent<Image>(), 12f);
+            StyleWorkspaceCard(row.GetComponent<Image>(), selected ? WorkspaceSelection : WorkspaceCard);
             var button = row.gameObject.AddComponent<Button>();
             button.onClick.AddListener(() =>
             {
                 _selectedClientId = id;
+                _clientProfileOpen = true;
                 _clientReportsTab = false; _clientReplaysTab = false;
                 RefreshClientsPage();
             });
-            ClientRecordAvatar(row, client, .025f, .20f, .18f, .60f);
-            ClientText(row, client?.Name ?? Localization.Get("clients.unassigned"), 16,
-                .24f, .47f, .72f, .46f, selected ? Color.white : HomeText);
+            RenderClientRecordAvatar(row, client, .035f, .19f, .15f, .62f, null, circular: true);
+            var name = ClientText(row, client?.Name ?? Localization.Get("clients.unassigned"), 19,
+                .22f, .47f, .64f, .46f, EntryInk);
+            name.fontStyle = FontStyles.Bold;
+            name.enableWordWrapping = false;
+            var chevron = ClientText(row, "›", 23, .88f, .16f, .09f, .68f, HomeMuted);
+            chevron.alignment = TextAlignmentOptions.Center;
             string detail = client?.Archived == true ? Localization.Get("clients.archived") + " · " : "";
             if (!string.IsNullOrEmpty(client?.Reference)) detail += client.Reference + " · ";
             detail += Localization.Get("clients.counts", tables.Count, tables.Sum(t => t.ReportCount));
-            ClientText(row, detail, 11, .24f, .08f, .72f, .36f,
-                selected ? new Color(1,1,1,.72f) : HomeMuted);
+            ClientText(row, detail, 14, .22f, .13f, .66f, .34f, HomeMuted);
         }
 
         private void RefreshClientDetail()
         {
             ClearClientChildren(_clientDetail);
             var client = ClientStore.GetAll().Find(c => c.Id == _selectedClientId);
-            if (client == null) _selectedClientId = "";
-            // Do not expose unassigned tables from the client workspace.
-            var tables = client == null ? new List<SessionListEntry>() : ClientTables(_selectedClientId);
-            ClientRecordAvatar(_clientDetail, client, .035f, .865f, .09f, .11f);
-            bool hasEmail = !string.IsNullOrWhiteSpace(client?.Email);
-            string linkedAccount = client?.Account?.DisplayName;
-            if (string.IsNullOrWhiteSpace(linkedAccount)) linkedAccount = client?.Account?.AccountCode;
-            bool hasLinkedAccount = !string.IsNullOrWhiteSpace(linkedAccount);
-            bool hasHeaderDetails = hasEmail || hasLinkedAccount;
-            var clientTitle = ClientText(_clientDetail, client?.Name ?? F("Select a client","请选择来访者"), 24,
-                .145f, hasHeaderDetails ? .925f : .865f, client == null ? .50f : .33f, hasHeaderDetails ? .05f : .11f, HomeText);
-            if (hasEmail)
-            {
-                var clientEmail = ClientText(_clientDetail, client.Email, 12, .145f,
-                    hasLinkedAccount ? .891f : .88f, .33f, hasLinkedAccount ? .031f : .04f, HomeMuted);
-                clientEmail.enableWordWrapping = false;
-            }
-            if (hasLinkedAccount)
-            {
-                string accountName = linkedAccount.Trim();
-                var row = ClientRect(_clientDetail, "LinkedAccount", .145f, hasEmail ? .86f : .88f, .33f, hasEmail ? .031f : .04f);
-                var layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
-                layout.childAlignment = TextAnchor.MiddleLeft;
-                layout.childControlWidth = layout.childControlHeight = true;
-                layout.childForceExpandWidth = false;
-                var accountLabel = ClientText(row, Localization.Get("clients.linked_account", accountName),
-                    12, 0f, 0f, 1f, 1f, HomeMuted);
-                accountLabel.enableWordWrapping = false;
-
-                var copy = ClientRect(row, "CopyLinkedAccount", 0f, 0f, 0f, 1f);
-                copy.gameObject.AddComponent<LayoutElement>().minWidth = 20f;
-                var hitArea = copy.gameObject.AddComponent<Image>();
-                hitArea.color = Color.clear;
-                var icon = ClientRect(copy, "Icon", .5f, .5f, 0f, 0f);
-                icon.sizeDelta = new Vector2(11f, 11f);
-                var graphic = icon.gameObject.AddComponent<Image>();
-                graphic.sprite = LoadIconRaw("copy");
-                graphic.color = HomeMuted;
-                graphic.raycastTarget = false;
-                var button = copy.gameObject.AddComponent<Button>();
-                button.targetGraphic = graphic;
-                button.onClick.AddListener(() => GUIUtility.systemCopyBuffer = accountName);
-            }
-            clientTitle.enableWordWrapping = false;
-            clientTitle.overflowMode = TextOverflowModes.Ellipsis;
-            clientTitle.richText = false;
             if (client == null)
             {
+                _selectedClientId = "";
+                _clientProfileOpen = false;
+            }
+            UpdateClientDirectoryVisibility();
+            // Do not expose unassigned tables from the client workspace.
+            var tables = client == null ? new List<SessionListEntry>() : ClientTables(_selectedClientId);
+            if (client == null)
+            {
+                var title = ClientText(_clientDetail, F("Select a client", "请选择来访者"), 24,
+                    .06f, .865f, .88f, .11f, EntryInk);
+                title.fontStyle = FontStyles.Bold;
+                title.alignment = TextAlignmentOptions.Center;
+                var icon = ClientRect(_clientDetail, "EmptyClientIcon", .46f, .54f, .08f, .10f);
+                AddHomeIconGraphic(icon, "join", Vector2.zero, Vector2.one, HomeMuted);
                 var emptyPrompt = ClientText(_clientDetail,
-                    F("Select a client to view tables and reports.", "请选择来访者以查看沙盘和报告。"),
-                    14, .08f, .40f, .84f, .10f, HomeMuted);
+                    F("Select a client to view boards, reports, and replays.", "选择后查看沙盘、报告和回放。"),
+                    16, .08f, .40f, .84f, .10f, HomeMuted);
                 emptyPrompt.alignment = TextAlignmentOptions.Center;
                 return;
             }
-            // Keep the history controls directly below the last visible profile row.
-            // Empty optional fields should not reserve a large blank band.
-            float tabsY = .79f;
-            if (client != null)
-            {
-                var deleteClient = ClientButton(_clientDetail, F("Delete client", "删除来访者"), .50f, .885f, .15f, .065f,
-                    () => ConfirmDeleteClient(client));
-                deleteClient.GetComponentInChildren<TMP_Text>().color = new Color(.94f,.30f,.32f);
-                ClientButton(_clientDetail, "clients.edit", .67f, .885f, .135f, .065f,
-                    () => ShowClientEditor(client));
-                string info = string.Join("  ·  ", new[] { client.Reference,
-                    string.IsNullOrEmpty(client.DateOfBirth) ? "" : ClientDateLabel(client.DateOfBirth), client.Phone }
-                    .Where(v => !string.IsNullOrWhiteSpace(v)));
-                bool hasInfo = !string.IsNullOrWhiteSpace(info);
-                bool hasNotes = !string.IsNullOrWhiteSpace(client.Notes);
-                if (hasInfo) ClientText(_clientDetail, info, 12, .035f, .815f, .93f, .04f, HomeMuted);
-                if (hasNotes) ClientText(_clientDetail, client.Notes, 12, .035f,
-                    hasInfo ? .765f : .815f, .93f, .04f, HomeMuted);
-                tabsY = hasInfo && hasNotes ? .69f : hasInfo || hasNotes ? .74f : .79f;
-            }
-
-            if (client != null)
-            {
-                ClientButton(_clientDetail, client.Archived ? "clients.restore" : "clients.archive",
-                    .825f, .885f, .14f, .065f, () =>
-                    {
-                        try { client.Archived = !client.Archived; ClientStore.Save(client); RefreshClientsPage(); }
-                        catch (Exception) { _clientStatus.text = Localization.Get("clients.storage_error"); }
-                    });
-            }
-            var tablesTab = ClientButton(_clientDetail, "clients.tables", .035f, tabsY, .31f, .06f,
+            float inset = _compactClientPage ? 14 : 18;
+            float tabsTop = RenderClientHeader(client, inset);
+            var tablesTab = ClientButton(_clientDetail, "clients.tables", 0, 0, 0, 0,
                 () => { _clientReportsTab = false; _clientReplaysTab = false; RefreshClientDetail(); });
-            var reportsTab = ClientButton(_clientDetail, "clients.reports", .345f, tabsY, .31f, .06f,
+            var reportsTab = ClientButton(_clientDetail, "clients.reports", 0, 0, 0, 0,
                 () => { _clientReportsTab = true; _clientReplaysTab = false; RefreshClientDetail(); });
-            var replaysTab = ClientButton(_clientDetail, F("Replays", "回放"), .655f, tabsY, .31f, .06f,
+            var replaysTab = ClientButton(_clientDetail, F("Replays", "回放"), 0, 0, 0, 0,
                 () => { _clientReportsTab = false; _clientReplaysTab = true; RefreshClientDetail(); });
+            WorkspaceLayout.Top(tablesTab.transform, 0, 1f / 3, tabsTop, 42, inset, 0);
+            WorkspaceLayout.Top(reportsTab.transform, 1f / 3, 2f / 3, tabsTop, 42);
+            WorkspaceLayout.Top(replaysTab.transform, 2f / 3, 1, tabsTop, 42, 0, inset);
             StyleContentTab(replaysTab, _clientReplaysTab);
             StyleContentTab(tablesTab, !_clientReportsTab && !_clientReplaysTab);
             StyleContentTab(reportsTab, _clientReportsTab);
-            float nextRowY = tabsY - .075f;
-            if (_clientReportsTab)
+            float historyTop = tabsTop + 50;
+            if (!_clientReplaysTab && !client.Archived)
             {
-                ClientButton(_clientDetail, F("+ New report", "+ 新建报告"), .035f, nextRowY, .93f, .055f,
-                    () => NewClientReport(_selectedClientId), true);
-                nextRowY -= .07f;
+                bool reports = _clientReportsTab;
+                var create = ClientButton(_clientDetail, reports ? F("+ New report", "+ 新建报告") : "clients.new_table",
+                    0, 0, 0, 0, () => { if (reports) NewClientReport(client.Id); else CreateClientTable(client.Id); }, true);
+                StyleWorkspaceAction(create, true);
+                WorkspaceLayout.Top(create.transform, 0, 1, historyTop, 42, inset, inset);
+                historyTop += 50;
             }
-            float searchY = nextRowY;
-            var content = ClientScroll(_clientDetail, "TablesAndReports", .035f, .025f, .93f, searchY + .03f);
-            ApplyHomeRoundedCorners(content.parent.GetComponent<Image>(), 12f);
+            if (_clientReportsTab && client.Account?.UserId > 0 && client.Account.Backend == BackendClient.BaseUrl)
+            {
+                var liveReports = WorkspaceAction(_clientDetail, F("View pending and completed reports", "查看待完成及已完成的报告"),
+                    () => OpenClientReportWork(client));
+                WorkspaceLayout.Top(liveReports.transform, 0, 1, historyTop, 42, inset, inset);
+                historyTop += 50;
+            }
+            var content = ClientScroll(_clientDetail, "TablesAndReports", 0, 0, 1, 1);
+            WorkspaceLayout.Body(content.parent, 0, 1, historyTop, 12, inset, inset);
+            content.parent.GetComponent<Image>().color = Color.clear;
             // This cache belongs to the open detail view, never another client/tab.
             var reportCache = new Dictionary<string, SessionData>();
             SessionData LoadHistory(string name)
@@ -387,8 +405,8 @@ namespace Sandplay.Core
 
         private void AddClientTableRow(Transform content, SessionListEntry table)
         {
-            var row = ClientRow(content, "Table", 72);
-            ApplyHomeRoundedCorners(row.GetComponent<Image>(), 12f);
+            var row = ClientRow(content, "Table", 82);
+            StyleWorkspaceCard(row.GetComponent<Image>());
             var preview = ClientRect(row, "Preview", .015f, .12f, .16f, .76f).gameObject.AddComponent<Image>();
             preview.sprite = ScreenshotManager.LoadThumbnail(table.SessionName);
             preview.preserveAspect = true;
@@ -406,10 +424,10 @@ namespace Sandplay.Core
                 if (!RequireMultiplayerAccount(() => OpenClientHistoryAsHost(table.SessionName, table.ClientId))) return;
                 OpenClientHistoryAsHost(table.SessionName, table.ClientId);
             });
-            var reports = ClientButton(row, "board.reports", .69f, .25f, .20f, .50f,
+            var reports = ClientButton(row, "board.reports", .66f, .21f, .20f, .58f,
                 () => ShowReportsPanel(table.SessionName));
-            ApplyHomeRoundedCorners(reports.GetComponent<Image>(), 8f);
-            var more = ClientButton(row, "", .915f, .25f, .065f, .50f,
+            StyleWorkspaceAction(reports);
+            var more = ClientButton(row, "", .88f, .21f, .11f, .58f,
                 () => ToggleBoardOverflowMenu(row, table.SessionName, table.SessionName, table.SessionName));
             more.name = "Btn_More";
             ApplyHomeRoundedCorners(more.GetComponent<Image>(), 8f);
@@ -616,16 +634,53 @@ namespace Sandplay.Core
                 return;
             }
             // Existing records stay editable after downgrade. New records require current access.
-            if (original == null) { WithLocalCreation(() => WithAccess("clients.manage", () => ShowAuthorizedClientEditor(null), false, false)); return; }
+            if (original == null) { WithLocalCreation(() => WithAccess("clients.manage", StartNewClientSetup, false, false)); return; }
             ShowAuthorizedClientEditor(original);
         }
 
-        private void ShowAuthorizedClientEditor(ClientRecord original)
+        private void StartNewClientSetup()
         {
-            var box = ClientDialog(Localization.Get(original == null ? "clients.new" : "clients.edit"), 780, 740);
+            var store = ClientStore;
+            List<ClientAccountLink> pending;
+            try { pending = store.PendingNewClientAccounts(); }
+            catch (Exception) { ShowClientMessage("clients.storage_error"); return; }
+            ShowNewClientAccount(null, person =>
+            {
+                var account = LinkClientAccount(person);
+                bool recoverable = true;
+                try { store.RememberNewClientAccount(account); }
+                catch (Exception) { recoverable = false; }
+                ShowAuthorizedClientEditor(null, account, recoverable);
+            }, pending);
+        }
+
+        private static ClientAccountLink LinkClientAccount(FriendPerson person) => new ClientAccountLink
+        {
+            UserId = person.id,
+            IdentityCode = person.code,
+            AccountCode = string.IsNullOrWhiteSpace(person.friend_code) ? person.code : person.friend_code,
+            DisplayName = person.name,
+            Backend = BackendClient.BaseUrl,
+        };
+
+        private void ShowAuthorizedClientEditor(ClientRecord original, ClientAccountLink createdAccount = null, bool recoverable = true)
+        {
+            string defaultReference;
+            try { defaultReference = original == null ? ClientStore.SuggestReference() : original.Reference; }
+            catch (Exception) { ShowClientMessage("clients.storage_error"); return; }
+            var box = WorkspaceDialog(Localization.Get("clients.profile"), 780, 740, fullPage: true);
             box.gameObject.AddComponent<FriendViewLifetime>().Released=PersonalClientSyncClient.Instance.PauseForClientEdit();
-            var content = ClientScroll(box, "ProfileForm", .05f, .14f, .90f, .72f);
             var safeSize = ((RectTransform)_safeArea.transform).rect.size;
+            float headerTop = WorkspaceLayout.Compact(safeSize) ? 14 : 8;
+            const float headerHeight = 40;
+            float formTop = headerTop + headerHeight + 8;
+            var heading = box.GetComponentInChildren<TMP_Text>();
+            heading.enableWordWrapping = false;
+            WorkspaceLayout.Top(heading.transform, .05f, 1, headerTop, headerHeight, insetRight: 64);
+            WorkspaceLayout.Top(box.Find("Close"), 1, 1, headerTop, headerHeight, -56, 12);
+
+            var content = ClientScroll(box, "ProfileForm", .05f, .14f, .90f, .86f);
+            ((RectTransform)content.parent).offsetMax = new Vector2(0, -formTop);
             bool narrow = ((RectTransform)box).rect.width < 560 || safeSize.y > safeSize.x;
             var fieldErrors = new Dictionary<string, TMP_Text>();
             Color errorColor = HomeIsLight ? new Color(.66f, .15f, .11f) : new Color(1f, .65f, .55f);
@@ -637,11 +692,24 @@ namespace Sandplay.Core
                 fieldErrors.Add(key, label);
                 return label;
             }
-            var account = original?.Account;
+            var account = original?.Account ?? createdAccount;
             Transform accountRow = null;
-            if (original?.Account == null)
+            TMP_Text accountSummary = null;
+            void RefreshAccountSummary()
             {
-                accountRow = ClientRow(content, "AccountLink", 104);
+                if (accountSummary == null) return;
+                string identity = account == null ? "" : string.Join(" · ", new[] { account.DisplayName, account.AccountCode }
+                    .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct());
+                accountSummary.text = identity.Length == 0 ? F("Link an account", "关联账号")
+                    : Localization.Get("clients.linked_account", identity);
+            }
+            if (original != null && original.Account == null)
+            {
+                accountRow = ClientRow(content, "AccountLink", narrow ? 244 : 119);
+                accountSummary = ClientText(accountRow, "", 16, .04f, .78f, .92f, .18f, EntryInk);
+                accountSummary.fontStyle = FontStyles.Bold;
+                if (narrow) WorkspaceLayout.Top(accountSummary.transform, .04f, .96f, 8, 30);
+                RefreshAccountSummary();
                 var accountImage = accountRow.GetComponent<Image>();
                 accountImage.color = HomeCard;
                 ApplyHomeRoundedCorners(accountImage, 10f);
@@ -649,35 +717,65 @@ namespace Sandplay.Core
                 accountBorder.effectColor = HomeCardBorder;
                 accountBorder.effectDistance = new Vector2(1f, -1f);
                 var accountError = InlineError(accountRow, "clients.invalid_account", .02f, .23f, .96f, .20f);
+                if (narrow) WorkspaceLayout.Top(accountError.transform, .04f, .96f, 209, 28);
                 fieldErrors.Add("clients.duplicate_account", accountError);
             }
-            var form = ClientRow(content, "Fields", narrow ? 940 : 590);
+            var refreshLogin = AddClientAccountLogin(content, _clientDialog, narrow);
+            refreshLogin(account);
+            float formHeight = narrow ? 803 : 520;
+            var form = ClientRow(content, "Fields", formHeight);
             form.GetComponent<Image>().color = Color.clear;
             float fieldWidth = narrow ? .96f : .46f;
-            float fieldHeight = narrow ? .05f : .073f;
-            float fieldErrorHeight = narrow ? .026f : .041f;
+            float fieldHeight = (narrow ? 47f : 43f) / formHeight;
+            float labelHeight = 20f / formHeight;
+            float fieldErrorHeight = 22f / formHeight;
+            float rowStep = (narrow ? 89f : 86f) / formHeight;
             Action<string> fieldChanged = _ => {};
             TMP_InputField Field(string key, string value, float x, float y, int limit)
             {
-                ClientText(form, Localization.Get(key), 12, x, y + fieldHeight, fieldWidth, narrow ? .034f : .05f, HomeMuted);
-                return ClientInput(form, value ?? "", "", x, y, fieldWidth, fieldHeight, limit);
+                ClientText(form, Localization.Get(key), 12, x, y + fieldHeight, fieldWidth, labelHeight, HomeMuted);
+                var input = ClientInput(form, value ?? "", "", x, y, fieldWidth, fieldHeight, limit);
+                input.name = key;
+                if (narrow) StyleReportInput(input);
+                return input;
             }
-            float nameY = narrow ? .69f : .66f;
-            var name = Field("clients.name", original?.Name, .02f, nameY, 100);
+            string accountName = createdAccount?.DisplayName?.Trim() ?? "";
+            string suggestedEmail = ClientReportReceiver.ValidEmail(accountName) ? accountName : "";
+            string suggestedName = suggestedEmail.Length > 0 ? suggestedEmail.Substring(0, suggestedEmail.LastIndexOf('@')) : accountName;
+            float nameY = 1f - (narrow ? 169f : 175f) / formHeight;
+            var name = Field("clients.name", original?.Name ?? suggestedName, .02f, nameY, 100);
             byte[] draftPhoto = null;
             bool photoChanged = false;
-            var avatar = ClientAvatar(form, original?.Name, original?.PhotoFile, .42f, .82f, .16f, .16f);
+            var avatar = original == null ? ClientAvatar(form, name.text, null, .42f, .82f, .16f, .16f)
+                : RenderClientRecordAvatar(form, original, .42f, .82f, .16f, .16f, null, circular: false);
+            if (narrow) WorkspaceLayout.Top(avatar.parent, .5f, .5f, 16, 64, -32, -32);
             bool manualPhoto = !string.IsNullOrEmpty(original?.PhotoFile) || original?.AccountPhotoSuppressed == true;
             bool photoLoading = false;
             int photoRequest = 0;
             var editorDialog = _clientDialog;
             int editorEpoch = LocalAccountStorage.Epoch;
+            Button removePhoto = null;
             void RefreshPhotoOverlay()
             {
-                SetClientPhotoOverlay(avatar, photoChanged ? draftPhoto != null : !string.IsNullOrEmpty(original?.PhotoFile));
+                bool hasPhoto = photoChanged ? draftPhoto != null : !string.IsNullOrEmpty(original?.PhotoFile);
+                SetClientPhotoOverlay(avatar, hasPhoto);
+                if (removePhoto != null) removePhoto.gameObject.SetActive(hasPhoto || photoLoading);
             }
             var photoError = ClientText(form, "", 11, .04f, .788f, .92f, .031f, errorColor);
             photoError.alignment = TextAlignmentOptions.Midline;
+            if (narrow) WorkspaceLayout.Top(photoError.transform, .02f, .98f, 82, 18);
+            removePhoto = ClientEditorSecondaryButton(form, "clients.remove_photo", .63f, .865f, .31f, .053f, () =>
+            {
+                manualPhoto = true;
+                photoRequest++;
+                photoLoading = false;
+                draftPhoto = null;
+                photoChanged = true;
+                photoError.text = "";
+                SetClientAvatar(avatar, name.text, null);
+                RefreshPhotoOverlay();
+            });
+            if (narrow) WorkspaceLayout.Top(removePhoto.transform, .64f, .98f, 29, 40);
             RefreshPhotoOverlay();
             void ResetAccountPhoto()
             {
@@ -696,11 +794,13 @@ namespace Sandplay.Core
                 if (manualPhoto || string.IsNullOrWhiteSpace(person.avatar_url)) return;
                 int request = photoRequest;
                 photoLoading = true;
+                RefreshPhotoOverlay();
                 Sandplay.UI.AccountAvatar.LoadPublicPhoto(person.avatar_url, bytes =>
                 {
                     if (this == null || editorDialog == null || _clientDialog != editorDialog ||
                         editorEpoch != LocalAccountStorage.Epoch || request != photoRequest || manualPhoto) return;
                     photoLoading = false;
+                    RefreshPhotoOverlay();
                     if (bytes == null) return;
                     var source = new Texture2D(2, 2);
                     try
@@ -715,49 +815,41 @@ namespace Sandplay.Core
                     finally { if (Application.isPlaying) Destroy(source); else DestroyImmediate(source); }
                 });
             }
-            void SelectAccount(bool friends)
+            void ApplyLinkedAccount(FriendPerson person)
             {
-                ShowClientAccountPicker(_clientDialog.transform, friends, person =>
-                {
-                    account = new ClientAccountLink { UserId = person.id, IdentityCode = person.code, AccountCode = string.IsNullOrEmpty(person.friend_code) ? person.code : person.friend_code,
-                        DisplayName = person.name, Backend = BackendClient.BaseUrl };
-                    if (string.IsNullOrWhiteSpace(name.text)) name.text = person.name ?? "";
-                    ImportAccountPhoto(person);
-                    fieldChanged("account");
-                });
+                account = LinkClientAccount(person);
+                if (string.IsNullOrWhiteSpace(name.text)) name.text = person.name ?? "";
+                ImportAccountPhoto(person);
+                RefreshAccountSummary();
+                refreshLogin(account);
+                fieldChanged("account");
             }
             if (accountRow != null)
             {
+                int index = 0;
+                void LinkAction(string title, float x, float width, Action action)
+                {
+                    var button = ClientAccountActionButton(accountRow, title, x, .26f, width, .47f, action);
+                    if (narrow) WorkspaceLayout.Top(button.transform, .04f, .96f, 43 + index * 54, 46);
+                    index++;
+                }
                 bool showNewAccount = BackendClient.Instance.IsTherapistAccount;
                 if (showNewAccount)
-                    ClientAccountActionButton(accountRow, F("+ New account", "+ 新建账号"), .02f, .26f, .46f, .56f,
-                        () => ShowNewClientAccount(_clientDialog.transform, person =>
-                        {
-                            account = new ClientAccountLink { UserId = person.id, IdentityCode = person.code,
-                                AccountCode = person.friend_code, DisplayName = person.name, Backend = BackendClient.BaseUrl };
-                            if (string.IsNullOrWhiteSpace(name.text)) name.text = person.name;
-                            ImportAccountPhoto(person);
-                            fieldChanged("account");
-                        }));
-
-                float linkWidth = showNewAccount ? .23f : .30f;
-                float friendsX = showNewAccount ? .75f : .35f;
-                ClientAccountActionButton(accountRow, F("Add from account ID", "从账号 ID 添加"),
-                    showNewAccount ? .50f : .02f, .26f, linkWidth, .56f, () => SelectAccount(false));
+                    LinkAction(F("+ New account", "+ 新建账号"), .02f, .40f,
+                        () => ShowNewClientAccount(_clientDialog.transform, ApplyLinkedAccount));
+                LinkAction(F("Add from account ID", "从账号 ID 添加"), showNewAccount ? .44f : .02f, .26f,
+                    () => ShowClientAccountPicker(_clientDialog.transform, false, ApplyLinkedAccount));
                 if (BackendClient.Instance.ExternalContactsAllowed)
-                    ClientAccountActionButton(accountRow, F("Add from friends", "从好友添加"),
-                        friendsX, .26f, linkWidth, .56f, () => SelectAccount(true));
-                else
-                    ClientText(accountRow, F("Link an account to this client", "为来访者关联账号"),
-                        12, showNewAccount ? friendsX : .52f, .26f, showNewAccount ? linkWidth : .45f, .56f, HomeMuted);
+                    LinkAction(F("Add from friends", "从好友添加"), showNewAccount ? .72f : .30f, .26f,
+                        () => ShowClientAccountPicker(_clientDialog.transform, true, ApplyLinkedAccount));
             }
-            float referenceX = narrow ? .02f : .52f, referenceY = narrow ? .575f : .66f;
-            var reference = Field("clients.reference", original?.Reference, referenceX, referenceY, 60);
+            float referenceX = narrow ? .02f : .52f, referenceY = narrow ? nameY - rowStep : nameY;
+            var reference = Field("clients.reference", defaultReference, referenceX, referenceY, 60);
             InlineError(form, "clients.invalid_name", .02f, nameY, fieldWidth, fieldErrorHeight);
             InlineError(form, "clients.duplicate_reference", referenceX, referenceY, fieldWidth, fieldErrorHeight);
             string dob = original?.DateOfBirth ?? "";
-            float dobY = narrow ? .46f : .49f;
-            ClientText(form, Localization.Get("clients.dob"), 12, .02f, dobY + fieldHeight, fieldWidth, narrow ? .034f : .05f, HomeMuted);
+            float dobY = referenceY - rowStep;
+            ClientText(form, Localization.Get("clients.dob"), 12, .02f, dobY + fieldHeight, fieldWidth, labelHeight, HomeMuted);
             Button dateButton = null;
             dateButton = ClientEditorSecondaryButton(form, ClientDateLabel(dob), .02f, dobY, fieldWidth, fieldHeight,
                 () => ShowClientDatePicker(_clientDialog.transform, dob, value =>
@@ -767,20 +859,35 @@ namespace Sandplay.Core
                     fieldChanged(null);
                 }));
             InlineError(form, "clients.invalid_dob", .02f, dobY, fieldWidth, fieldErrorHeight);
-            var phone = Field("clients.phone", original?.Phone, narrow ? .02f : .52f, narrow ? .345f : dobY, 60);
-            float emailY = narrow ? .23f : .32f;
-            var email = Field(F("Email *", "邮箱 *"), original?.Email, .02f, emailY, 150);
+            float genderY = narrow ? dobY - rowStep : dobY;
+            float genderX = narrow ? .02f : .52f;
+            ClientText(form, Localization.Get("clients.gender"), 12, genderX, genderY + fieldHeight, fieldWidth, labelHeight, HomeMuted);
+            var genderRow = ClientRect(form, "Gender", genderX, genderY, fieldWidth, fieldHeight);
+            var genders = new[] { "", "male", "female" };
+            var genderOptions = new[] { Localization.Get("clients.gender_select"), ClientGenderLabel("male"), ClientGenderLabel("female") };
+            var gender = SettingsDropdown(genderRow, "GenderDropdown", genderOptions, Mathf.Max(0, Array.IndexOf(genders, original?.Gender)), null, true);
+            var genderRect = (RectTransform)gender.transform;
+            genderRect.anchorMin = Vector2.zero;
+            genderRect.anchorMax = Vector2.one;
+            genderRect.offsetMin = genderRect.offsetMax = Vector2.zero;
+            float emailY = genderY - rowStep;
+            var email = Field("clients.email_required", original == null ? suggestedEmail : original.Email, .02f, emailY, 320);
+            email.contentType = TMP_InputField.ContentType.EmailAddress;
             InlineError(form, "clients.invalid_email", .02f, emailY, fieldWidth, fieldErrorHeight);
-            ClientText(form, Localization.Get("clients.notes"), 12, .02f, narrow ? .17f : .225f, .96f, narrow ? .032f : .05f, HomeMuted);
-            var notes = ClientInput(form, original?.Notes ?? "", "", .02f, .03f, .96f, narrow ? .14f : .195f, 2000);
+            float phoneY = narrow ? emailY - rowStep : emailY;
+            var phone = Field("clients.phone", original?.Phone, narrow ? .02f : .52f, phoneY, 60);
+            float notesTop = phoneY - fieldErrorHeight - labelHeight;
+            float notesHeight = (narrow ? 132f : 115f) / formHeight;
+            ClientText(form, Localization.Get("clients.notes"), 12, .02f, notesTop, .96f, labelHeight, HomeMuted);
+            var notes = ClientInput(form, original?.Notes ?? "", "", .02f, notesTop - notesHeight, .96f, notesHeight, 2000);
             notes.lineType = TMP_InputField.LineType.MultiLineNewline;
             notes.textComponent.alignment = TextAlignmentOptions.TopLeft;
-            var receiverSection = ClientRow(content, "ReportResultReceiver", narrow ? 640 : 390);
+            var receiverSection = ClientRow(content, "ReportResultReceiver", narrow ? 680 : 430);
             receiverSection.GetComponent<Image>().color = HomeCard;
             ClientText(receiverSection, F("Report result receiver", "报告结果接收人"), 20, .03f, .90f, .94f, .08f, HomeText).fontStyle = FontStyles.Bold;
             var receiver = original?.ReportReceiver;
             // Fixed-size switch inside a full-width, keyboard-accessible click target.
-            var toggleRect = ClientRect(receiverSection, "ClientSelfToggle", .03f, .815f, .94f, 0);
+            var toggleRect = ClientRect(receiverSection, "ClientSelfToggle", .03f, .825f, .94f, 0);
             toggleRect.sizeDelta = new Vector2(0, 44);
             var hitArea = toggleRect.gameObject.AddComponent<Image>(); hitArea.color = Color.clear;
             var trackRect = ClientRect(toggleRect, "Track", 0, .5f, 0, 0);
@@ -836,8 +943,13 @@ namespace Sandplay.Core
                 else { thumbRect.anchoredPosition = new Vector2(x, 0); track.color = color; }
             }
             UpdateSwitch(false);
-            var receiverHint = ClientText(receiverSection, "", 12, .03f, .69f, .94f, .08f, HomeMuted);
-            var receiverFields = ClientRect(receiverSection, "ReceiverFields", .03f, .03f, .94f, .63f);
+            var includeClientRow = ClientRect(receiverSection, "IncludeClientRecipient", .03f, .685f, .94f, .075f);
+            var includeClient = ReportRecipientCheckbox(includeClientRow, receiver?.IncludeClient ?? false);
+            var includeLabel = ClientText(includeClientRow, Localization.Get("report.include_client"), 13, 0, 0, 1, 1, HomeText);
+            includeLabel.rectTransform.offsetMin = new Vector2(38, 0);
+            includeLabel.raycastTarget = false;
+            var receiverHint = ClientText(receiverSection, "", 12, .03f, .61f, .94f, .065f, HomeMuted);
+            var receiverFields = ClientRect(receiverSection, "ReceiverFields", .03f, .03f, .94f, .57f);
             float rw = narrow ? 1f : .47f, rh = narrow ? .10f : .19f;
             float receiverErrorHeight = narrow ? .066f : .10f;
             TMP_InputField ReceiverField(string label, string value, float x, float y, int limit, string errorKey)
@@ -862,17 +974,22 @@ namespace Sandplay.Core
             void RefreshReceiver()
             {
                 receiverFields.gameObject.SetActive(!selfToggle.isOn);
+                includeClientRow.gameObject.SetActive(!selfToggle.isOn);
                 receiverHint.text = selfToggle.isOn ? F("Uses the client's email above: ", "使用上方来访者邮箱：") + email.text.Trim()
+                    : includeClient.isOn ? Localization.Get("report.receiver_both")
                     : F("Reports are intended for the receiver below, rather than the client.", "报告接收人为下方指定人员。");
             }
             selfToggle.onValueChanged.AddListener(_ => { UpdateSwitch(true); RefreshReceiver(); });
+            includeClient.onValueChanged.AddListener(_ => RefreshReceiver());
             email.onValueChanged.AddListener(_ => RefreshReceiver());
             RefreshReceiver();
-            var error = ClientText(box, "", 12, .05f, .102f, .90f, .035f, errorColor);
+            var error = ClientText(box, recoverable ? "" : Localization.Get("clients.account_draft_error"),
+                12, .05f, .102f, .90f, .035f, errorColor);
             error.name = "ProfileError";
             ClientReportReceiver ReadReceiver() => new ClientReportReceiver
             {
                 ClientSelf = selfToggle.isOn,
+                IncludeClient = !selfToggle.isOn && includeClient.isOn,
                 Name = selfToggle.isOn ? "" : receiverName.text.Trim(),
                 Email = selfToggle.isOn ? "" : receiverEmail.text.Trim(),
                 Phone = selfToggle.isOn ? "" : receiverPhone.text.Trim(),
@@ -959,9 +1076,20 @@ namespace Sandplay.Core
                     error.text = Localization.Get("clients.photo_error");
                 }, Localization.Get("clients.choose_photo"));
             });
-            if (!narrow) ClientText(form, F("A valid client email is required. An app account is optional.", "必须填写有效的来访者邮箱。应用账号为选填。"), 12, .52f, .30f, .46f, .10f, HomeMuted);
-            ClientEditorSecondaryButton(box, "dialog.cancel", .49f, .035f, .21f, .065f, CloseClientDialog);
+            string closeLabel = createdAccount != null && recoverable ? "clients.finish_later" : "dialog.cancel";
+            var cancel = ClientEditorSecondaryButton(box, closeLabel, .49f, .035f, .21f, .065f, CloseClientDialog);
             var save = ClientButton(box, "clients.save", .73f, .035f, .22f, .065f, null, true);
+            StyleWorkspaceAction(save, true);
+            if (narrow)
+            {
+                float touch = 48 * WorkspaceTouchScale;
+                _clientDialog.AddComponent<KeyboardAwareLayout>().Configure(null, (size, keyboard) =>
+                {
+                    WorkspaceLayout.Body(content.parent, 0, 1, formTop, keyboard + touch + 36, 14, 14);
+                    WorkspaceLayout.Bottom(cancel.transform, 0, .5f, 14 + keyboard, touch, 16, 5);
+                    WorkspaceLayout.Bottom(save.transform, .5f, 1, 14 + keyboard, touch, 5, 16);
+                });
+            }
             var saveLabel = save.GetComponentInChildren<TMP_Text>();
             var spinner = ClientRect(save.transform, "Spinner", .15f, .5f, 0f, 0f);
             spinner.sizeDelta = new Vector2(14f, 14f);
@@ -992,13 +1120,14 @@ namespace Sandplay.Core
                 if (photoLoading) { error.text = F("Loading profile photo. Please wait, or remove it to continue.", "正在加载头像，请稍候，或移除头像后继续。"); return; }
 
                 var dialogAtSave = _clientDialog;
+                var storeAtSave = ClientStore;
                 int epoch = LocalAccountStorage.Epoch;
                 byte[] photoAtSave = draftPhoto;
                 bool replacePhoto = photoChanged;
                 pendingClient = new ClientRecord
                 {
                     Id = pendingClient?.Id ?? original?.Id, Name = name.text, Reference = reference.text,
-                    DateOfBirth = dob, Phone = phone.text.Trim(), Email = email.text.Trim(),
+                    DateOfBirth = dob, Gender = genders[gender.value], Phone = phone.text.Trim(), Email = email.text.Trim(),
                     Notes = notes.text.Trim(), Archived = original?.Archived ?? false, Account = account,
                     ReportReceiver = ReadReceiver(),
                     AccountPhotoSuppressed = replacePhoto ? photoAtSave == null : original?.AccountPhotoSuppressed ?? false
@@ -1013,8 +1142,14 @@ namespace Sandplay.Core
                 }
                 void Saved(ClientRecord client)
                 {
+                    if (createdAccount != null)
+                    {
+                        try { storeAtSave.CompleteNewClientAccount(createdAccount); }
+                        catch (Exception ex) { Debug.LogWarning("[Clients] Could not clear the account draft: " + ex.GetType().Name); }
+                    }
                     if (!IsCurrent()) return;
                     _selectedClientId = client.Id;
+                    _clientProfileOpen = true;
                     _clientSearch = "";
                     _clientSearchInput?.SetTextWithoutNotify("");
                     _includeArchivedClients = client.Archived;
@@ -1031,7 +1166,7 @@ namespace Sandplay.Core
                 void SaveProfile()
                 {
                     if (!IsCurrent()) return;
-                    try { ClientStore.SaveAsync(pendingClient, photoAtSave, replacePhoto, original == null, Saved, Failed); }
+                    try { storeAtSave.SaveAsync(pendingClient, photoAtSave, replacePhoto, original == null, Saved, Failed); }
                     catch (ArgumentException ex) { Failed(ex.Message); }
                     catch (Exception) { Failed("clients.storage_error"); }
                 }
@@ -1047,7 +1182,10 @@ namespace Sandplay.Core
             });
         }
 
-        private Transform ClientDialog(string title, float width, float height)
+        private Transform ClientDialog(string title, float width, float height) =>
+            WorkspaceDialog(title, width, height, fullPage: false);
+
+        private Transform WorkspaceDialog(string title, float width, float height, bool fullPage, bool centerOnPhone = false)
         {
             CloseClientDialog();
             Canvas.ForceUpdateCanvases();
@@ -1056,17 +1194,22 @@ namespace Sandplay.Core
             _clientDialog.AddComponent<Image>().color = new Color(0, 0, 0, HomeIsLight ? .42f : .72f);
             Sandplay.UI.DialogBackdrop.Apply(_clientDialog.GetComponent<Image>());
             var card = ClientRect(_clientDialog.transform, "Card", .5f, .5f, 0, 0);
-            var available = ((RectTransform)_safeArea.transform).rect.size;
-            card.sizeDelta = new Vector2(Mathf.Min(width, available.x - 32), Mathf.Min(height, available.y - 32));
-            card.gameObject.AddComponent<Image>().color = HomeCard;
-            ApplyHomeRoundedCorners(card.GetComponent<Image>(), 14f);
-            var outline = card.gameObject.AddComponent<Outline>();
-            outline.effectColor = HomeCardBorder;
-            outline.effectDistance = new Vector2(1,-1);
-            ClientText(card, title, 24, .05f, .865f, .78f, .10f, HomeText);
-            var close = CreateMenuButton(card, "Close", "×", new Vector2(.88f,.89f), new Vector2(.95f,.96f), HomeChromeButton);
-            close.GetComponentInChildren<TextMeshProUGUI>().color = HomeText;
+            PlaceWorkspaceDialog(card, width, height, fullPage, centerOnPhone);
+            StyleWorkspaceCard(card.gameObject.AddComponent<Image>());
+            var heading = ClientText(card, title, 25, .05f, .865f, .78f, .105f, EntryInk);
+            heading.fontStyle = FontStyles.Bold;
+            var close = CreateMenuButton(card, "Close", "×", Vector2.zero, Vector2.one, WorkspaceCard);
+            WorkspaceLayout.Top(close.transform, 1, 1, 17, 44, -56, 12);
+            close.GetComponentInChildren<TextMeshProUGUI>().color = EntryInk;
             close.onClick.AddListener(CloseClientDialog);
+            if (CompactWorkspace)
+            {
+                heading.fontSizeMin = 16;
+                heading.fontSizeMax = 21;
+                heading.enableWordWrapping = false;
+                WorkspaceLayout.Top(heading.transform, 0, 1, centerOnPhone ? 10 : 15, 44, 18, 62);
+                WorkspaceLayout.Top(close.transform, 1, 1, centerOnPhone ? 10 : 15, 44, -56, 10);
+            }
             return card;
         }
 
@@ -1171,7 +1314,7 @@ namespace Sandplay.Core
             var button = ClientButton(parent, key, x, y, w, h, action);
             var image = button.GetComponent<Image>();
             image.color = HomeIsLight ? new Color(.025f, .42f, .39f) : new Color(.035f, .43f, .41f);
-            var border = button.gameObject.AddComponent<Outline>();
+            var border = button.GetComponent<Outline>() ?? button.gameObject.AddComponent<Outline>();
             border.effectColor = HomeIsLight ? new Color(.015f, .30f, .28f) : new Color(.14f, .67f, .62f);
             border.effectDistance = new Vector2(1, -1);
             var shadow = button.gameObject.AddComponent<Shadow>();
@@ -1199,8 +1342,8 @@ namespace Sandplay.Core
             var button = ClientButton(parent, key, x, y, w, h, action);
             var image = button.GetComponent<Image>();
             image.color = HomeIsLight ? new Color(.90f,.96f,.95f,1f) : HomeChromeButton;
-            var outline = button.gameObject.AddComponent<Outline>();
-            outline.effectColor = HomeIsLight ? new Color(.03f,.48f,.46f,.32f) : HomeCardBorder;
+            var outline = button.GetComponent<Outline>() ?? button.gameObject.AddComponent<Outline>();
+            outline.effectColor = HomeIsLight ? new Color(.03f,.48f,.46f,.32f) : DarkActionStyle.Border;
             outline.effectDistance = new Vector2(1f,-1f);
             var text = button.GetComponentInChildren<TextMeshProUGUI>();
             if (text != null) text.color = HomeIsLight ? HomePrimary : HomeText;
@@ -1224,10 +1367,7 @@ namespace Sandplay.Core
             text.enableAutoSizing = false;
             text.overflowMode = TextOverflowModes.Overflow;
             var hint = ClientText(viewport, placeholder, 13, 0,0,1,1,HomeMuted);
-            var input = rect.gameObject.AddComponent<TMP_InputField>();
-            input.textViewport = viewport;
-            input.textComponent = text;
-            input.placeholder = hint;
+            var input = RuntimeTextInput.Add(rect, viewport, text, hint);
             input.characterLimit = limit;
             input.text = value;
             return input;

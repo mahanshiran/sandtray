@@ -65,6 +65,10 @@ namespace Gree.UnityWebView
     
     public class WebViewObject : MonoBehaviour
     {
+        // Sandtray: read-only desktop previews accept wheel input without a click.
+        public bool ScrollOnHover { get; set; }
+        public Action<int, int> PageContextClick { get; set; }
+
         Callback onJS;
         Callback onError;
         Callback onHttpError;
@@ -1896,6 +1900,33 @@ namespace Gree.UnityWebView
 #endif
         }
     
+#if UNITY_EDITOR_OSX || UNITY_STANDALONE_OSX || UNITY_EDITOR_WIN || (UNITY_STANDALONE_WIN && !UNITY_EDITOR)
+        // Desktop WebViews are rendered to a Unity texture, so their native menus cannot anchor to the canvas.
+        private bool HandlePageContextClick(Event mouse)
+        {
+            if (!ForwardPageContextClick(mouse.type, mouse.button, mouse.control, mouse.mousePosition)) return false;
+            if (hasFocus) mouse.Use();
+            return true;
+        }
+
+        private bool ForwardPageContextClick(EventType type, int button, bool control, Vector2 position)
+        {
+            if (PageContextClick == null || (type != EventType.MouseDown && type != EventType.MouseUp && type != EventType.MouseDrag))
+                return false;
+            bool secondary = button == 1;
+#if UNITY_EDITOR_OSX || UNITY_STANDALONE_OSX
+            secondary |= button == 0 && control;
+#endif
+            if (!secondary) return false;
+
+            var point = new Vector2(position.x, Screen.height - position.y);
+            if (type != EventType.MouseDrag) hasFocus = rect.Contains(point);
+            if (hasFocus && type == EventType.MouseDown)
+                PageContextClick((int)(point.x - rect.x), (int)(rect.yMax - point.y));
+            return true;
+        }
+#endif
+
 #if UNITY_EDITOR_OSX || UNITY_STANDALONE_OSX
         void OnApplicationFocus(bool focus)
         {
@@ -2019,10 +2050,19 @@ namespace Gree.UnityWebView
         public int bitmapRefreshCycle = 1;
         public int devicePixelRatio = 1;
     
-        // Sandtray: Command shortcuts are absent from Input.inputString. Forward
-        // key-downs with modifiers once, instead of treating them as typed text.
+        // Sandtray: Send shortcuts, navigation and deletion as native key events.
         [DllImport("WebView")]
         private static extern void _CWebViewPlugin_SendEditingKey(IntPtr instance,string characters,ushort keyCode,int modifiers);
+        [DllImport("WebView")]
+        private static extern int _CWebViewPlugin_CopyImage(byte[] bytes, int length, string contentType, string html);
+
+        public bool CopyMacImage(byte[] bytes, string contentType, string html)
+        {
+            if (webView == IntPtr.Zero || !visibility) return false;
+            try { return _CWebViewPlugin_CopyImage(bytes, bytes.Length, contentType, html) != 0; }
+            catch (EntryPointNotFoundException) { return false; } // Unity may still have the previous bundle loaded.
+        }
+
         public void SendMacEditingKey(string characters,ushort keyCode,int modifiers)
         {
             if(webView!=IntPtr.Zero&&visibility)_CWebViewPlugin_SendEditingKey(webView,characters,keyCode,modifiers);
@@ -2059,7 +2099,8 @@ namespace Gree.UnityWebView
         {
             string chars=MacKeyCharacters(key);
             bool navigation=key==KeyCode.LeftArrow||key==KeyCode.RightArrow||key==KeyCode.UpArrow||key==KeyCode.DownArrow||key==KeyCode.Home||key==KeyCode.End;
-            if(chars==null||(!command&&!control&&!navigation&&!(alt&&(key==KeyCode.Backspace||key==KeyCode.Delete))))return false;
+            bool deletion=key==KeyCode.Backspace||key==KeyCode.Delete;
+            if(chars==null||(!command&&!control&&!navigation&&!deletion))return false;
             if(lastEditingKeyFrame==Time.frameCount&&lastEditingKey==key)return true;
             lastEditingKeyFrame=Time.frameCount;lastEditingKey=key;
             SendMacEditingKey(chars,MacVirtualKey(key),(command?1:0)|(shift?2:0)|(alt?4:0)|(control?8:0));
@@ -2070,6 +2111,7 @@ namespace Gree.UnityWebView
         {
             if (webView == IntPtr.Zero || !visibility)
                 return;
+            if (HandlePageContextClick(Event.current)) return;
             if(hasFocus&&Event.current.type==EventType.KeyDown&&ForwardMacEditingKey(Event.current.keyCode,
                 Event.current.command,Event.current.shift,Event.current.alt,Event.current.control)) {
                 inputString="";Event.current.Use();return;
@@ -2090,9 +2132,11 @@ namespace Gree.UnityWebView
             case EventType.MouseDrag:
             case EventType.MouseUp:
             case EventType.ScrollWheel:
-                if (hasFocus) {
+                {
                     var p = Event.current.mousePosition;
                     p.y = Screen.height - p.y;
+                    bool hoverScroll = ScrollOnHover && Event.current.type == EventType.ScrollWheel;
+                    if (!(hoverScroll ? rect.Contains(p) : hasFocus)) break;
                     p.x -= rect.x;
                     p.y -= rect.y;
                     int mouseState = 0;
@@ -2111,8 +2155,11 @@ namespace Gree.UnityWebView
             case EventType.Repaint:
                 while (!string.IsNullOrEmpty(inputString)) {
                     var keyChars = inputString.Substring(0, 1);
-                    var keyCode = (ushort)inputString[0];
                     inputString = inputString.Substring(1);
+                    // The native key path already forwarded these deletion events.
+                    if (keyChars == "\b" || keyChars == "\u007f" || keyChars == "\uf728")
+                        continue;
+                    var keyCode = (ushort)keyChars[0];
                     if (!string.IsNullOrEmpty(keyChars) || keyCode != 0) {
                         var p = Event.current.mousePosition;
                         p.y = Screen.height - p.y;
@@ -2407,6 +2454,7 @@ namespace Gree.UnityWebView
         {
             if (webView == IntPtr.Zero || !visibility)
                 return;
+            if (HandlePageContextClick(Event.current)) return;
             switch (Event.current.type)
             {
             case EventType.MouseDown:
@@ -2425,10 +2473,11 @@ namespace Gree.UnityWebView
             case EventType.MouseDrag:
             case EventType.MouseUp:
             case EventType.ScrollWheel:
-                if (hasFocus)
                 {
                     var p = Event.current.mousePosition;
                     p.y = Screen.height - p.y;
+                    bool hoverScroll = ScrollOnHover && Event.current.type == EventType.ScrollWheel;
+                    if (!(hoverScroll ? rect.Contains(p) : hasFocus)) break;
                     p.x -= rect.x;
                     p.y -= rect.y;
                     int mouseState = 0;

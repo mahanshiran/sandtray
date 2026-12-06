@@ -245,7 +245,9 @@ namespace Sandplay.Core
                     : F("No matching replays.", "没有匹配的回放。"), 14, .04f, .1f, .92f, .8f, HomeMuted);
         }
 
-        private static List<string> ListSessionFiles()
+        private static List<string> ListSessionFiles() => FindSessionFiles(cleanLegacy: true);
+
+        private static List<string> FindSessionFiles(bool cleanLegacy, Action<string, SessionPlayer.HeaderInfo> found = null)
         {
             var result = new List<string>();
             try
@@ -275,6 +277,7 @@ namespace Sandplay.Core
                         if (meta.DurationMs < SessionRecorder.MinSaveDurationMs ||
                             wallMs < SessionRecorder.MinSaveDurationMs)
                         {
+                            if (!cleanLegacy) continue;
                             try
                             {
                                 File.Delete(path);
@@ -290,6 +293,7 @@ namespace Sandplay.Core
                             }
                             continue;
                         }
+                        found?.Invoke(path, meta);
                     }
                     result.Add(path);
                 }
@@ -407,13 +411,16 @@ namespace Sandplay.Core
             delBtn.onClick.AddListener(() => ShowReplayDeleteConfirm(path));
         }
 
-        private void AddHomeReplayCard(Transform parent,string path,bool canPlay,bool latest,int index, List<SessionListEntry> boards, Dictionary<string,string> clientNames)
+        private void AddHomeReplayCard(Transform parent,string path,bool canPlay,bool latest,int index, List<SessionListEntry> boards, Dictionary<string,string> clientNames, bool mobile)
         {
             AddReplayRow(parent,path,canPlay,latest);
             var card=(RectTransform)parent.GetChild(parent.childCount-1);
             void Place(RectTransform rt,float x,float y,float w,float h)
             {rt.anchorMin=new Vector2(x,y);rt.anchorMax=new Vector2(x+w,y+h);rt.pivot=new Vector2(.5f,.5f);rt.offsetMin=rt.offsetMax=Vector2.zero;}
-            Place(card,index*.253f,0,.241f,1);
+            if (mobile)
+                card.gameObject.AddComponent<LayoutElement>().preferredHeight = 235;
+            else
+                Place(card,index*.253f,0,.241f,1);
             card.GetComponent<Image>().color=HomeCard;
             var outline=card.gameObject.AddComponent<Outline>();outline.effectColor=latest?HomePrimary:HomeCardBorder;outline.effectDistance=new Vector2(1,-1);
             SessionPlayer.TryPeek(path,out var meta);

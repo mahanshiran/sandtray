@@ -6,7 +6,13 @@
 static NSString *spState=@"not_enabled", *spTap=@"", *spForeground=@"", *spToken=@"";
 static BOOL spStarting=NO,spWanted=NO;
 static NSUInteger spEpoch=0;
+static NSInteger spChatBadge=0;
 static void SPMain(void (^block)(void)) { dispatch_async(dispatch_get_main_queue(),block); }
+static void SPApplyChatBadge() {
+    NSInteger count=spWanted ? spChatBadge : 0;
+    if (@available(iOS 16.0, *)) [[UNUserNotificationCenter currentNotificationCenter] setBadgeCount:count withCompletionHandler:nil];
+    else [UIApplication sharedApplication].applicationIconBadgeNumber=count;
+}
 
 @interface SandtrayPushController : UnityAppController <UNUserNotificationCenterDelegate>
 @end
@@ -54,6 +60,7 @@ void SandtrayPushEnable() {
         SPMain(^{
             if(epoch!=spEpoch)return;
             if(!granted){spState=@"permission_denied";spStarting=NO;return;}
+            SPApplyChatBadge();
             NSString *path=[[NSBundle mainBundle] pathForResource:@"SandtrayPushConfig" ofType:@"plist"];
             NSDictionary *config=[NSDictionary dictionaryWithContentsOfFile:path];
             if(!config[@"appKey"] || !config[@"appSecret"]){spState=@"configuration_missing";spStarting=NO;return;}
@@ -69,7 +76,9 @@ void SandtrayPushDisable() {
     [[UIApplication sharedApplication] unregisterForRemoteNotifications];
     [[UNUserNotificationCenter currentNotificationCenter] removeAllDeliveredNotifications];
     spState=@"not_enabled";spToken=@"";
+    spChatBadge=0;SPApplyChatBadge();
 }
+void SandtrayPushSetChatBadge(int count) { SPMain(^{spChatBadge=MAX(0,count); if(spWanted)SPApplyChatBadge();}); }
 const char* SandtrayPushState(){return [spState UTF8String];}
 const char* SandtrayPushDevice(){return [[CloudPushSDK getDeviceId] UTF8String];}
 const char* SandtrayPushToken(){return [spToken UTF8String];}

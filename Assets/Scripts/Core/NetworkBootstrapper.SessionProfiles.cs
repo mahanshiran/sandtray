@@ -7,6 +7,7 @@ namespace Sandplay.Core
 {
     [Serializable] public class SessionProfile
     {
+        public int user_id;
         public string token, name, user_type, avatar_url, image_data;
         public TherapistProfileData therapist;
     }
@@ -15,6 +16,7 @@ namespace Sandplay.Core
         public SessionProfile[] profiles;
         public string rtc_grant;
         public long rtc_grant_expires_at;
+        public int rtc_grant_expires_in;
     }
     public partial class NetworkBootstrapper
     {
@@ -24,7 +26,7 @@ namespace Sandplay.Core
         private string _profileJson;
         private float _profileRequestTime;
         private string _rtcGrant;
-        private long _rtcGrantExpiresAt;
+        private double _rtcGrantExpiresAt;
         private readonly List<Action<string>> _rtcGrantCallbacks = new();
         public void RequestSessionProfiles(bool force = false)
         {
@@ -36,7 +38,7 @@ namespace Sandplay.Core
         {
             if (!_isOnline || !_relayMode || string.IsNullOrEmpty(_roomCode))
             { onError?.Invoke("No active relay room."); return; }
-            if (!string.IsNullOrEmpty(_rtcGrant) && _rtcGrantExpiresAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 5)
+            if (!string.IsNullOrEmpty(_rtcGrant) && _rtcGrantExpiresAt > Time.realtimeSinceStartupAsDouble + 5)
             { onSuccess?.Invoke(_rtcGrant); return; }
             _rtcGrantCallbacks.Add(onSuccess);
             RequestSessionProfiles(true);
@@ -68,10 +70,13 @@ namespace Sandplay.Core
                 foreach (var profile in data.profiles)
                     if (profile == null || string.IsNullOrEmpty(profile.token) || profile.token.Length > 64) return;
                 _profileJson = json; LiveProfiles = data.profiles; ProfileVersion++;
-                if (!string.IsNullOrEmpty(data.rtc_grant) && data.rtc_grant_expires_at > DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 5)
+                if (!string.IsNullOrEmpty(data.rtc_grant) && data.rtc_grant_expires_at > 0)
                 {
                     _rtcGrant = data.rtc_grant;
-                    _rtcGrantExpiresAt = data.rtc_grant_expires_at;
+                    // Proofs minted by earlier servers have a 30s lifetime.
+                    // Cache briefly even if this device's wall clock differs.
+                    int ttl = data.rtc_grant_expires_in > 0 ? Math.Min(30, data.rtc_grant_expires_in) : 15;
+                    _rtcGrantExpiresAt = Time.realtimeSinceStartupAsDouble + ttl;
                     var callbacks = _rtcGrantCallbacks.ToArray();
                     _rtcGrantCallbacks.Clear();
                     foreach (var callback in callbacks) callback?.Invoke(_rtcGrant);
@@ -79,6 +84,11 @@ namespace Sandplay.Core
             }
             catch (ArgumentException) { }
         }
+        internal void DiscardRtcGrant(string grant)
+        {
+            if (_rtcGrant == grant) _rtcGrant = null;
+        }
+
         private void ClearSessionProfiles()
         {
             LiveProfiles = new SessionProfile[0]; _profileJson = null; _profileRequestTime = 0;

@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
+using Sandplay.UI;
 
 namespace Sandplay.Core
 {
@@ -40,7 +41,7 @@ namespace Sandplay.Core
         private Color HomeObjects => HomeIsLight ? new Color(.97f,.94f,.89f,1) : HomeCard;
         private Color HomeTeal => HomeIsLight ? new Color(.91f,.97f,.96f,1) : HomeCard;
         private Color HomeAccountCard => Color.clear;
-        private Color HomeChromeButton => HomeIsLight ? new Color(.965f,.973f,.971f,1) : new Color(.08f,.15f,.18f,1);
+        private Color HomeChromeButton => HomeIsLight ? new Color(.965f,.973f,.971f,1) : DarkActionStyle.Fill;
         private Color HomeChromeIcon => HomeText;
         private Color HomeSidebarMuted => new Color(.66f,.77f,.80f,1);
         private Color HomeFriendsPanel => HomeIsLight ? new Color(.018f,.125f,.13f,.84f) : new Color(.012f,.085f,.10f,.92f);
@@ -51,17 +52,29 @@ namespace Sandplay.Core
 
         // Section navigation is deliberately distinct from filled action buttons.
         // Keep the full tab clickable, with a quiet baseline and a selected underline.
-        private void StyleContentTab(Button button, bool selected)
+        private void StyleContentTab(Button button, bool selected, bool vertical = false)
         {
             if (button == null) return;
             var surface = button.GetComponent<Image>();
-            if (surface != null) surface.color = Color.clear;
+            if (surface != null)
+            {
+                surface.color = Color.clear;
+                if (surface.TryGetComponent<Outline>(out var outline) && outline.effectColor == DarkActionStyle.Border)
+                    outline.enabled = false;
+            }
             button.transition = Selectable.Transition.None;
             var label = button.GetComponentInChildren<TMP_Text>();
             if (label != null)
             {
-                label.color = selected ? HomePrimary : HomeMuted;
+                label.color = selected ? EntryInk : HomeMuted;
                 label.fontStyle = selected ? FontStyles.Bold : FontStyles.Normal;
+                label.enableAutoSizing = true;
+                label.fontSizeMin = 10;
+                label.fontSizeMax = 16 * WorkspaceTouchScale;
+                label.enableWordWrapping = false;
+                label.overflowMode = TextOverflowModes.Ellipsis;
+                label.margin = new Vector4(vertical ? 10 : 4, 0, 4, 0);
+                label.raycastTarget = false;
             }
             var baseline = button.transform.Find("TabBaseline") as RectTransform;
             if (baseline == null)
@@ -70,9 +83,9 @@ namespace Sandplay.Core
                 line.transform.SetParent(button.transform, false);
                 baseline = (RectTransform)line.transform;
                 baseline.anchorMin = new Vector2(0, 0);
-                baseline.anchorMax = new Vector2(1, 0);
+                baseline.anchorMax = vertical ? Vector2.up : Vector2.right;
                 baseline.offsetMin = Vector2.zero;
-                baseline.offsetMax = new Vector2(0, 1);
+                baseline.offsetMax = vertical ? Vector2.right : Vector2.up;
                 line.GetComponent<Image>().raycastTarget = false;
             }
             baseline.GetComponent<Image>().color = HomeCardBorder;
@@ -82,14 +95,31 @@ namespace Sandplay.Core
                 var line = new GameObject("TabIndicator", typeof(RectTransform), typeof(Image));
                 line.transform.SetParent(button.transform, false);
                 indicator = (RectTransform)line.transform;
-                indicator.anchorMin = indicator.anchorMax = new Vector2(.5f, 0);
-                indicator.pivot = new Vector2(.5f, 0);
                 line.GetComponent<Image>().raycastTarget = false;
+                if (vertical)
+                {
+                    indicator.anchorMin = new Vector2(0, .2f);
+                    indicator.anchorMax = new Vector2(0, .8f);
+                    indicator.offsetMin = Vector2.zero;
+                    indicator.offsetMax = new Vector2(3, 0);
+                }
+                else
+                {
+                    indicator.anchorMin = indicator.anchorMax = new Vector2(.5f, 0);
+                    indicator.pivot = new Vector2(.5f, 0);
+                    indicator.anchoredPosition = Vector2.zero;
+                    WorkspaceLayout.Track(button.transform, size => FitContentTabUnderline(indicator, label, size.x));
+                }
             }
-            indicator.sizeDelta = new Vector2(label == null ? 64f : Mathf.Clamp(label.preferredWidth + 20f, 48f, 124f), 3f);
-            indicator.anchoredPosition = Vector2.zero;
+            if (!vertical) FitContentTabUnderline(indicator, label, ((RectTransform)button.transform).rect.width);
             indicator.GetComponent<Image>().color = HomePrimary;
             indicator.gameObject.SetActive(selected);
+        }
+
+        private static void FitContentTabUnderline(RectTransform indicator, TMP_Text label, float tabWidth)
+        {
+            float preferred = label == null ? 64 : Mathf.Clamp(label.preferredWidth + 20, 48, 124);
+            indicator.sizeDelta = new Vector2(Mathf.Min(preferred, Mathf.Max(0, tabWidth - 12)), 3);
         }
 
         private Color HomeIconAccent(string iconKey)
@@ -119,10 +149,10 @@ namespace Sandplay.Core
             _mainMenuPanel = null;
             _secondaryHomeHeader = null;
             _secondaryHomeHeaderTitle = null;
-            _secondaryHomeHeaderNewBoard = null;
             _secondaryHomeHeaderBell = null;
             _secondaryHomeHeaderSettings = null;
             _secondaryHomeHeaderAccount = null;
+            _settingsSignOut = null;
             oldMenu.SetActive(false);
             if (Application.isPlaying) Destroy(oldMenu); else DestroyImmediate(oldMenu);
             if (_navActiveGradientSprite != null)
@@ -136,6 +166,32 @@ namespace Sandplay.Core
         private bool IsHomeSettingsTransform(Transform transform)
         {
             return transform != null && _mainMenuPanel != null && transform.IsChildOf(_mainMenuPanel.transform);
+        }
+    }
+
+    internal static class DarkActionStyle
+    {
+        internal static readonly Color Fill = new Color32(48, 75, 87, 255);
+        internal static readonly Color Border = new Color32(101, 136, 148, 255);
+
+        internal static void ApplyTint(Selectable action)
+        {
+            var colors = action.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(.90f, .98f, 1f);
+            colors.selectedColor = new Color(.86f, .97f, 1f);
+            colors.pressedColor = new Color(.73f, .83f, .88f);
+            colors.disabledColor = new Color(.58f, .63f, .68f, .38f);
+            colors.colorMultiplier = 1;
+            action.colors = colors;
+        }
+
+        internal static void ApplyBorder(Image image)
+        {
+            var outline = image.GetComponent<Outline>() ?? image.gameObject.AddComponent<Outline>();
+            outline.effectColor = Border;
+            outline.effectDistance = new Vector2(1, -1);
+            outline.enabled = true;
         }
     }
 }

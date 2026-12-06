@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using UnityEngine;
 
 namespace Sandplay.Data
 {
@@ -43,13 +41,8 @@ namespace Sandplay.Data
                         bool tracked;
                         if (review.Target.StartsWith("Sessions/", StringComparison.Ordinal))
                         {
-                            var data = LocalTableImport.Validate(review.Content);
                             var table = new LocalTableCapacity(journal).Find(Path.GetFileName(target));
-                            var entries = journal.Read();
-                            tracked = table != null && (table.State == "saved" || table.State == "active") &&
-                                (data.Reports ?? new List<AnalysisReport>()).All(report => entries.Any(op =>
-                                    op.Path == AggregateCapacityStore.PathFor(AggregateCapacityStore.ReportAggregate(data), "reports.capacity", report.ReportId) &&
-                                    (op.State == "saved" || op.State == "active")));
+                            tracked = table != null && (table.State == "saved" || table.State == "active");
                         }
                         else if (review.Target == "Clients/clients.json")
                         {
@@ -71,17 +64,9 @@ namespace Sandplay.Data
 
                 if (review.Target.StartsWith("Sessions/", StringComparison.Ordinal))
                 {
-                    var data = LocalTableImport.Validate(review.Content);
-                    string[] reports = (data.Reports ?? new List<AnalysisReport>()).Select(r => r.ReportId).ToArray();
-                    void CreateTable()
-                    {
-                        guard();
-                        new LocalCapacityFileStore(journal, send).Create(review.Target, "tables.capacity", review.Content,
-                            id => { guard(); running = false; saved?.Invoke(); }, id => { }, Fail);
-                    }
-                    new AggregateCapacityStore(journal, guard, send).Write(
-                        AggregateCapacityStore.ReportAggregate(data), "reports.capacity",
-                        Array.Empty<string>(), reports, () => { }, CreateTable, Fail);
+                    LocalTableImport.Validate(review.Content);
+                    new LocalCapacityFileStore(journal, send).Create(review.Target, "tables.capacity", review.Content,
+                        id => { guard(); running = false; saved?.Invoke(); }, id => { }, Fail);
                     return;
                 }
                 if (review.Target == "Clients/clients.json")

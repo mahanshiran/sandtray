@@ -24,55 +24,76 @@ namespace Sandplay.Core
             {
                 if(label==null||label!=_hostingWalletLabel)return;
                 label.text=wallet.mode=="off"?F("Hosting usage","主持用量"):wallet.monthly_unlimited?F("Hosting · unlimited","主持 · 无限制"):F("Hosting · ","主持 · ")+AccessDuration(wallet.remaining_seconds)+F(" left"," 剩余");
-            },error=>{if(label!=null&&label==_hostingWalletLabel)label.text=F("Hosting usage · refresh","主持用量 · 刷新");});
+            },error=>{if(label!=null&&label==_hostingWalletLabel)label.text=F("Hosting usage","主持用量");});
         }
         void ShowHostingUsage(int offset=0,string scope=null)
         {
             if(!BackendClient.Instance.IsLoggedIn){OpenLoginScreen(()=>ShowHostingUsage());return;}
             var box=ClientDialog("",880,780);var dialog=_clientDialog;
             var status=ClientText(box,"",13,.05f,.86f,.78f,.035f,HomeMuted);
-            // Keep the usage content close to the card header. Scope tabs, when present,
-            // move the viewport down in the callback below.
+            // Scope filters, when present, move the viewport down in the callback below.
             var list=ClientScroll(box,"HostingUsage",.04f,.06f,.92f,.86f);
-            BackendClient.Instance.FetchHostingUsage(offset,scope,wallet=>
+            var scopeFilters = CreateWorkspaceFilterRow(box, "UsageScopes", .05f, .79f, .90f, .07f);
+            MobileListGestures gestures = null;
+            bool loading = false, hasMore = false;
+            int nextOffset = 0;
+            string currentScope = scope;
+            bool Current() => dialog != null && dialog == _clientDialog;
+            var previous = ClientButton(box,"‹",.05f,.025f,.2f,.065f,()=>ShowHostingUsage(Math.Max(0,offset-50),currentScope));
+            var next = ClientButton(box,"›",.29f,.025f,.2f,.065f,()=>ShowHostingUsage(offset+50,currentScope));
+            void SetControls(bool mobile)
             {
-                if(dialog==null||dialog!=_clientDialog)return;
-                var scopes=wallet.available_scopes??Array.Empty<string>();
-                if(scopes.Length>1)
+                previous.gameObject.SetActive(!mobile && offset > 0);
+                next.gameObject.SetActive(!mobile && hasMore);
+            }
+            void Load(bool append)
+            {
+                if (loading || !Current()) return;
+                loading = true;
+                int requestedOffset = gestures.IsMobile ? (append ? nextOffset : 0) : offset;
+                status.text = append ? F("Loading more…", "正在加载更多…") : F("Loading…", "正在加载…");
+                BackendClient.Instance.FetchHostingUsage(requestedOffset,currentScope,wallet=>
                 {
-                    ((RectTransform)list.parent).anchorMax=new Vector2(.96f,.78f);
-                    float width=.43f;
-                    for(int i=0;i<scopes.Length;i++)
+                    if (!Current()) return;
+                    bool mobile = gestures.IsMobile;
+                    currentScope = wallet.scope;
+                    hasMore = wallet.has_more;
+                    nextOffset = requestedOffset + 50;
+                    gestures.HasMore = hasMore && wallet.sessions?.Length > 0;
+                    SetControls(mobile);
+                    if (append)
+                    {
+                        RenderHostingSessions(list, wallet.sessions);
+                        status.text = "";
+                        loading = false;
+                        return;
+                    }
+                    var scopes=wallet.available_scopes??Array.Empty<string>();
+                    ClearClientChildren(scopeFilters);
+                    ((RectTransform)list.parent).anchorMax=new Vector2(.96f,scopes.Length>1?.78f:.84f);
+                    for(int i=0;scopes.Length>1 && i<scopes.Length;i++)
                     {
                         string tabScope=scopes[i];
                         string title=tabScope=="organization"?F("Organization","机构"):F("Personal","个人");
-                        ClientButton(box,title,.05f+i*.45f,.79f,width,.07f,
-                            ()=>ShowHostingUsage(0,tabScope),tabScope==wallet.scope);
+                        CreateWorkspaceFilterChip(scopeFilters, tabScope, title,
+                            () => ShowHostingUsage(0, tabScope), tabScope == wallet.scope);
                     }
-                }
-                else
-                {
-                    // With no workspace switcher, reclaim the unused title band.
-                    ((RectTransform)list.parent).anchorMax=new Vector2(.96f,.84f);
-                }
-                // Hosting has its own detailed ledger. The access snapshot adds every
-                // other measurable plan allowance to the same usage screen.
-                BackendClient.Instance.FetchAccessSnapshot(
-                    snapshot =>
+                    void Render(AccessSnapshot snapshot)
                     {
-                        if(dialog==null||dialog!=_clientDialog)return;
-                        RenderHostingWallet(box,list,status,wallet,offset,wallet.scope,snapshot);
-                    },
-                    _ =>
-                    {
-                        if(dialog==null||dialog!=_clientDialog)return;
-                        RenderHostingWallet(box,list,status,wallet,offset,wallet.scope,null);
-                    });
-            },error=>{if(dialog!=null&&dialog==_clientDialog)status.text=error;});
+                        if (!Current()) return;
+                        ClearClientChildren(list);
+                        list.parent.GetComponent<ScrollRect>().verticalNormalizedPosition = 1;
+                        RenderHostingWallet(list,status,wallet, snapshot, gestures.IsMobile);
+                        loading = false;
+                    }
+                    BackendClient.Instance.FetchAccessSnapshot(Render, _ => Render(null));
+                },error=>{loading=false;if(Current())status.text=error;});
+            }
+            gestures = UseMobileList(list, () => Load(false), () => Load(true), SetControls);
+            Load(false);
         }
-        void RenderHostingWallet(Transform box,Transform list,TMP_Text status,HostingWallet wallet,int offset,string scope,AccessSnapshot access)
+        void RenderHostingWallet(Transform list,TMP_Text status,HostingWallet wallet,AccessSnapshot access,bool mobile)
         {
-                string workspace=scope=="organization"&&!string.IsNullOrEmpty(wallet.workspace_name)?wallet.workspace_name+" · ":"";
                 status.text=wallet.mode=="off"?F("Usage tracking is not active yet.","用量统计尚未启用。"):"";
                 var orange=new Color(.92f,.55f,.18f);
                 if(wallet.mode!="off")
@@ -133,25 +154,29 @@ namespace Sandplay.Core
                     var limitRow=ClientRow(list,"Session limit",36);
                     ClientText(limitRow,F("Per-session limit: ","每次会话上限：")+(wallet.session_unlimited?F("None","无"):AccessDuration(wallet.session_limit_seconds)),12,.02f,.1f,.96f,.8f,HomeMuted);
                 }
+                if (mobile) RenderPlanUsageDetails(list,wallet,access,orange);
                 ClientText(ClientRow(list,"History heading",44),F("Session history","会话记录"),16,.02f,.05f,.96f,.9f,HomeText);
                 if(wallet.sessions==null || wallet.sessions.Length==0)
                     ClientText(ClientRow(list,"No sessions",44),F("No sessions recorded.","暂无会话记录。"),13,.02f,.05f,.96f,.9f,HomeMuted);
-                foreach(var session in wallet.sessions??Array.Empty<HostingSessionUsage>())
-                {
-                    string date=DateTimeOffset.TryParse(session.started_at,out var start)?start.ToLocalTime().ToString("MMM d · HH:mm"):session.started_at;
-                    var row=ClientRow(list,"Session",46);
-                    ClientText(row,date,13,.025f,.10f,.46f,.80f,HomeText);
-                    ClientText(row,session.status=="active"?F("Active","进行中"):F("Ended","已结束"),11,.49f,.10f,.18f,.80f,session.status=="active"?HomePrimary:HomeMuted);
-                    var duration=ClientText(row,AccessDuration(session.used_seconds),13,.68f,.10f,.29f,.80f,HomeText);duration.alignment=TextAlignmentOptions.MidlineRight;
-                }
-                RenderPlanUsageDetails(list,wallet,access,orange);
-                if(offset>0)ClientButton(box,"‹",.05f,.025f,.2f,.065f,()=>ShowHostingUsage(Math.Max(0,offset-50),scope));
-                if(wallet.has_more)ClientButton(box,"›",.29f,.025f,.2f,.065f,()=>ShowHostingUsage(offset+50,scope));
+                RenderHostingSessions(list, wallet.sessions);
+                if (!mobile) RenderPlanUsageDetails(list,wallet,access,orange);
+        }
+
+        private void RenderHostingSessions(Transform list, HostingSessionUsage[] sessions)
+        {
+            foreach(var session in sessions??Array.Empty<HostingSessionUsage>())
+            {
+                string date=DateTimeOffset.TryParse(session.started_at,out var start)?start.ToLocalTime().ToString("MMM d · HH:mm"):session.started_at;
+                var row=ClientRow(list,"Session",46);
+                ClientText(row,date,13,.025f,.10f,.46f,.80f,HomeText);
+                ClientText(row,session.status=="active"?F("Active","进行中"):F("Ended","已结束"),11,.49f,.10f,.18f,.80f,session.status=="active"?HomePrimary:HomeMuted);
+                var duration=ClientText(row,AccessDuration(session.used_seconds),13,.68f,.10f,.29f,.80f,HomeText);duration.alignment=TextAlignmentOptions.MidlineRight;
+            }
         }
 
         static readonly string[] PlanUsageOrder =
         {
-            "tables.capacity", "reports.capacity", "clients.capacity", "catalog.custom.capacity",
+            "tables.capacity", "clients.capacity", "catalog.custom.capacity",
             "ai.analyze", "pdf.export", "sessions.host_minutes", "sessions.offline_minutes",
             "sessions.session_minutes", "sessions.participants", "cloud.records.capacity", "cloud.storage_bytes"
         };
@@ -159,7 +184,7 @@ namespace Sandplay.Core
         internal static AccessCapability[] PlanUsageCapabilities(AccessSnapshot snapshot)
         {
             var measurable=(snapshot?.capabilities??Array.Empty<AccessCapability>())
-                .Where(item=>item!=null && item.kind!="boolean")
+                .Where(item=>item!=null && item.kind!="boolean" && item.key!="reports.capacity")
                 .ToDictionary(item=>item.key,item=>item);
             return PlanUsageOrder.Where(measurable.ContainsKey).Select(key=>measurable[key])
                 .Concat(measurable.Values.Where(item=>!PlanUsageOrder.Contains(item.key)).OrderBy(item=>item.key))

@@ -101,15 +101,6 @@ namespace Sandplay.Data
                 throw new InvalidOperationException("A stable table identity is required for report capacity.");
             return "Boards/"+data.BoardHistoryId;
         }
-        public static void RequireSameReports(string previous,string proposed)
-        {
-            var a=UnityEngine.JsonUtility.FromJson<SessionData>(previous);
-            var b=UnityEngine.JsonUtility.FromJson<SessionData>(proposed);
-            var oldIds=(a.Reports ?? new List<AnalysisReport>()).Select(r=>r.ReportId).OrderBy(x=>x).ToArray();
-            var newIds=(b.Reports ?? new List<AnalysisReport>()).Select(r=>r.ReportId).OrderBy(x=>x).ToArray();
-            if(!oldIds.SequenceEqual(newIds) || (oldIds.Length>0 && a.BoardHistoryId!=b.BoardHistoryId))
-                throw new InvalidOperationException("Report inventory changes require a reserved save or reviewed capacity migration.");
-        }
         public void RequireUnchanged(string aggregate,string capability,IEnumerable<string> before,IEnumerable<string> after)
         {
             guard();

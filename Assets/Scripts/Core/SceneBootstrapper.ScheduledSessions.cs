@@ -4,22 +4,13 @@ using System.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using Sandplay.UI;
 using Sandplay.Data;
 
 namespace Sandplay.Core
 {
     public partial class SceneBootstrapper
     {
-        private bool _scheduledTableMode;
-        private GameObject _scheduledAnalyzeButton, _scheduledReportsButton;
-        private void SetScheduledTableMode(bool scheduled)
-        {
-            _scheduledTableMode=scheduled;
-            if(_scheduledAnalyzeButton!=null)_scheduledAnalyzeButton.SetActive(!scheduled);
-            if(_scheduledReportsButton!=null)_scheduledReportsButton.SetActive(!scheduled);
-            _scheduledAnalyzeButton?.GetComponentInParent<Sandplay.UI.ContentSizedToolDock>(true)?.RefreshVisibleHeight();
-        }
-
         private string _pendingScheduleStartId;
         private string _activeScheduleId;
         private string _activeScheduleRoomCode;
@@ -28,9 +19,29 @@ namespace Sandplay.Core
         internal static bool ScheduleCanStart(string startsAt, DateTimeOffset now)
             => DateTimeOffset.TryParse(startsAt, out var start) && now >= start.AddMinutes(-15);
 
+        internal static bool CanStartScheduleFromList(ScheduledSession item, int viewerId, DateTimeOffset now)
+            => viewerId > 0 && item != null && item.therapist_id == viewerId &&
+               item.kind == "online" && item.status == "accepted" &&
+               !DateTimeOffset.TryParse(item.ended_at, out _) && ScheduleCanStart(item.starts_at, now);
+
+        internal static bool CanEndScheduledSession(ScheduledSession item, int viewerId) =>
+            viewerId > 0 && item != null && item.therapist_id == viewerId &&
+            item.kind == "online" && item.status == "in_progress" && !DateTimeOffset.TryParse(item.ended_at, out _);
+
+        internal static bool CanResumeScheduledSession(ScheduledSession item, int viewerId) =>
+            CanEndScheduledSession(item, viewerId) && !IsValidJoinRoomCode(item.room_code);
+
+        private void ResumeScheduledSession(ScheduledSession item)
+        {
+            var saved = SavedRecovery(true, item.id);
+            if (saved != null) ResumeHost(saved);
+            else AuthorizeScheduledHosting(item);
+        }
+
         private void AddScheduledSessionControls(Transform box, GameObject dialog,
             ScheduledSession item, TMP_Text status)
         {
+            if (DateTimeOffset.TryParse(item.ended_at, out _)) return;
             bool therapist = item.therapist_id == BackendClient.Instance.UserId;
             if (item.status == "accepted")
             {
@@ -55,12 +66,14 @@ namespace Sandplay.Core
             {
                 if (therapist)
                 {
-                    ClientButton(box,F("Restart / resume session", "重新开启 / 恢复会话"),.05f,.19f,.57f,.075f,
-                        ()=>AuthorizeScheduledHosting(item),true);
-                    ClientButton(box,F("End session", "结束会话"),.65f,.19f,.30f,.075f,()=>CompleteScheduledSession(item.id,status));
+                    if (CanResumeScheduledSession(item, BackendClient.Instance.UserId))
+                        ClientButton(box,"recovery.resume",.05f,.19f,.57f,.075f,()=>ResumeScheduledSession(item),true);
+                    ClientButton(box,F("End session", "结束会话"),.65f,.19f,.30f,.075f,()=>ConfirmScheduledSessionEnd(item));
                 }
+                else if (ScheduledGuestRecovery(item, BackendClient.Instance.UserId) is SessionRecoveryEntry recovery)
+                    ClientButton(box,"recovery.rejoin",.05f,.19f,.90f,.075f,()=>RejoinScheduledSession(item, recovery),true);
                 else if (IsValidJoinRoomCode(item.room_code))
-                    ClientButton(box,F("Join session", "加入会话"),.05f,.19f,.90f,.075f,
+                    ClientButton(box,"entry.join",.05f,.19f,.90f,.075f,
                         ()=>JoinScheduledRoom(item.id,item.room_code),true);
                 else
                 {
@@ -95,7 +108,7 @@ namespace Sandplay.Core
             var client=BackendClient.Instance;
             if(client==null || !client.IsLoggedIn){OpenLoginScreen(()=>ShowScheduleDetail(item.id));return;}
             if(client.IsOrganizationTherapist && !client.ManagedCanHostSessions)
-            {ShowLockedFeatureDialog(F("Your organization has not allowed this account to host online sessions.","您的机构尚未允许此账户主持在线会话。"));return;}
+            {ShowLockedFeatureDialog(F("Your organization has not allowed this account to host online sessions.","您的机构尚未允许此账户主持在线会话。"), "entry.host_unavailable_title", offerUpgrade: false);return;}
             void Open()
             {
                 client.ActiveHostingOrganizationId=item.organization_id??"";
@@ -108,8 +121,8 @@ namespace Sandplay.Core
                 var loading=BeginUiOperation(F("Preparing session…","正在准备会话…"));
                 client.ConsumeFreeFeature(BackendClient.FeatureHostSession,_=>
                     {if(CompleteUiOperation(loading))Open();},
-                    ()=>{if(CompleteUiOperation(loading))ShowLockedFeatureDialog(Localization.Get("sub.free_host_limit"));},
-                    error=>{if(CompleteUiOperation(loading))ShowLockedFeatureDialog(error);});
+                    ()=>{if(CompleteUiOperation(loading))ShowLockedFeatureDialog(Localization.Get("sub.free_host_limit"), "entry.host_limit_title");},
+                    error=>{if(CompleteUiOperation(loading))ShowLockedFeatureDialog(error, "entry.host_unavailable_title", offerUpgrade: false);});
             }
         }
 
@@ -209,18 +222,73 @@ namespace Sandplay.Core
             });
         }
 
-        private void CompleteScheduledSession(string id,TMP_Text status)
+        private void ConfirmScheduledSessionEnd(ScheduledSession item)
         {
-            var loading=BeginUiOperation(F("Ending session…","正在结束会话…"),20f,()=>
+            var backend = BackendClient.Instance;
+            if (backend == null || !CanEndScheduledSession(item, backend.UserId)) return;
+            var box = ClientDialog(F("End this live session?", "结束此在线会话？"), 560, 330);
+            var dialog = _clientDialog;
+            ClientText(box, F("This will close the room for everyone. The session cannot be resumed.",
+                "会话将对所有参与者关闭，结束后无法恢复。"), 16,.06f,.37f,.88f,.38f,HomeText);
+            var status = ClientText(box, "", 13,.06f,.24f,.88f,.12f,HomeMuted);
+            var cancel = ClientButton(box, "dialog.cancel", .06f,.08f,.42f,.14f,CloseClientDialog);
+            var end = ClientButton(box, F("End session", "结束会话"), .52f,.08f,.42f,.14f,null,true);
+            end.GetComponent<Image>().color = new Color(.62f, .19f, .20f);
+            end.onClick.AddListener(() =>
             {
-                if(status!=null)status.text=F("The request timed out. Please try again.","请求超时，请重试。");
-            });
-            BackendClient.Instance.Schedules(id+"/",new ScheduleAction{action="complete"},
-                _=>{if(CompleteUiOperation(loading))ShowScheduleDetail(id);},error=>
+                cancel.interactable = end.interactable = false;
+                status.text = F("Ending session…", "正在结束会话…");
+                var recovery = SavedRecovery(true, item.id);
+                backend.Schedules(item.id + "/", new ScheduleAction { action = "complete" }, json =>
                 {
-                    if(!CompleteUiOperation(loading))return;
-                    if(status!=null)status.text=error;
-                });
+                    if (dialog == null || dialog != _clientDialog) return;
+                    var result = JsonUtility.FromJson<ScheduledSession>(json);
+                    if (result?.status != "completed")
+                    {
+                        ShowError(F("The server did not confirm the end of the session.", "服务器尚未确认会话结束。"));
+                        return;
+                    }
+                    SaveLiveReview(recovery);
+                    RemoveRecovery(recovery);
+                    _scheduleFilter = 2;
+                    ShowSchedules();
+                    RefreshTherapistReportBadge();
+                }, ShowError);
+            });
+
+            void ShowError(string error)
+            {
+                if (dialog == null || dialog != _clientDialog) return;
+                end.interactable = cancel.interactable = true;
+                status.text = error;
+            }
+        }
+
+        private void HandleScheduledRoomClosed() => HandleScheduledRoomClosed(unavailable: false);
+
+        private void HandleScheduledRoomClosed(bool unavailable)
+        {
+            var network = NetworkBootstrapper.Instance;
+            bool therapist = _hostingRecovery != null || network?.IsHost == true;
+            if (therapist && _recoveryEnding) return;
+            var recovery = therapist ? _hostingRecovery : _guestRecovery;
+            bool scheduled = recovery?.Scheduled == true ||
+                !string.IsNullOrEmpty(_activeScheduleId ?? network?.RelayScheduledSessionId);
+            if (therapist && !unavailable && (SessionManager.Instance?.AutoSaveActive != true || SessionManager.Instance.TrySaveCurrentBoard()))
+                SaveLiveReview(recovery);
+            RemoveRecovery(recovery);
+            _hostingRecovery = null;
+            _activeScheduleId = _activeScheduleRoomCode = null;
+            CancelGuestRecovery();
+            network?.Disconnect();
+            LeaveAgoraSession();
+            LeaveSandbox(showEndedSchedules: scheduled && !unavailable);
+            if (!IsHomeMenuActive) return;
+            if (scheduled && unavailable && BackendClient.Instance.IsLoggedIn) ShowSchedules();
+            else RefreshRecoveryHome();
+            if (!therapist)
+                ShowLockedFeatureDialog(Localization.Get(unavailable ? "recovery.unavailable" : "recovery.ended_by_host"),
+                    unavailable ? "recovery.rejoin_failed_title" : "recovery.ended_title", offerUpgrade: false);
         }
 
         private void PauseActiveScheduledSession()
@@ -231,7 +299,7 @@ namespace Sandplay.Core
                 error=>Debug.LogWarning("[Schedules] Session remains in Ongoing; room pause was not recorded: "+error));
         }
 
-        private void JoinScheduledRoom(string scheduleId,string roomCode)
+        private void JoinScheduledRoom(string scheduleId,string roomCode,bool watchOnly=false)
         {
             if(!IsValidJoinRoomCode(roomCode))return;
             CloseClientDialog();
@@ -246,7 +314,7 @@ namespace Sandplay.Core
                 Clear();if(attempt!=_scheduledJoinAttempt)return;
                 if(_networkPanel!=null){Destroy(_networkPanel);_networkPanel=null;}
                 _mainMenuPanel.SetActive(false);if(_mainMenuBackground!=null)_mainMenuBackground.SetActive(false);
-                SetScheduledTableMode(true);
+                RememberGuestRecovery(scheduleId, null, watchOnly);
                 _sandboxRoot.SetActive(true);_sandboxUI.SetActive(false);BeginJoinedSessionLoading(network);
                 if(_networkCatalogItems==null)LoadCatalogFromAPI();
             };
@@ -256,9 +324,9 @@ namespace Sandplay.Core
                 ShowScheduleDetail(scheduleId);
             };
             network.OnConnected+=connected;network.OnDisconnected+=disconnected;
-            RememberSessionSignInRetry(() => JoinScheduledRoom(scheduleId, roomCode),
+            RememberSessionSignInRetry(() => JoinScheduledRoom(scheduleId, roomCode, watchOnly),
                 () => attempt == _scheduledJoinAttempt && network != null && !network.IsOnline);
-            network.StartClientRelay(RelayAddress,roomCode,PlayerRole.Observer);
+            network.StartClientRelay(RelayAddress,roomCode,PlayerRole.Observer,watchOnly, recoverBySession: true);
         }
     }
 }
@@ -271,8 +339,10 @@ namespace Sandplay.Core
         { public ScheduledSession[] items;public bool has_more;public int pending_count,done_count; }
         [Serializable] private class TherapistReportSave
         { public string report,snapshot_digest;public int revision; }
+        [Serializable] private class TherapistReportDelete
+        { public string action="delete";public int revision; }
         [Serializable] private class TherapistReportSaved
-        { public string report_state;public int report_revision; }
+        { public string report_state, report, client_id;public int report_revision;public string[] deleted_report_ids;public bool organization_scoped; }
         private GameObject _therapistReportsPage,_testReviewChrome;
         private Button _testReviewReopenButton;
 
@@ -284,10 +354,23 @@ namespace Sandplay.Core
                 _testReviewReopenButton.gameObject.SetActive(visible);
         }
         private Transform _therapistReportList;
-        private TMP_Text _therapistReportStatus,_therapistReportNavBadge,_reportPendingBadge;
+        private TMP_Text _therapistReportStatus, _therapistReportNavBadge;
         private Button _reportPendingTab,_reportDoneTab,_reportWorkPrevious,_reportWorkNext;
-        private int _reportWorkOffset,_reportWorkRequest,_reportWorkOwner=-1,_reportWorkEpoch=-1,_reportPendingCount,_reportDoneCount;
+        private const int ReportWorkPageSize = 50;
+        private enum ReportWorkKind { All, Live, Sandtray, Local }
+        private ReportWorkKind _reportWorkKind;
+        private readonly Button[] _reportWorkKindFilters = new Button[4];
+        private int _reportWorkOffset, _reportWorkRequest, _reportWorkOwner = -1, _reportWorkEpoch = -1;
+        private int _cloudReportPendingCount, _cloudReportDoneCount, _localReportPendingCount, _localReportDoneCount;
+        private int _reportWorkClientId, _visibleReportPendingCount, _visibleReportDoneCount;
+        private bool _localReportWorkCountsKnown;
+        private Button _reportWorkClearClient;
+        private string _reportWorkClientName;
         private bool _reportWorkDone;
+        private MobileListGestures _reportWorkGestures;
+        private bool _reportWorkLoading;
+        private int _reportWorkNextOffset;
+        private readonly System.Collections.Generic.HashSet<string> _reportWorkIds = new();
         private double _nextReportWorkRefresh;
         private readonly System.Collections.Generic.Dictionary<string,ScheduledSession> _testReportBoards=new();
         private readonly System.Collections.Generic.List<Behaviour> _testReviewDisabled=new();
@@ -295,98 +378,393 @@ namespace Sandplay.Core
         private void UpdateTherapistReportWork()
         {
             if(!CanUsePersonalClientDirectory)return;
-            int user=BackendClient.Instance.UserId,epoch=LocalAccountStorage.Epoch;
-            if(_reportWorkOwner!=user||_reportWorkEpoch!=epoch)
-            {
-                _reportWorkOwner=user;_reportWorkEpoch=epoch;_testReportBoards.Clear();
-                _nextReportWorkRefresh=0;_reportPendingCount=_reportDoneCount=0;RenderReportWorkCounts();
-            }
+            EnsureReportWorkAccount();
             if(!IsHomeMenuActive||Time.realtimeSinceStartupAsDouble<_nextReportWorkRefresh)return;
             _nextReportWorkRefresh=Time.realtimeSinceStartupAsDouble+(_activeHomeNav=="reports"?5:30);
             RefreshTherapistReportBadge();
         }
+
+        private void EnsureReportWorkAccount()
+        {
+            int user = BackendClient.Instance.UserId;
+            int epoch = LocalAccountStorage.Epoch;
+            if (_reportWorkOwner == user && _reportWorkEpoch == epoch) return;
+            _reportWorkOwner = user;
+            _reportWorkEpoch = epoch;
+            _testReportBoards.Clear();
+            _reportWorkClientId = 0;
+            _reportWorkClientName = null;
+            _reportWorkOffset = 0;
+            _reportWorkNextOffset = 0;
+            _reportWorkLoading = false;
+            _reportWorkKind = ReportWorkKind.All;
+            _reportWorkDone = false;
+            _cloudReportPendingCount = _cloudReportDoneCount = _localReportPendingCount = _localReportDoneCount = 0;
+            _visibleReportPendingCount = _visibleReportDoneCount = 0;
+            _localReportWorkCountsKnown = false;
+            _nextReportWorkRefresh = 0;
+            RenderReportWorkCounts();
+        }
+
         private void RenderReportWorkCounts()
         {
+            int allPending = _cloudReportPendingCount + _localReportPendingCount;
             if(_therapistReportNavBadge!=null&&CanUsePersonalClientDirectory)
             {
-                _therapistReportNavBadge.text=_reportPendingCount>99?"99+":_reportPendingCount.ToString();
-                _therapistReportNavBadge.transform.parent.gameObject.SetActive(_reportPendingCount>0);
+                _therapistReportNavBadge.text = allPending > 99 ? "99+" : allPending.ToString();
+                _therapistReportNavBadge.transform.parent.gameObject.SetActive(allPending > 0);
             }
-            if(_reportPendingTab!=null)_reportPendingTab.GetComponentInChildren<TMP_Text>().text=F("Pending reports","待完成报告")+" ("+_reportPendingCount+")";
-            if(_reportPendingBadge!=null)
-            {_reportPendingBadge.text=_reportPendingCount>99?"99+":_reportPendingCount.ToString();_reportPendingBadge.transform.parent.gameObject.SetActive(_reportPendingCount>0);}
-            if(_reportDoneTab!=null)_reportDoneTab.GetComponentInChildren<TMP_Text>().text=F("Done","已完成")+" ("+_reportDoneCount+")";
+            bool unfiltered = _reportWorkKind == ReportWorkKind.All && _reportWorkClientId == 0;
+            int pending = unfiltered ? allPending : _visibleReportPendingCount;
+            int done = unfiltered ? _cloudReportDoneCount + _localReportDoneCount : _visibleReportDoneCount;
+            if(_reportPendingTab!=null)_reportPendingTab.GetComponentInChildren<TMP_Text>().text=F("Pending reports","待完成报告")+" ("+pending+")";
+            if(_reportDoneTab!=null)_reportDoneTab.GetComponentInChildren<TMP_Text>().text=F("Done","已完成")+" ("+done+")";
         }
-        private void AcceptReportWorkCounts(TherapistReportWorkPage page)
-        {if(page==null)return;_reportPendingCount=page.pending_count;_reportDoneCount=page.done_count;RenderReportWorkCounts();}
+        private (string Board, string ClientId, AnalysisReport Report)[] ReadLocalReportWork()
+        {
+            var manager = SessionManager.Instance;
+            if (manager == null || !manager.WorkspaceIsCurrent)
+                return Array.Empty<(string, string, AnalysisReport)>();
+            var reports = manager.GetLocalBoardReports().ToArray();
+            _localReportPendingCount = reports.Count(entry => string.IsNullOrWhiteSpace(entry.Report.ResultText));
+            _localReportDoneCount = reports.Length - _localReportPendingCount;
+            _localReportWorkCountsKnown = true;
+            return reports;
+        }
+
         private void RefreshTherapistReportBadge()
         {
             if(!CanUsePersonalClientDirectory)return;
-            BackendClient.Instance.Schedules("reports/?state=pending",null,json=>
+            EnsureReportWorkAccount();
+            if (!_localReportWorkCountsKnown)
             {
+                ReadLocalReportWork();
+                RenderReportWorkCounts();
+            }
+            int epoch = LocalAccountStorage.Epoch;
+            BackendClient.Instance.Schedules("reports/?state=pending&include_live=1",null,json=>
+            {
+                if (epoch != LocalAccountStorage.Epoch || !CanUsePersonalClientDirectory) return;
                 var page=JsonUtility.FromJson<TherapistReportWorkPage>(json);
                 if(page==null)return;
-                bool changed=page.pending_count!=_reportPendingCount||page.done_count!=_reportDoneCount;
-                AcceptReportWorkCounts(page);
-                if(changed&&_activeHomeNav=="reports")RefreshTherapistReportsPage();
+                bool changed = page.pending_count != _cloudReportPendingCount || page.done_count != _cloudReportDoneCount;
+                _cloudReportPendingCount = page.pending_count;
+                _cloudReportDoneCount = page.done_count;
+                RenderReportWorkCounts();
+                if (changed && _activeHomeNav == "reports" && _reportWorkKind != ReportWorkKind.Local && !_reportWorkLoading)
+                    RefreshTherapistReportsPage();
             },_=>{});
         }
-        private void BuildTherapistReportsPage()
+        private void BuildTherapistReportsPage(Transform parent)
         {
-            _therapistReportsPage=CreateHomePrimaryPage("TherapistReportsPage");
+            _therapistReportsPage=ClientRect(parent,"TherapistReportsPage",0,0,1,1).gameObject;
             var page=_therapistReportsPage.transform;
             AddHomePageTitle(page,F("Reports","报告"),new Vector2(.01f,.895f),new Vector2(.65f,.985f));
-            ClientButton(page,F("Refresh","刷新"),.87f,.905f,.12f,.07f,RefreshTherapistReportsPage);
+            var refresh = ClientButton(page,F("Refresh","刷新"),.87f,.905f,.12f,.07f,RefreshTherapistReportsPage);
+            refresh.name = "ReportWorkRefresh";
+            _reportWorkClearClient = ClientButton(page, "", .41f, .905f, .44f, .07f, () =>
+            {
+                _reportWorkClientId = 0;
+                _reportWorkClientName = null;
+                _reportWorkOffset = 0;
+                RefreshTherapistReportsPage();
+            });
+            _reportWorkClearClient.name = "ClearReportWorkClient";
+            StyleWorkspaceAction(_reportWorkClearClient);
+            _reportWorkClearClient.gameObject.SetActive(false);
             _reportPendingTab=CreateMenuButton(page,"PendingReportsTab",F("Pending reports","待完成报告"),new Vector2(.01f,.825f),new Vector2(.49f,.885f),Color.clear);
             _reportDoneTab=CreateMenuButton(page,"DoneReportsTab",F("Done","已完成"),new Vector2(.51f,.825f),new Vector2(.99f,.885f),Color.clear);
-            _reportPendingBadge=CreateCountBadge(_reportPendingTab.transform,"PendingReportsBadge");
-            var pendingRect=(RectTransform)_reportPendingBadge.transform.parent;
-            pendingRect.anchorMin=pendingRect.anchorMax=new Vector2(.87f,.5f);pendingRect.anchoredPosition=Vector2.zero;
             void Filter(bool done){_reportWorkDone=done;_reportWorkOffset=0;RefreshTherapistReportsPage();}
             _reportPendingTab.onClick.AddListener(()=>Filter(false));_reportDoneTab.onClick.AddListener(()=>Filter(true));
-            _therapistReportList=ClientScroll(page,"ReportWorkList",.01f,.12f,.98f,.68f);
-            _therapistReportStatus=ClientText(page,"",13,.02f,.055f,.76f,.045f,HomeMuted);
-            _reportWorkPrevious=ClientButton(page,"‹",.84f,.04f,.06f,.055f,()=>{_reportWorkOffset=Math.Max(0,_reportWorkOffset-50);RefreshTherapistReportsPage();});
-            _reportWorkNext=ClientButton(page,"›",.91f,.04f,.06f,.055f,()=>{_reportWorkOffset+=50;RefreshTherapistReportsPage();});
-            _homePages["reports"]=_therapistReportsPage;_therapistReportsPage.SetActive(false);
-        }
-        private void RefreshTherapistReportsPage()
-        {
-            if(_therapistReportList==null||!CanUsePersonalClientDirectory)return;
-            _nextReportWorkRefresh=Time.realtimeSinceStartupAsDouble+5;
-            int request=++_reportWorkRequest;
-            StyleContentTab(_reportPendingTab,!_reportWorkDone);StyleContentTab(_reportDoneTab,_reportWorkDone);
-            _therapistReportStatus.text=F("Loading…","正在加载…");
-            BackendClient.Instance.Schedules("reports/?state="+(_reportWorkDone?"done":"pending")+"&offset="+_reportWorkOffset,null,json=>
+            var filters = CreateWorkspaceFilterRow(page, "ReportKindFilters", .01f, .755f, .98f, .06f);
+            string[] kindLabels = { F("All", "全部"), F("Live sessions", "在线会话"), F("Sandtray sessions", "沙盘会话"), F("Local", "本地") };
+            for (int index = 0; index < kindLabels.Length; index++)
             {
-                if(request!=_reportWorkRequest||_therapistReportList==null)return;
-                var data=JsonUtility.FromJson<TherapistReportWorkPage>(json);AcceptReportWorkCounts(data);
-                ClearClientChildren(_therapistReportList);
-                _reportWorkPrevious.gameObject.SetActive(_reportWorkOffset>0);_reportWorkNext.gameObject.SetActive(data.has_more);
-                _therapistReportStatus.text=_reportWorkDone?F("Saved therapist reports. Reports are shared only when you choose to send them.","已保存的治疗师报告。仅在您选择发送时才会共享报告。"):
-                    F("Completed tests awaiting a therapist's report. Opening a table does not mark it done.","已完成测试，等待治疗师撰写报告。查看沙盘不会标为已完成。");
-                var items=data.items??Array.Empty<ScheduledSession>();
-                if(items.Length==0)ClientText(ClientRow(_therapistReportList,"EmptyReports",120),_reportWorkDone?F("No completed reports yet.","暂无已完成报告。"):F("All caught up. No reports are pending.","暂无待完成报告。"),17,.03f,.20f,.94f,.55f,HomeMuted);
-                foreach(var item in items)
+                var kind = (ReportWorkKind)index;
+                _reportWorkKindFilters[index] = CreateWorkspaceFilterChip(filters, "ReportKind" + kind, kindLabels[index], () =>
                 {
-                    var row=ClientRow(_therapistReportList,"ReportWork",82);
-                    AddScheduleAvatar(row,item.client_id,item.client_avatar_url,item.client_name,.04f,.5f,42);
-                    var name=ClientText(row,item.client_name,18,.085f,.40f,.24f,.40f,HomeText);name.enableWordWrapping=false;name.overflowMode=TextOverflowModes.Ellipsis;
-                    var date=ClientText(row,ScheduleTime(item),12,.085f,.10f,.45f,.24f,HomeMuted);date.enableWordWrapping=false;date.overflowMode=TextOverflowModes.Ellipsis;
-                    if(item.report_state!="done")
-                    {
-                        var pill=ClientRect(row,"ReportStatusBadge",.34f,.33f,.18f,.42f);
-                        var state=ClientText(pill,F("Pending report","待完成报告"),12,.02f,0,.96f,1,new Color(1f,.60f,.20f));state.enableWordWrapping=false;state.alignment=TextAlignmentOptions.Center;
-                    }
-                    var openReport=ClientButton(row,item.report_state=="done"?F("Open report","打开报告"):F("Write report","撰写报告"),0,0,0,0,()=>OpenTestReport(item,_therapistReportStatus),true);
-                    var actionRect=(RectTransform)openReport.transform;
-                    actionRect.anchorMin=actionRect.anchorMax=new Vector2(1f,.5f);
-                    actionRect.pivot=new Vector2(1f,.5f);
-                    actionRect.anchoredPosition=new Vector2(-16f,0f);
-                    var actionLabel=openReport.GetComponentInChildren<TMP_Text>();
-                    actionRect.sizeDelta=new Vector2(Mathf.Max(96f,actionLabel.GetPreferredValues(actionLabel.text).x+28f),36f);
+                    if (_reportWorkKind == kind) return;
+                    _reportWorkKind = kind;
+                    _reportWorkOffset = 0;
+                    _visibleReportPendingCount = _visibleReportDoneCount = 0;
+                    StyleReportWorkTabs();
+                    RenderReportWorkCounts();
+                    RefreshTherapistReportsPage();
+                });
+            }
+            StyleReportWorkTabs();
+            _therapistReportList=ClientScroll(page,"ReportWorkList",.01f,.12f,.98f,.618f);
+            _therapistReportStatus=ClientText(page,"",13,.02f,.055f,.76f,.045f,HomeMuted);
+            _reportWorkPrevious=ClientButton(page,"‹",.84f,.04f,.06f,.055f,()=>{_reportWorkOffset=Math.Max(0,_reportWorkOffset-ReportWorkPageSize);RefreshTherapistReportsPage();});
+            _reportWorkNext=ClientButton(page,"›",.91f,.04f,.06f,.055f,()=>{_reportWorkOffset+=ReportWorkPageSize;RefreshTherapistReportsPage();});
+            _reportWorkPrevious.name = "ReportWorkPrevious";
+            _reportWorkNext.name = "ReportWorkNext";
+            _reportWorkGestures = UseMobileList(_therapistReportList, () =>
+            {
+                if (!_reportWorkLoading) RefreshTherapistReportsPage();
+            }, () =>
+            {
+                if (!_reportWorkLoading) LoadTherapistReportsPage(true);
+            }, mobile =>
+            {
+                refresh.gameObject.SetActive(!mobile);
+                _reportWorkPrevious.gameObject.SetActive(false);
+                _reportWorkNext.gameObject.SetActive(false);
+                ((RectTransform)_therapistReportList.parent).anchorMin = new Vector2(.01f, mobile ? .09f : .12f);
+                if (_reportWorkGestures != null && page.gameObject.activeInHierarchy) RefreshTherapistReportsPage();
+            }, page);
+        }
+
+        private void StyleReportWorkTabs()
+        {
+            StyleContentTab(_reportPendingTab, !_reportWorkDone);
+            StyleContentTab(_reportDoneTab, _reportWorkDone);
+            for (int index = 0; index < _reportWorkKindFilters.Length; index++)
+                StyleWorkspaceFilterChip(_reportWorkKindFilters[index], (int)_reportWorkKind == index);
+        }
+
+        private void RefreshTherapistReportsPage() => LoadTherapistReportsPage(false);
+
+        private void OpenClientReportWork(ClientRecord client)
+        {
+            EnsureReportWorkAccount();
+            _reportWorkClientId = client.Account.UserId;
+            _reportWorkClientName = client.Name;
+            _visibleReportPendingCount = _visibleReportDoneCount = 0;
+            _reportWorkKind = ReportWorkKind.All;
+            _reportWorkDone = false;
+            _reportWorkOffset = 0;
+            ShowHomeSection("reports");
+        }
+
+        private void LoadTherapistReportsPage(bool append)
+        {
+            if (_therapistReportList == null || !CanUsePersonalClientDirectory) return;
+            EnsureReportWorkAccount();
+            bool mobile = _reportWorkGestures?.IsMobile == true;
+            int offset = mobile ? (append ? _reportWorkNextOffset : 0) : _reportWorkOffset;
+            if (!append)
+            {
+                if (_reportWorkGestures != null) _reportWorkGestures.HasMore = false;
+                ClearClientChildren(_therapistReportList);
+                _reportWorkIds.Clear();
+                _therapistReportList.parent.GetComponent<ScrollRect>().verticalNormalizedPosition = 1;
+                _reportWorkPrevious.gameObject.SetActive(false);
+                _reportWorkNext.gameObject.SetActive(false);
+            }
+            _reportWorkLoading = true;
+            _nextReportWorkRefresh = Time.realtimeSinceStartupAsDouble + 5;
+            int request = ++_reportWorkRequest;
+            int epoch = LocalAccountStorage.Epoch;
+            int clientId = _reportWorkClientId;
+            bool done = _reportWorkDone;
+            var kind = _reportWorkKind;
+            _reportWorkClearClient.gameObject.SetActive(clientId > 0);
+            _reportWorkClearClient.GetComponentInChildren<TMP_Text>().text = _reportWorkClientName + "  ×";
+            StyleReportWorkTabs();
+            _therapistReportStatus.text = append ? F("Loading more…", "正在加载更多…") : F("Loading…", "正在加载…");
+
+            var clientNames = new System.Collections.Generic.Dictionary<string, ClientRecord>();
+            var local = Array.Empty<(string Board, string ClientId, AnalysisReport Report)>();
+            if (kind == ReportWorkKind.All || kind == ReportWorkKind.Local)
+            {
+                local = ReadLocalReportWork();
+                if (local.Any(entry => !string.IsNullOrEmpty(entry.ClientId)))
+                {
+                    try { clientNames = ClientStore.GetAll().ToDictionary(client => client.Id); }
+                    catch (Exception error) { Debug.LogWarning("[Reports] Could not read client labels: " + error.GetType().Name); }
                 }
-            },error=>{if(request==_reportWorkRequest&&_therapistReportStatus!=null)_therapistReportStatus.text=error;});
+            }
+            RenderReportWorkCounts();
+            if (clientId > 0)
+                local = local.Where(entry => entry.ClientId != null && clientNames.TryGetValue(entry.ClientId, out var client) &&
+                    client.Account?.UserId == clientId && client.Account.Backend == BackendClient.BaseUrl).ToArray();
+
+            int localPending = local.Count(entry => string.IsNullOrWhiteSpace(entry.Report.ResultText));
+            int localDone = local.Length - localPending;
+            var localMatches = local.Where(entry => done != string.IsNullOrWhiteSpace(entry.Report.ResultText))
+                .OrderByDescending(entry => entry.Report.CreatedAt, StringComparer.Ordinal)
+                .ThenBy(entry => entry.Board, StringComparer.Ordinal)
+                .ThenBy(entry => entry.Report.ReportId, StringComparer.Ordinal).ToArray();
+
+            // The All list puts local boards before cloud reports. Both use one page offset.
+            var localPage = localMatches.Skip(offset).Take(ReportWorkPageSize).ToArray();
+            int cloudOffset = Math.Max(0, offset - localMatches.Length);
+            int cloudSlots = ReportWorkPageSize - localPage.Length;
+
+            void Render(TherapistReportWorkPage page, string error)
+            {
+                if (request != _reportWorkRequest || epoch != LocalAccountStorage.Epoch ||
+                    !CanUsePersonalClientDirectory || _therapistReportList == null) return;
+                _reportWorkLoading = false;
+                bool unfiltered = kind == ReportWorkKind.All && clientId == 0;
+                if (page != null && unfiltered)
+                {
+                    _cloudReportPendingCount = page.pending_count;
+                    _cloudReportDoneCount = page.done_count;
+                }
+                _visibleReportPendingCount = localPending + (page?.pending_count ?? 0);
+                _visibleReportDoneCount = localDone + (page?.done_count ?? 0);
+                RenderReportWorkCounts();
+
+                int count = done ? _visibleReportDoneCount : _visibleReportPendingCount;
+                if (error == null && !mobile && offset > 0 && offset >= count)
+                {
+                    _reportWorkOffset = Math.Max(0, count - 1) / ReportWorkPageSize * ReportWorkPageSize;
+                    RefreshTherapistReportsPage();
+                    return;
+                }
+
+                var items = page?.items ?? Array.Empty<ScheduledSession>();
+                bool hasMore = offset + ReportWorkPageSize < localMatches.Length || items.Length > cloudSlots || page?.has_more == true;
+                _reportWorkPrevious.gameObject.SetActive(!mobile && offset > 0);
+                _reportWorkNext.gameObject.SetActive(!mobile && hasMore);
+                _therapistReportStatus.text = error ?? "";
+                if (mobile)
+                {
+                    _reportWorkNextOffset = offset + ReportWorkPageSize;
+                    _reportWorkGestures.HasMore = hasMore;
+                }
+                if (!append && localPage.Length == 0 && (items.Length == 0 || cloudSlots == 0) && error == null)
+                    ClientText(ClientRow(_therapistReportList, "EmptyReports", 120),
+                        done ? F("No completed reports yet.", "暂无已完成报告。") : F("No pending reports.", "暂无待完成报告。"),
+                        17, .03f, .20f, .94f, .55f, HomeMuted);
+
+                foreach (var entry in localPage)
+                {
+                    if (mobile && !string.IsNullOrEmpty(entry.Report.ReportId) &&
+                        !_reportWorkIds.Add("local/" + entry.Board + "/" + entry.Report.ReportId)) continue;
+                    string client = entry.ClientId != null && clientNames.TryGetValue(entry.ClientId, out var record)
+                        ? record.Name : "-";
+                    string date = DateTimeOffset.TryParse(entry.Report.CreatedAt, out var created)
+                        ? created.ToLocalTime().ToString("g", Localization.Culture) : entry.Report.CreatedAt;
+                    string subtitle = F("Local", "本地") + " · " + client;
+                    if (!string.IsNullOrEmpty(date)) subtitle += " · " + date;
+                    AddBoardReportRow(_therapistReportList, entry.Board, entry.Report, _therapistReportStatus,
+                        entry.Board, subtitle, fromReportsPage: true);
+                }
+                foreach (var item in items.Take(cloudSlots))
+                    if (item != null && (!mobile || _reportWorkIds.Add(item.kind + "/" + item.id)))
+                        AddScheduledReportWorkRow(item);
+            }
+
+            if (kind == ReportWorkKind.Local)
+            {
+                Render(null, null);
+                return;
+            }
+            string filter = kind == ReportWorkKind.Live ? "&kind=live" :
+                kind == ReportWorkKind.Sandtray ? "&kind=sandtray" : "";
+            if (clientId > 0) filter += "&client_id=" + clientId;
+            BackendClient.Instance.Schedules("reports/?state=" + (done ? "done" : "pending") +
+                "&offset=" + cloudOffset + "&include_live=1" + filter, null, json =>
+            {
+                var page = JsonUtility.FromJson<TherapistReportWorkPage>(json);
+                Render(page, page == null ? F("Could not load session reports.", "无法加载会话报告。") : null);
+            }, error => Render(null, error));
+        }
+
+        private void AddScheduledReportWorkRow(ScheduledSession item)
+        {
+            bool live = item.kind == "live_report";
+            var row = ClientRow(_therapistReportList, "ReportWork", 82);
+            StyleWorkspaceCard(row.GetComponent<Image>());
+            AddLocalReportThumbnail(row, null, live ? null : "Test review_" + item.id);
+            var name = ClientText(row, live && item.client_id == 0 ? F("Client to be assigned", "待关联来访者") : item.client_name,
+                18, 0, 0, 1, 0, EntryInk);
+            name.fontStyle = FontStyles.Bold;
+            name.enableWordWrapping = false;
+            string time = live ? F("Live session", "在线会话") : F("Sandtray session", "沙盘会话");
+            time += " · " + ScheduleTime(item);
+            var date = ClientText(row, time, 14, 0, 0, 1, 0, EntryMuted);
+            date.enableWordWrapping = false;
+            void Write()
+            {
+                if (live) OpenLiveSessionReport(item.id, _therapistReportStatus, write: true);
+                else OpenTestReport(item, _therapistReportStatus);
+            }
+            void Delete()
+            {
+                if (live) ConfirmLiveReportDeletion(item);
+                else ConfirmTestReportDeletion(item);
+            }
+            if (item.report_state == "done")
+            {
+                AddCompletedReportActions(row, name, date, () =>
+                {
+                    if (live) OpenLiveSessionReport(item.id, _therapistReportStatus);
+                    else ViewTestReport(item, _therapistReportStatus);
+                }, Write, Delete);
+                return;
+            }
+
+            var openReport = WorkspaceAction(row, F("Write report", "撰写报告"), Write, true);
+            Button delete = null;
+            if (live)
+            {
+                delete = WorkspaceAction(row, "reports.delete", Delete);
+                delete.GetComponent<Image>().color = WorkspaceDanger;
+                delete.GetComponentInChildren<TMP_Text>().color = Color.white;
+            }
+            float buttonWidth = Mathf.Max(103, openReport.GetComponentInChildren<TMP_Text>().preferredWidth + 24);
+            float actionsWidth = buttonWidth + (delete != null ? 94 : 0);
+            WorkspaceLayout.Track(row, size =>
+            {
+                bool narrow = size.x < 500;
+                float textRight = narrow ? 10 : actionsWidth + 32;
+                row.GetComponent<LayoutElement>().preferredHeight = narrow ? 123 : 82;
+                WorkspaceLayout.Top(name.transform, 0, 1, 12, 28, 86, textRight);
+                WorkspaceLayout.Top(date.transform, 0, 1, 41, 24, 86, textRight);
+                WorkspaceLayout.Top(openReport.transform, 1, 1, narrow ? 76 : 19, 42, -12 - buttonWidth, 12);
+                if (delete != null)
+                    WorkspaceLayout.Top(delete.transform, 1, 1, narrow ? 76 : 19, 42, -12 - actionsWidth, 24 + buttonWidth);
+                date.text = narrow ? time : F("Pending report", "待完成报告") + " · " + time;
+            });
+        }
+
+        private void ConfirmTestReportDeletion(ScheduledSession item)
+        {
+            var box=ClientDialog(F("Delete report?","删除报告？"),570,325);
+            var dialog=_clientDialog;
+            ClientText(box,item.client_name+"\n"+ScheduleTime(item),15,.06f,.61f,.88f,.20f,HomeText);
+            ClientText(box,F("The completed test will return to Pending reports. Copies already sent will remain with their recipients.",
+                             "已完成的测试将移回待完成报告。接收人仍可保留已发送的副本。"),
+                14,.06f,.35f,.88f,.23f,HomeMuted);
+            var status=ClientText(box,"",13,.06f,.22f,.88f,.12f,HomeMuted);
+            var cancel=ClientButton(box,"dialog.cancel",.06f,.06f,.42f,.13f,CloseClientDialog);
+            Button confirm=null;
+            confirm=ClientButton(box,"reports.delete",.52f,.06f,.42f,.13f,()=>
+            {
+                confirm.interactable=false;cancel.interactable=false;
+                status.text=F("Deleting report…","正在删除报告…");
+                void Failed(string error)
+                {
+                    if(dialog==null||_clientDialog!=dialog)return;
+                    confirm.interactable=true;cancel.interactable=true;status.text=error;
+                }
+                BackendClient.Instance.Schedules("tests/"+item.id+"/report/",new TherapistReportDelete{revision=item.report_revision},json=>
+                {
+                    var result=JsonUtility.FromJson<TherapistReportSaved>(json);
+                    if(result?.report_state!="pending"||result.deleted_report_ids==null||result.deleted_report_ids.Length==0)
+                    {Failed(F("The server did not confirm deletion.","服务器未确认删除。"));return;}
+                    string board="Test review_"+item.id;
+                    _testReportBoards.Remove(board);
+                    string cacheError=null;
+                    try {SessionManager.Instance?.ApplyScheduledReportDeletions(board,result.deleted_report_ids);}
+                    catch(Exception e){cacheError=e.Message;Debug.LogWarning("[Report deletion] "+e.Message);}
+                    bool confirmedHere=dialog!=null&&_clientDialog==dialog;
+                    if(confirmedHere)CloseClientDialog();
+                    if(_activeHomeNav=="reports")RefreshTherapistReportsPage();else RefreshTherapistReportBadge();
+                    if(cacheError!=null&&confirmedHere)
+                    {
+                        var notice=ClientDialog(F("Report deleted from cloud","云端报告已删除"),520,245);
+                        ClientText(notice,F("The cached copy on this device could not be updated. Reopen the test to sync it.",
+                            "本机缓存未能更新。请重新打开测试以同步。"),15,.06f,.22f,.88f,.53f,HomeText);
+                    }
+                },Failed);
+            });
+            confirm.GetComponent<Image>().color=new Color(.48f,.22f,.22f);
+            confirm.GetComponentInChildren<TMP_Text>().color=Color.white;
         }
 
         private void FetchTestReview(ScheduledSession item,TMP_Text status,Action<string> done)
@@ -401,7 +779,9 @@ namespace Sandplay.Core
                 try
                 {
                     var response=JsonUtility.FromJson<TestAttemptState>(json);
-                    if(string.IsNullOrEmpty(response.snapshot)){if(status!=null)status.text=F("No cloud save is available yet.","暂无云端存档。");return;}
+                    if(response == null || !response.submission_received || response.status != "completed" ||
+                        string.IsNullOrEmpty(response.snapshot))
+                    {if(status!=null)status.text=F("Waiting for the final submission.","正在等待最终提交。");return;}
                     string board="Test review_"+item.id;
                     var manager=SessionManager.Instance;
                     var existing=manager.LoadSessionData(board);
@@ -412,6 +792,7 @@ namespace Sandplay.Core
                     if(!string.IsNullOrEmpty(response.therapist_report))
                     {
                         var report=JsonUtility.FromJson<AnalysisReport>(response.therapist_report);
+                        item.saved_test_report_id = report.ReportId;
                         var local=data.Reports.Find(r=>r.ReportId==report.ReportId);
                         if(local!=null&&local.ResultText!=report.ResultText)
                         {
@@ -421,7 +802,7 @@ namespace Sandplay.Core
                         data.Reports.RemoveAll(r=>r.ReportId==report.ReportId);data.Reports.Add(report);
                     }
                     if(string.IsNullOrEmpty(item.test_client_id))item.test_client_id=response.test_client_id;
-                    manager.RestoreScheduledTest(board,JsonUtility.ToJson(data),item.test_client_id);
+                    manager.RestoreScheduledTest(board,JsonUtility.ToJson(data),item.test_client_id,response.deleted_report_ids);
                     item.report_revision=response.report_revision;item.report_snapshot_digest=response.snapshot_digest;
                     item.status=response.status;
                     if(item.status=="completed")item.report_state=response.report_state;
@@ -431,11 +812,46 @@ namespace Sandplay.Core
                 catch(Exception e){if(status!=null)status.text=e.Message;}
             },error=>{if(!CompleteUiOperation(loading))return;if(status!=null)status.text=error;});
         }
+        private void ViewTestReport(ScheduledSession item, TMP_Text status)
+        {
+            var previous = _clientDialog;
+            string section = _activeHomeNav;
+            int epoch = LocalAccountStorage.Epoch;
+            bool Current() => this != null && _clientDialog == previous && _activeHomeNav == section && epoch == LocalAccountStorage.Epoch;
+            var loading = BeginUiOperation(F("Opening report…", "正在打开报告…"));
+            BackendClient.Instance.Schedules("tests/" + item.id + "/report/", null, json =>
+            {
+                if (!CompleteUiOperation(loading) || !Current()) return;
+                var saved = JsonUtility.FromJson<TherapistReportSaved>(json);
+                var report = string.IsNullOrEmpty(saved?.report) ? null : JsonUtility.FromJson<AnalysisReport>(saved.report);
+                if (report == null)
+                {
+                    ShowError(F("The completed report is unavailable.", "无法加载已完成的报告。"));
+                    return;
+                }
+                ShowSavedReportPreview(report, CloseClientDialog, (host, close, feedback) =>
+                    !saved.organization_scoped && ShowReportRecipientReview(report, new SelectedReportRequest
+                    {
+                        client_id = saved.client_id, schedule_id = item.id, schedule_revision = saved.report_revision,
+                        table_name = item.client_name + F(" · Test report", " · 测试报告"),
+                    }, () => true, host, null, close, feedback));
+            }, error =>
+            {
+                if (CompleteUiOperation(loading) && Current()) ShowError(error);
+            });
+
+            void ShowError(string message)
+            {
+                if (status != null && status.gameObject.activeInHierarchy) status.text = message;
+                else ShowLockedFeatureDialog(message, offerUpgrade: false);
+            }
+        }
         private void OpenTestReport(ScheduledSession item,TMP_Text status)
         {
             void OpenWriter(string board)
             {
-                var manual=ManualReportHistory(SessionManager.Instance.LoadSessionData(board)).FirstOrDefault();
+                var manual = FindBoardReport(board, item.saved_test_report_id) ??
+                    ManualReportHistory(SessionManager.Instance.LoadSessionData(board)).FirstOrDefault();
                 OpenReportWorkspaceRecord(board,manual==null,manual?.ReportId);
             }
             // Keep the displayed immutable snapshot and its revision together while writing.
@@ -480,7 +896,23 @@ namespace Sandplay.Core
                 done(null);
             },done);
         }
-        private void BeginTestTableReview(string board,string id)
+        private void BeginTestTableReview(string board,string id,bool live=false)
+        {
+            var chrome = BeginReadOnlyTrayReview(live ? F("Stop watching", "停止观看") : F("Exit review", "退出查看"),
+                live ? ExitLiveTestWatch : ExitTestTableReview);
+            if (!live && _testReportBoards.TryGetValue(board, out var review) && review.status == "completed")
+            {
+                _testReviewReopenButton=ClientButton(chrome,F("Open report","打开报告"),0,1,0,0,
+                    ()=>OpenTestReport(review,null),true);
+                var reopenRect=_testReviewReopenButton.GetComponent<RectTransform>();
+                reopenRect.pivot=new Vector2(0,1);
+                reopenRect.anchoredPosition=new Vector2(168,0);
+                reopenRect.sizeDelta=new Vector2(160,40);
+                UpdateTestReviewReopenButton();
+            }
+        }
+
+        private RectTransform BeginReadOnlyTrayReview(string exitLabel, Action exit)
         {
             GameManager.Instance?.SetToolMode(ToolMode.None);
             CloseCatalogPanel();
@@ -495,25 +927,18 @@ namespace Sandplay.Core
             chrome.pivot=new Vector2(0,1);
             chrome.anchoredPosition=new Vector2(12,-12);
             chrome.sizeDelta=new Vector2(160,40);
-            var exitReview=ClientButton(chrome,F("Exit review","退出查看"),0,0,1,1,ExitTestTableReview);
+            var exitReview=ClientButton(chrome,exitLabel,0,0,1,1,exit);
             exitReview.GetComponent<Image>().color=new Color(.8f,.16f,.16f);
             exitReview.GetComponentInChildren<TMP_Text>().color=Color.white;
-            if (_testReportBoards.TryGetValue(board, out var review) && review.status == "completed")
-            {
-                _testReviewReopenButton=ClientButton(chrome,F("Open report","打开报告"),0,1,0,0,
-                    ()=>OpenTestReport(review,null),true);
-                var reopenRect=_testReviewReopenButton.GetComponent<RectTransform>();
-                reopenRect.pivot=new Vector2(0,1);
-                reopenRect.anchoredPosition=new Vector2(168,0);
-                reopenRect.sizeDelta=new Vector2(160,40);
-                UpdateTestReviewReopenButton();
-            }
+            return chrome;
         }
         private void EndTestTableReview()
         {
+            StopScheduledTestWatch();
             _testReviewReopenButton=null;
             if(_clientDialog!=null&&_clientDialog.GetComponent<Sandplay.UI.ResizableReportDock>()!=null)CloseClientDialog();
             _requestTestReportNavigation=null;
+            _exitBoardReportReview=null;
             foreach(var component in _testReviewDisabled)if(component!=null)component.enabled=true;
             _testReviewDisabled.Clear();
             if(_testReviewChrome!=null)

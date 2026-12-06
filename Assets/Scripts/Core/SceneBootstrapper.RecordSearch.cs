@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using Sandplay.Data;
 using TMPro;
 using UnityEngine;
@@ -21,7 +22,7 @@ namespace Sandplay.Core
             string token = backend.AccessToken, role = backend.UserType;
             bool clientsAllowed = CanUsePersonalClientDirectory;
             var options = new RecordSearchOptions { Kind = kind, ClientId = clientId };
-            var box = ClientDialog(Localization.Get("search.title"), 1200, 810);
+            var box = WorkspaceDialog(Localization.Get("search.title"), 1200, 810, fullPage: true);
             var card = (RectTransform)box;
             ApplyHomeRoundedCorners(card.GetComponent<Image>(), 20f);
             bool compact = card.rect.width < 700;
@@ -40,7 +41,6 @@ namespace Sandplay.Core
             var heading = ClientText(box, Localization.Get("search.title"), 28, .108f,.912f,.73f,.055f,HomeText);
             heading.fontStyle = FontStyles.Bold;
             ClientText(box,F("Find boards, clients and your reports.","查找沙盘、来访者和你的报告。"),17,.108f,.866f,.73f,.045f,HomeMuted);
-            ClientText(box,F("Search in","搜索范围"),15,.026f,.805f,.40f,.035f,HomeMuted);
             var dialog = _clientDialog;
             bool Current() => dialog != null && _clientDialog == dialog && backend == BackendClient.Instance &&
                 backend.UserId == account && backend.AccessToken == token && backend.UserType == role && manager == SessionManager.Instance;
@@ -49,34 +49,44 @@ namespace Sandplay.Core
             bool loadFailed = false;
             int page = 0;
             const int pageSize = 30;
-            var kinds = clientsAllowed ? new[] { RecordKind.Board, RecordKind.Report, RecordKind.Client } : new[] { RecordKind.Board, RecordKind.Report };
+            var kinds = clientsAllowed ? new[] { RecordKind.Board, RecordKind.Report, RecordKind.Replay, RecordKind.Client }
+                : new[] { RecordKind.Board, RecordKind.Report, RecordKind.Replay };
             if (!kinds.Contains(options.Kind)) options.Kind = RecordKind.Board;
             Transform results = null;
             RectTransform empty = null;
             TMP_Text emptyTitle = null, emptyHint = null;
             TMP_Text status = null, pageLabel = null;
             Button previous = null, next = null;
-            var selectorRow = ClientRect(box, "SearchKind", .026f, .727f, compact ? .65f : .275f, .072f);
-            var selector = SettingsDropdown(selectorRow, "SearchKindDropdown", kinds.Select(k => Localization.Get("search.kind_" + k.ToString().ToLowerInvariant())).ToArray(), Array.IndexOf(kinds, options.Kind), index =>
+            var tabs = new Dictionary<RecordKind, Button>();
+            string KindLabel(RecordKind recordKind) => recordKind switch
             {
-                if (!Current()) return;
-                options.Kind = kinds[index]; page = 0; Render();
-            });
-            StretchFull(selector.gameObject);
-            SearchControl(selector.GetComponent<Image>());
-            selector.captionText.color = HomeText;
-            selector.captionText.rectTransform.offsetMin = new Vector2(48,0);
-            var kindIcon = ClientRect(selector.transform,"KindIcon",0,.5f,0,0);
-            kindIcon.pivot = new Vector2(0,.5f); kindIcon.anchoredPosition = new Vector2(12,0); kindIcon.sizeDelta = new Vector2(28,28);
-            SearchIcon(kindIcon, Sandplay.UI.RecordSearchGlyph.Kind.Document, HomeMuted);
-            var search = ClientInput(box, "", Localization.Get("search.placeholder"), compact ? .026f : .315f, compact ? .635f : .727f, compact ? .948f : .52f, .072f, 200);
+                RecordKind.Board => Localization.Get("entry.boards"),
+                RecordKind.Report => Localization.Get("entry.reports"),
+                RecordKind.Client => Localization.Get("clients.title"),
+                _ => F("Replays", "回放")
+            };
+            float tabWidth = .95f / kinds.Length;
+            for (int i = 0; i < kinds.Length; i++)
+            {
+                var recordKind = kinds[i];
+                tabs[recordKind] = ClientButton(box, KindLabel(recordKind), .026f + i * tabWidth, .767f,
+                    tabWidth - .008f, .075f, () =>
+                    {
+                        if (!Current()) return;
+                        options.Kind = recordKind;
+                        page = 0;
+                        Render();
+                    });
+                tabs[recordKind].name = "RecordKind_" + recordKind;
+            }
+            var search = ClientInput(box, "", Localization.Get("search.placeholder"), .026f, .657f, .78f, .08f, 200);
             SearchControl(search.GetComponent<Image>());
             search.textViewport.offsetMin = new Vector2(48,5);
             var queryIcon = ClientRect(search.transform,"SearchIcon",0,.5f,0,0);
             queryIcon.pivot = new Vector2(0,.5f); queryIcon.anchoredPosition = new Vector2(12,0); queryIcon.sizeDelta = new Vector2(28,28);
             SearchIcon(queryIcon, Sandplay.UI.RecordSearchGlyph.Kind.Search, HomeMuted);
             search.name = "RecordQuery";
-            float resultTop = compact ? .61f : .696f;
+            float resultTop = .63f;
             var divider = ClientRect(box,"SearchDivider",.026f,resultTop,.948f,0);
             divider.sizeDelta = new Vector2(0,1); divider.gameObject.AddComponent<Image>().color = HomeCardBorder;
             results = ClientScroll(box, "SearchResults", .026f, .20f, .948f, resultTop-.22f);
@@ -94,7 +104,7 @@ namespace Sandplay.Core
             var browse = ClientButton(empty,"",.30f,.035f,.40f,.13f,()=> {
                 options.Kind=RecordKind.Board; options.Query=""; options.ClientId=null;
                 options.From=options.To=options.Source=""; options.Archive=ArchiveFilter.Active;
-                selector.SetValueWithoutNotify(0); search.SetTextWithoutNotify(""); page=0; Render();
+                search.SetTextWithoutNotify(""); page=0; Render();
             });
             browse.GetComponent<Image>().color=Color.clear;
             var browseText=browse.GetComponentInChildren<TMP_Text>(); browseText.text=F("Browse all records","浏览全部记录");
@@ -119,6 +129,7 @@ namespace Sandplay.Core
                     catch (Exception) { loadFailed = true; }
                 }
                 var names = clients.ToDictionary(c => c.Id, c => c.Name);
+                var boards = new Dictionary<string, RecordSearchEntry>(StringComparer.OrdinalIgnoreCase);
                 foreach (var client in clients)
                     records.Add(new RecordSearchEntry { Kind = RecordKind.Client, Name = client.Name, ClientId = client.Id,
                         ClientName = client.Name, Date = client.UpdatedAt, Archived = client.Archived, Client = client,
@@ -129,9 +140,11 @@ namespace Sandplay.Core
                     if (data == null) { loadFailed = true; continue; }
                     names.TryGetValue(data.ClientId ?? "", out var clientName);
                     var ownReports = (data.Reports ?? new List<AnalysisReport>()).Where(r => r != null && r.AuthorUserId == account).ToList();
-                    records.Add(new RecordSearchEntry { Kind = RecordKind.Board, Name = table.SessionName, BoardName = table.SessionName,
+                    var board = new RecordSearchEntry { Kind = RecordKind.Board, Name = table.SessionName, BoardName = table.SessionName,
                         ClientId = data.ClientId, ClientName = clientName, Date = data.ModifiedAt, Archived = data.Archived,
-                        Text = (data.TherapistNotes ?? "") + "\n" + string.Join("\n", ownReports.Where(r => !r.Archived).Select(r => r.ResultText)) });
+                        Text = (data.TherapistNotes ?? "") + "\n" + string.Join("\n", ownReports.Where(r => !r.Archived).Select(r => r.ResultText)) };
+                    records.Add(board);
+                    boards[table.SessionName] = board;
                     foreach (var report in ownReports)
                         records.Add(new RecordSearchEntry { Kind = RecordKind.Report, Name = table.SessionName, BoardName = table.SessionName,
                             ClientId = data.ClientId, ClientName = clientName, Date = report.CreatedAt, Archived = report.Archived,
@@ -139,6 +152,20 @@ namespace Sandplay.Core
                             Text = string.Join("\n", new[] { report.ResultText, report.Sections?.Observations, report.Sections?.ClientPerspective,
                                 report.Sections?.PractitionerNotes, report.Sections?.NextSteps, report.Sections?.AIReflection }) });
                 }
+                FindSessionFiles(cleanLegacy: false, found: (path, recording) =>
+                {
+                    if (string.IsNullOrWhiteSpace(recording.BoardName)) return;
+                    boards.TryGetValue(recording.BoardName, out var board);
+                    string date;
+                    try { date = File.GetLastWriteTimeUtc(path).ToString("O"); }
+                    catch (IOException) { loadFailed = true; return; }
+                    records.Add(new RecordSearchEntry
+                    {
+                        Kind = RecordKind.Replay, Name = recording.BoardName, BoardName = recording.BoardName,
+                        ClientId = board?.ClientId, ClientName = board?.ClientName, Date = date,
+                        Archived = board?.Archived ?? false, ReplayPath = path
+                    });
+                });
             }
             void ChangeArchive(RecordSearchEntry entry)
             {
@@ -163,6 +190,7 @@ namespace Sandplay.Core
             {
                 if (!Current()) return;
                 ClearClientChildren(results);
+                foreach (var tab in tabs) StyleContentTab(tab.Value, tab.Key == options.Kind);
                 var matches = RecordSearch.Filter(records, options, account);
                 int pages = Math.Max(1, (matches.Count + pageSize - 1) / pageSize);
                 page = Mathf.Clamp(page, 0, pages - 1);
@@ -173,7 +201,8 @@ namespace Sandplay.Core
                 results.parent.gameObject.SetActive(matches.Count != 0);
                 previous.gameObject.SetActive(pages > 1); next.gameObject.SetActive(pages > 1); pageLabel.gameObject.SetActive(pages > 1);
                 bool hasRecords = records.Any(r => r.Kind == options.Kind);
-                emptyTitle.text = hasRecords ? F("No matching records","没有匹配的记录") : options.Kind == RecordKind.Report ? F("No reports yet","暂无报告") : options.Kind == RecordKind.Client ? F("No clients yet","暂无来访者") : F("No boards yet","暂无沙盘");
+                emptyTitle.text = hasRecords ? F("No matching records","没有匹配的记录") : options.Kind == RecordKind.Report ? F("No reports yet","暂无报告") : options.Kind == RecordKind.Client ? F("No clients yet","暂无来访者") :
+                    options.Kind == RecordKind.Replay ? Localization.Get("replays.empty") : F("No boards yet","暂无沙盘");
                 emptyHint.text = hasRecords ? F("Try another search or change your filters.","尝试其他关键词或调整筛选条件。") : options.Kind == RecordKind.Report ? F("Your reports will appear here when available.","保存的报告将显示在这里。") : F("Your saved records will appear here.","保存的记录将显示在这里。");
                 foreach (var entry in matches.Skip(page * pageSize).Take(pageSize))
                 {
@@ -218,7 +247,13 @@ namespace Sandplay.Core
                             CloseClientDialog(); ShowReportDetail(fresh, entry.BoardName);
                         }
                         else if (entry.Kind == RecordKind.Board) { CloseClientDialog(); EnterSandbox(entry.BoardName, false); }
-                        else { CloseClientDialog(); _selectedClientId = entry.ClientId; _includeArchivedClients = entry.Archived; ShowHomeSection("clients"); RefreshClientsPage(); }
+                        else if (entry.Kind == RecordKind.Replay)
+                        {
+                            if (!File.Exists(entry.ReplayPath)) { Load(); Render(); return; }
+                            CloseClientDialog();
+                            StartReplay(entry.ReplayPath);
+                        }
+                        else { CloseClientDialog(); _selectedClientId = entry.ClientId; _clientProfileOpen = true; _includeArchivedClients = entry.Archived; ShowHomeSection("clients"); RefreshClientsPage(); }
                     });
                     float actionY=compact ? .055f : .29f, actionHeight=compact ? .26f : .48f;
                     if (entry.Kind == RecordKind.Board)
@@ -230,6 +265,7 @@ namespace Sandplay.Core
                         var icon=ClientRect(history.transform,"HistoryIcon",0,.5f,0,0);icon.pivot=new Vector2(0,.5f);icon.anchoredPosition=new Vector2(7,0);icon.sizeDelta=new Vector2(26,26);
                         SearchIcon(icon,Sandplay.UI.RecordSearchGlyph.Kind.History,HomeTeal);
                     }
+                    if (entry.Kind == RecordKind.Replay) continue;
                     var more=ClientButton(row,"RecordMore",compact ? .84f : .925f,actionY,compact ? .12f : .055f,actionHeight,()=>{});
                     SearchControl(more.GetComponent<Image>());
                     more.GetComponentInChildren<TMP_Text>().text="";
@@ -310,7 +346,7 @@ namespace Sandplay.Core
                 }, true);
                 ClientButton(panel, "dialog.cancel", .515f, .025f, .46f, .075f, () => RemoveReportOverlay(panel.gameObject));
             }
-            var filters = ClientButton(box, "search.filters", compact ? .70f : .85f, .727f, compact ? .274f : .124f, .072f, Filters);
+            var filters = ClientButton(box, "search.filters", .825f, .657f, .15f, .08f, Filters);
             SearchControl(filters.GetComponent<Image>());
             var filterText=filters.GetComponentInChildren<TMP_Text>(); filterText.color=HomeTeal; filterText.rectTransform.offsetMin=new Vector2(36,0); filterText.fontSizeMax=17;
             var filterIcon=ClientRect(filters.transform,"FilterIcon",0,.5f,0,0);

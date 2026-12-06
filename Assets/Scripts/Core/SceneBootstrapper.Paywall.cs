@@ -13,11 +13,10 @@ namespace Sandplay.Core
     // ─────────────────────────────────────────────────────────────────────────
     // Partial: Paywall / locked-feature dialog + RevenueCat package UI.
     // Split out of SceneBootstrapper.cs to keep the bootstrap file focused.
-    // Behavior identical to the original inline implementation.
     // ─────────────────────────────────────────────────────────────────────────
     public partial class SceneBootstrapper
     {
-        public void ShowLockedFeatureDialog(string message, string titleKey = "sub.vip_feature", bool offerUpgrade = true)
+        public void ShowLockedFeatureDialog(string message, string titleKey = null, bool offerUpgrade = true)
         {
             var overlay = new GameObject("LockedDialog");
             overlay.transform.SetParent(_safeArea.transform, false);
@@ -45,18 +44,26 @@ namespace Sandplay.Core
 
             var f = GetUIFont();
 
-            var accent = new GameObject("Accent");
-            accent.transform.SetParent(box.transform, false);
-            accent.AddComponent<Image>().color = new Color(0.94f, 0.69f, 0.20f, 1f);
-            var accentRT = accent.GetComponent<RectTransform>();
-            accentRT.anchorMin = new Vector2(0.08f, 0.91f);
-            accentRT.anchorMax = new Vector2(0.20f, 0.925f);
-            accentRT.offsetMin = Vector2.zero; accentRT.offsetMax = Vector2.zero;
+            if (offerUpgrade)
+            {
+                var accent = new GameObject("Accent");
+                accent.transform.SetParent(box.transform, false);
+                accent.AddComponent<Image>().color = new Color(0.94f, 0.69f, 0.20f, 1f);
+                var accentRT = accent.GetComponent<RectTransform>();
+                accentRT.anchorMin = new Vector2(0.08f, 0.91f);
+                accentRT.anchorMax = new Vector2(0.20f, 0.925f);
+                accentRT.offsetMin = Vector2.zero; accentRT.offsetMax = Vector2.zero;
+            }
+            else
+            {
+                Canvas.ForceUpdateCanvases();
+                PlaceWorkspaceDialog(boxRT, 440, 220, centerOnPhone: true);
+            }
 
             var titleGo = new GameObject("Title");
             titleGo.transform.SetParent(box.transform, false);
             var titleTxt = titleGo.AddComponent<TextMeshProUGUI>();
-            titleTxt.text = Localization.Get(titleKey);
+            titleTxt.text = Localization.Get(titleKey ?? (offerUpgrade ? "sub.vip_feature" : "entry.notice_title"));
             titleTxt.font = f; titleTxt.fontSize = 24; titleTxt.fontStyle = FontStyles.Bold;
             titleTxt.color = HomeText; titleTxt.alignment = TextAlignmentOptions.MidlineLeft;
             var titleRT = titleGo.GetComponent<RectTransform>();
@@ -72,30 +79,44 @@ namespace Sandplay.Core
             msgTxt.color = HomeMuted;
             msgTxt.alignment = TextAlignmentOptions.TopLeft;
             msgTxt.enableWordWrapping = true;
+            msgTxt.richText = false;
             var msgRT = msgGo.GetComponent<RectTransform>();
             msgRT.anchorMin = new Vector2(0.08f, 0.37f);
             msgRT.anchorMax = new Vector2(0.92f, 0.67f);
             msgRT.offsetMin = Vector2.zero; msgRT.offsetMax = Vector2.zero;
 
-            var upgradeBtn = CreateMenuButton(box.transform, "Btn_Upgrade",
-                Localization.Get("sub.upgrade"),
-                new Vector2(0.08f, 0.10f), new Vector2(0.58f, 0.32f),
-                new Color(0.82f, 0.57f, 0.12f, 1f));
-            upgradeBtn.GetComponentInChildren<TextMeshProUGUI>().fontStyle = FontStyles.Bold;
-            upgradeBtn.onClick.AddListener(() => { Destroy(overlay); ShowPaywallPanel(); });
-            upgradeBtn.gameObject.SetActive(offerUpgrade);
-
-            var closeBtn = CreateMenuButton(box.transform, "Btn_Close",
-                Localization.Get("dialog.cancel"),
-                new Vector2(0.62f, 0.10f), new Vector2(0.92f, 0.32f),
-                HomeChromeButton);
-            closeBtn.GetComponentInChildren<TextMeshProUGUI>().color = HomeText;
-            closeBtn.onClick.AddListener(() => Destroy(overlay));
-            if (!offerUpgrade)
+            void Dismiss()
             {
-                closeBtn.GetComponent<RectTransform>().anchorMin = new Vector2(0.08f, 0.10f);
-                closeBtn.GetComponentInChildren<TextMeshProUGUI>().text = Localization.Get("dialog.ok");
+                if (Application.isPlaying) Destroy(overlay);
+                else DestroyImmediate(overlay);
             }
+
+            if (offerUpgrade)
+            {
+                var upgradeBtn = CreateMenuButton(box.transform, "Btn_Upgrade", Localization.Get("sub.upgrade"),
+                    new Vector2(0.08f, 0.10f), new Vector2(0.58f, 0.32f), new Color(0.82f, 0.57f, 0.12f, 1f));
+                upgradeBtn.GetComponentInChildren<TextMeshProUGUI>().fontStyle = FontStyles.Bold;
+                upgradeBtn.onClick.AddListener(() => { Dismiss(); ShowPaywallPanel(); });
+            }
+            else
+            {
+                overlay.AddComponent<KeyboardFocusScope>().Configure(true, Dismiss);
+                titleTxt.enableAutoSizing = true;
+                titleTxt.fontSizeMin = 17;
+                titleTxt.fontSizeMax = 24;
+                WorkspaceLayout.Top(titleRT, 0, 1, 15, 43, 22, 22);
+                WorkspaceLayout.Body(msgRT, 0, 1, 65, 73, 22, 22);
+                msgTxt.enableAutoSizing = true;
+                msgTxt.fontSizeMin = 13;
+                msgTxt.fontSizeMax = 16;
+                msgTxt.overflowMode = TextOverflowModes.Ellipsis;
+            }
+
+            var closeBtn = CreateMenuButton(box.transform, "Btn_Close", Localization.Get(offerUpgrade ? "dialog.cancel" : "dialog.ok"),
+                new Vector2(offerUpgrade ? 0.62f : 0.08f, 0.10f), new Vector2(0.92f, 0.32f), HomeChromeButton);
+            if (!offerUpgrade) WorkspaceLayout.Bottom(closeBtn.transform, 0, 1, 18, 44, 22, 22);
+            closeBtn.GetComponentInChildren<TextMeshProUGUI>().color = HomeText;
+            closeBtn.onClick.AddListener(Dismiss);
         }
 
         private void ShowPaywallPanel()
@@ -296,9 +317,8 @@ namespace Sandplay.Core
             restore.gameObject.SetActive(Application.isMobilePlatform);
             manage.gameObject.SetActive(Application.isMobilePlatform);
             var store = RevenueCatManager.Instance;
-            bool loading = Application.isMobilePlatform;
             AccessCatalog planCatalog = null;
-            string planError = null;
+            bool catalogLoaded = false;
             void Render()
             {
                 restore.gameObject.SetActive(Application.isMobilePlatform && backend.AccessSource != "manual_contract" &&
@@ -306,19 +326,17 @@ namespace Sandplay.Core
                 manage.gameObject.SetActive(Application.isMobilePlatform && currentPlan?.IsStorePurchase == true);
                 if (currentPlanLabel != null)
                 {
-                    string currentName = currentPlan == null ? F("Free", "免费")
-                        : SubscriptionPlans.DisplayName(currentPlan.Code);
-                    currentPlanLabel.text = F("Current plan: ", "当前方案：") + currentName;
+                    string currentName = SubscriptionPlans.DisplayName(currentPlan?.Code ?? "free");
+                    currentPlanLabel.text = Localization.Get("sub.current_plan", currentName);
                 }
                 foreach (Transform child in content) { child.gameObject.SetActive(false); Destroy(child.gameObject); }
                 var visiblePlans = SubscriptionPlans.VisibleCodes(backend.UserType);
                 for (int n = 0; n < visiblePlans.Length; n++)
                 {
                     string planCode = visiblePlans[n];
-                    string key = planCode;
-                    var package = store?.AvailablePackages.Find(p=>p.PlanCode==planCode);
-                    bool chosen = currentPlan == null ? planCode == "free" : currentPlan.Code == planCode;
-                    var card = ClientRect(content,"Plan_"+key,0,0,1,1);
+                    bool isFree = planCode == "free";
+                    bool chosen = (currentPlan?.Code ?? "free") == planCode;
+                    var card = ClientRect(content,"Plan_"+planCode,0,0,1,1);
                     var image = card.gameObject.AddComponent<Image>(); image.color = HomeIsLight ? Color.white : HomeChromeButton;
                     ApplyHomeRoundedCorners(image,16);
                     var border = card.gameObject.AddComponent<Outline>();
@@ -328,9 +346,10 @@ namespace Sandplay.Core
                     {
                         var policy = planCatalog?.Find(planCode);
                         if (policy == null)
-                            lines.Add(planError ?? F("Loading plan details…", "正在加载方案详情…"));
+                            lines.Add(Localization.Get(catalogLoaded ? "sub.details_unavailable" : "sub.details_loading"));
                         else foreach (var capability in new[] { "sessions.host_minutes", "objects.builtin.read",
-                            "ai.analyze", "replays.play", "catalog.custom.capacity", "clients.capacity" })
+                            "tables.capacity", "sessions.join", "ai.analyze", "pdf.export",
+                            "replays.play", "catalog.custom.capacity", "clients.capacity" })
                         {
                             var item = AccessPolicy.Find(policy.capabilities, capability);
                             if (item == null) continue;
@@ -361,17 +380,25 @@ namespace Sandplay.Core
                             SearchIcon(icon,RecordSearchGlyph.Kind.Close,new Color(.94f,.30f,.32f,1f));
                         }
                     }
+                    if (isFree)
+                    {
+                        var footer = ClientText(card, Localization.Get(chosen ? "sub.your_plan" : "sub.no_subscription_required"),
+                            13,.07f,.055f,.86f,.09f,chosen ? HomeText : HomeMuted);
+                        footer.alignment = TextAlignmentOptions.Center;
+                        continue;
+                    }
+                    var package = store?.AvailablePackages.Find(p=>p.PlanCode==planCode);
                     var select = ClientButton(card,"",.07f,.055f,.86f,.09f,()=>
                     {
                         if (!Application.isMobilePlatform)
                         {
-                            if (planCode != "free") ShowPhoneSubscriptionDialog();
+                            ShowPhoneSubscriptionDialog();
                             return;
                         }
                         if (backend.AccessSource == "manual_contract") return;
                         if (store == null) return;
-                        if ((chosen && currentPlan?.IsStorePurchase == true) || planCode == "free")
-                        { if (currentPlan?.IsStorePurchase == true) store.ManageSubscription(); return; }
+                        if (chosen && currentPlan?.IsStorePurchase == true)
+                        { store.ManageSubscription(); return; }
                         if (package == null) return;
                         if (!BackendClient.Instance.IsLoggedIn) { ClosePaywallPanel(); OpenLoginScreen(ShowPaywallPanel); return; }
                         if (backend.AccessSource != "revenuecat") return;
@@ -389,19 +416,18 @@ namespace Sandplay.Core
                         (currentPlan != null && !currentPlan.IsStorePurchase);
                     bool accountReady = !backend.IsLoggedIn || backend.AccessSource == "revenuecat";
                     select.interactable =
-                        (!Application.isMobilePlatform && planCode != "free") ||
+                        !Application.isMobilePlatform ||
                         (Application.isMobilePlatform && accountReady && !manualAccount && planCatalog?.Find(planCode) != null &&
-                         (planCode == "free" ? currentPlan?.IsStorePurchase == true : chosen || package != null));
-                    select.GetComponentInChildren<TMP_Text>().text = !Application.isMobilePlatform && planCode != "free" ? F("Please use phone to purchase", "请使用手机购买")
-                        : chosen && manualAccount ? F("Current plan", "当前方案")
-                        : manualAccount && planCode != "free" ? F("Managed manually", "手动管理的方案")
-                        : !accountReady && planCode != "free" ? F("Checking account…", "正在核对账户…")
-                        : chosen && planCode != "free" ? F("Manage plan", "管理方案") : planCode == "free"
-                        ? (currentPlan?.IsStorePurchase == true ? F("Switch to Free", "转为免费方案") : F("Free plan", "免费方案"))
+                         (chosen || package != null));
+                    select.GetComponentInChildren<TMP_Text>().text = !Application.isMobilePlatform ? F("Please use phone to purchase", "请使用手机购买")
+                        : chosen && manualAccount ? Localization.Get("sub.your_plan")
+                        : manualAccount ? F("Managed manually", "手动管理的方案")
+                        : !accountReady ? F("Checking account…", "正在核对账户…")
+                        : chosen ? F("Manage plan", "管理方案")
                         : currentPlan != null ? F("Change plan", "更改方案") : F("Subscribe", "订阅");
                     // Keep the actual store price with the purchase action rather
                     // than reserving subtitle rows above the features.
-                    if (Application.isMobilePlatform && package != null && !manualAccount && planCode != "free")
+                    if (Application.isMobilePlatform && package != null && !manualAccount)
                     {
                         select.GetComponentInChildren<TMP_Text>().text += " · " + package.PriceString + F(" / month", " / 月");
                         ClientText(card,F("Auto-renews · Cancel anytime in the store", "自动续订 · 可随时在商店取消"),
@@ -432,12 +458,12 @@ namespace Sandplay.Core
             _refreshPaywallPlan = RefreshCurrentPlan;
             RefreshCurrentPlan();
             BackendClient.Instance.FetchAccessCatalog(catalog =>
-            { if (backdrop == null) return; planCatalog = catalog; Render(); }, error =>
-            { if (backdrop == null) return; planError = F("Plan details unavailable. Reopen to retry.", "无法加载方案详情，请重新打开重试。"); Render(); });
+            { if (backdrop == null) return; planCatalog = catalog; catalogLoaded = true; Render(); }, _ =>
+            { if (backdrop == null) return; catalogLoaded = true; Render(); });
             if (Application.isMobilePlatform && store != null) store.FetchOfferings(()=>
-            { if(backdrop==null)return; loading=false;Render();UpdatePaywallStatus(""); },error=>
-            { if(backdrop==null)return;loading=false;Render();UpdatePaywallStatus(F("Store unavailable · reopen to retry", "商店暂不可用 · 请重新打开重试")); });
-            else { loading=false;Render();UpdatePaywallStatus(""); }
+            { if(backdrop==null)return;Render();UpdatePaywallStatus(""); },error=>
+            { if(backdrop==null)return;Render();UpdatePaywallStatus(F("Store unavailable · reopen to retry", "商店暂不可用 · 请重新打开重试")); });
+            else UpdatePaywallStatus("");
             return backdrop.gameObject;
         }
 

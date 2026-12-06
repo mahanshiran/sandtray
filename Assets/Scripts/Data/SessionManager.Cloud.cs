@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using UnityEngine;
 using Sandplay.Core;
-using System.Linq;
 namespace Sandplay.Data
 {
     public partial class SessionManager
@@ -73,28 +72,17 @@ namespace Sandplay.Data
                     client.RequestLocalCapacity(request, response =>
                     { if (Current()) ok(response); else error("Account changed; the restore remains pending."); }, error);
                 });
-                void SaveTable()
+                store.Create(intent.Path, "tables.capacity", intent.Content, id =>
                 {
-                    guard();
-                    store.Create(intent.Path, "tables.capacity", intent.Content, id =>
-                    {
-                        guard();intents.Confirm(intent.Id);
-                        localSaved = true; capacityRestorePending = false;
-                        if (Current()) saved?.Invoke(copy.SessionName);
-                    }, id => capacityRestorePending = false, error =>
-                    {
-                        capacityRestorePending = false;
-                        if (localSaved) Debug.LogWarning("[Capacity] Restored table is saved; confirmation remains pending.");
-                        else failed?.Invoke(error);
-                    });
-                }
-                var reportIds=(copy.Reports??new System.Collections.Generic.List<AnalysisReport>()).Select(r=>r.ReportId).ToArray();
-                new AggregateCapacityStore(journal,guard,(request,ok,error)=>
+                    guard();intents.Confirm(intent.Id);
+                    localSaved = true; capacityRestorePending = false;
+                    if (Current()) saved?.Invoke(copy.SessionName);
+                }, id => capacityRestorePending = false, error =>
                 {
-                    if(!Current()){error("Account changed; the restore operation is preserved.");return;}
-                    client.RequestLocalCapacity(request,response=>{if(Current())ok(response);else error("Account changed; the restore remains pending.");},error);
-                }).Write(AggregateCapacityStore.ReportAggregate(copy),"reports.capacity",Array.Empty<string>(),reportIds,
-                    ()=>{},SaveTable,error=>{capacityRestorePending=false;failed?.Invoke(error);});
+                    capacityRestorePending = false;
+                    if (localSaved) Debug.LogWarning("[Capacity] Restored table is saved; confirmation remains pending.");
+                    else failed?.Invoke(error);
+                });
             }
             catch (Exception ex) { capacityRestorePending = false; failed?.Invoke(ex.Message); }
         }

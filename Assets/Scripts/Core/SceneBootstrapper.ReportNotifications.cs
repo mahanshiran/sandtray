@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Sandplay.Data;
+using Sandplay.UI;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -10,13 +11,15 @@ namespace Sandplay.Core
 {
     public partial class SceneBootstrapper
     {
-        bool _notificationHeadsUpWired;
+        ReportDeliveryClient _notificationHeadsUpService;
         bool _notificationHeadsUpSeeded;
         int _notificationHeadsUpUser;
         readonly HashSet<long> _seenSessionInvitations=new HashSet<long>();
         readonly HashSet<long> _expectedSessionInvitations=new HashSet<long>();
         GameObject _notificationHeadsUp;
         Coroutine _notificationHeadsUpRoutine;
+        GameObject _receivedReportsPage;
+        Action _refreshReceivedReports;
 
         [Serializable] class ReceivedReportPage
         {
@@ -62,48 +65,169 @@ namespace Sandplay.Core
         void OpenReceivedReports()
         {
             if(!BackendClient.Instance.IsLoggedIn){OpenLoginScreen(OpenReceivedReports);return;}
-            var service=ReportDeliveryClient.Instance;service.EnsureAccount();
-            var box=ClientDialog(F("Reports","报告"),960,760);StyleFriendDialog(box);
-            var dialog=_clientDialog;int user=BackendClient.Instance.UserId;
-            var status=ClientText(box,F("Reports shared with you by your therapist","治疗师与您共享的报告"),14,.04f,.78f,.92f,.065f,HomeMuted);
+            if(!IsHomeMenuActive){OpenNotificationCenter();return;}
+            CloseClientDialog();
+            ShowHomeSection("reports");
+        }
+
+        private void ShowReportsPage()
+        {
+            bool therapist = CanUsePersonalClientDirectory;
+            if(_therapistReportsPage!=null)_therapistReportsPage.SetActive(therapist);
+            if(_receivedReportsPage!=null)_receivedReportsPage.SetActive(!therapist);
+            if(therapist)RefreshTherapistReportsPage();
+            else _refreshReceivedReports?.Invoke();
+        }
+
+        private void BuildReportsPage()
+        {
+            var page=CreateHomePrimaryPage("ReportsPage");
+            _homePages["reports"]=page;
+            BuildTherapistReportsPage(page.transform);
+            var box=ClientRect(page.transform,"ReceivedReportsPage",0,0,1,1);
+            _receivedReportsPage=box.gameObject;
+            AddHomePageTitle(box,F("Reports","报告"),new Vector2(.01f,.895f),new Vector2(.65f,.985f));
+            var service=ReportDeliveryClient.Instance;
+            var status=ClientText(box,"",14,.02f,.815f,.96f,.065f,HomeMuted);
             status.richText=false;
-            var list=ClientScroll(box,"ReceivedReports",.03f,.15f,.94f,.62f);
-            int offset=0;bool loading=false;
-            Button previous=null,next=null;
-            bool Current()=>box!=null && _clientDialog==dialog && BackendClient.Instance.IsLoggedIn && BackendClient.Instance.UserId==user;
-            void Load()
+            var list=ClientScroll(box,"ReceivedReports",.01f,.12f,.98f,.68f);
+            var previews = new Dictionary<string, Sprite>();
+            void ClearPreviews()
             {
-                if(loading || !Current())return;
+                foreach (var sprite in previews.Values) ReleaseReportThumbnail(sprite);
+                previews.Clear();
+            }
+            int offset=0,request=0,rowGeneration=0,user=0,epoch=-1;
+            int nextOffset = 0;
+            string accessToken=null;
+            bool loading=false;
+            Button previous=null,next=null;
+            MobileListGestures gestures = null;
+            var visibleIds = new HashSet<string>();
+            bool Visible()=>box!=null && box.gameObject.activeInHierarchy && BackendClient.Instance.IsLoggedIn;
+            void Load(bool append = false, bool refreshPreviews = false)
+            {
+                if(!Visible())return;
+                if(user!=BackendClient.Instance.UserId||epoch!=LocalAccountStorage.Epoch||accessToken!=BackendClient.Instance.AccessToken)
+                {
+                    user=BackendClient.Instance.UserId;epoch=LocalAccountStorage.Epoch;
+                    accessToken=BackendClient.Instance.AccessToken;
+                    offset=0;loading=false;ClearClientChildren(list);
+                    append=false;rowGeneration++;
+                    ClearPreviews();
+                }
+                if(loading)return;
+                bool mobile = gestures?.IsMobile == true;
+                int requestedOffset = mobile ? (append ? nextOffset : 0) : offset;
+                if (!append && gestures != null) gestures.HasMore = false;
+                int started=++request;
+                int owner=user, ownerEpoch=epoch;
+                string token=accessToken;
+                bool SameAccount()=>box!=null&&BackendClient.Instance.UserId==owner&&
+                    LocalAccountStorage.Epoch==ownerEpoch&&BackendClient.Instance.AccessToken==token;
+                bool Current()=>started==request&&SameAccount();
                 loading=true;previous.interactable=next.interactable=false;
-                status.text=F("Loading reports…","正在加载报告…");
-                FriendsClient.Instance.Request<ReceivedReportPage>("reports/received/?offset="+offset,null,page=>
+                status.text=append?F("Loading more…","正在加载更多…"):F("Loading reports…","正在加载报告…");
+                FriendsClient.Instance.Request<ReceivedReportPage>("reports/received/?offset="+requestedOffset,null,page=>
                 {
                     if(!Current())return;
-                    loading=false;ClearClientChildren(list);
-                    previous.interactable=offset>0;next.interactable=page.more;
+                    loading=false;
+                    if (!Visible()) return;
+                    if (!append)
+                    {
+                        rowGeneration++;
+                        visibleIds.Clear();
+                        ClearClientChildren(list);
+                        if (refreshPreviews) ClearPreviews();
+                        list.parent.GetComponent<ScrollRect>().verticalNormalizedPosition = 1;
+                    }
+                    previous.interactable=requestedOffset>0;next.interactable=page.more;
                     status.text=F("Reports shared with you by your therapist","治疗师与您共享的报告");
                     var items=page.items??Array.Empty<ReportNoticeInfo>();
-                    if(items.Length==0)ClientText(ClientRow(list,"Empty",90),F("No reports yet. Reports your therapist shares will appear here.","暂无报告。治疗师共享的报告将显示在此处。"),16,.04f,0,.92f,1,HomeMuted);
-                    foreach(var item in items)
+                    if (mobile)
                     {
-                        var row=ClientRow(list,"SharedReport",100);
-                        string date=DateTimeOffset.TryParse(item.created,out var created)?created.ToLocalTime().ToString("g"):item.created;
-                        var button=ClientButton(row,(item.read?"":"● ")+item.table_name+"\n"+item.author_name+" · "+date,.02f,.04f,.96f,.92f,
-                            ()=>OpenSharedReport("reports/received/"+item.report_id+"/",true));
-                        var text=button.GetComponentInChildren<TMP_Text>();
-                        text.richText=false;text.alignment=TextAlignmentOptions.Left;text.margin=new Vector4(14,0,8,0);
+                        nextOffset = requestedOffset + 50;
+                        gestures.HasMore = page.more && items.Length > 0;
+                    }
+                    if(!append && items.Length==0)ClientText(ClientRow(list,"Empty",90),F("No reports yet. Reports your therapist shares will appear here.","暂无报告。治疗师共享的报告将显示在此处。"),16,.04f,0,.92f,1,HomeMuted);
+                    var unfilled = new List<(string Id, Image Image)>();
+                    foreach (var item in items.Where(item => item != null))
+                    {
+                        if (!visibleIds.Add(item.report_id)) continue;
+                        var row = ClientRow(list, "SharedReport", 100);
+                        string path = "reports/received/" + Uri.EscapeDataString(item.report_id ?? "") + "/";
+                        var button = ClientButton(row, "", .02f, .04f, .96f, .92f,
+                            () => OpenSharedReport(path, true));
+                        StyleWorkspaceAction(button);
+                        var preview = AddReportThumbnail(button.transform);
+                        bool cached = !string.IsNullOrEmpty(item.report_id) && previews.TryGetValue(item.report_id, out _);
+                        if (cached) ShowReportThumbnail(preview, previews[item.report_id]);
+                        else if (!string.IsNullOrEmpty(item.report_id)) unfilled.Add((item.report_id, preview));
+
+                        var title = ClientText(button.transform, (item.read ? "" : "● ") + item.table_name,
+                            18, 0, 0, 1, 0, EntryInk);
+                        title.fontStyle = FontStyles.Bold;
+                        title.enableWordWrapping = false;
+                        WorkspaceLayout.Top(title.transform, 0, 1, 12, 31, 86, 12);
+                        string date = DateTimeOffset.TryParse(item.created, out var created)
+                            ? created.ToLocalTime().ToString("g", Localization.Culture) : item.created;
+                        var meta = ClientText(button.transform, item.author_name + " · " + date, 14, 0, 0, 1, 0, EntryMuted);
+                        meta.enableWordWrapping = false;
+                        WorkspaceLayout.Top(meta.transform, 0, 1, 44, 26, 86, 12);
+                    }
+                    foreach (string id in previews.Keys.Where(id => !visibleIds.Contains(id)).ToArray())
+                    {
+                        ReleaseReportThumbnail(previews[id]);
+                        previews.Remove(id);
+                    }
+                    if (Application.isPlaying && unfilled.Count > 0)
+                    {
+                        int generation = rowGeneration;
+                        StartCoroutine(LoadVisibleReportThumbnails(unfilled, (RectTransform)list.parent, previews,
+                            () => Visible() && SameAccount() && generation == rowGeneration));
                     }
                 },error=>{if(!Current())return;loading=false;status.text=error;previous.interactable=offset>0;});
             }
-            previous=ClientButton(box,F("Previous","上一页"),.04f,.04f,.26f,.075f,()=>{offset=Math.Max(0,offset-50);Load();});
-            ClientButton(box,F("Refresh","刷新"),.37f,.04f,.26f,.075f,()=>{if(loading)return;offset=0;Load();service.Refresh();});
-            next=ClientButton(box,F("Next","下一页"),.70f,.04f,.26f,.075f,()=>{offset+=50;Load();});
-            service.Changed+=Load;
-            box.gameObject.AddComponent<FriendViewLifetime>().Released=()=>service.Changed-=Load;
-            GuardNotificationAccount(box,dialog);Load();service.Refresh();
+            previous=ClientButton(box,F("Previous","上一页"),.73f,.04f,.12f,.055f,()=>{offset=Math.Max(0,offset-50);Load();});
+            next=ClientButton(box,F("Next","下一页"),.87f,.04f,.12f,.055f,()=>{offset+=50;Load();});
+            previous.name = "ReceivedReportsPrevious";
+            next.name = "ReceivedReportsNext";
+            void Refresh()
+            {
+                if(loading)return;
+                offset=0;
+                Load(refreshPreviews: true);
+                service.Refresh();
+            }
+            var refresh=ClientButton(box,F("Refresh","刷新"),.87f,.905f,.12f,.07f,Refresh);
+            refresh.name = "ReceivedReportsRefresh";
+            gestures = UseMobileList(list, Refresh, () => Load(true), mobile =>
+            {
+                previous.gameObject.SetActive(!mobile);
+                next.gameObject.SetActive(!mobile);
+                refresh.gameObject.SetActive(!mobile);
+                ((RectTransform)list.parent).anchorMin = new Vector2(.01f, mobile ? .025f : .12f);
+                if (gestures == null) return;
+                loading = false;
+                Load();
+            }, box);
+            _refreshReceivedReports=()=>{Load();service.Refresh();};
+            void InboxChanged()
+            {
+                if (!Visible()) return;
+                if (gestures.IsMobile && (nextOffset > 50 || list.parent.GetComponent<ScrollRect>().verticalNormalizedPosition < .99f ||
+                    service.Inbox?.items?.Any(item => item != null && !visibleIds.Contains(item.report_id)) != true)) return;
+                Load();
+            }
+            service.Changed+=InboxChanged;
+            box.gameObject.AddComponent<FriendViewLifetime>().Released=()=>
+            {
+                service.Changed-=InboxChanged;
+                ClearPreviews();
+            };
         }
 
-        void WireNotificationCenter(Transform bell)
+        RectTransform WireNotificationCenter(Transform bell)
         {
             var service=ReportDeliveryClient.Instance;service.EnsureAccount();
             EnsureNotificationHeadsUp();
@@ -111,22 +235,22 @@ namespace Sandplay.Core
             void Render(){if(badge==null)return;int count=service.Inbox?.unread??0;badge.transform.parent.gameObject.SetActive(count>0);badge.text=count>99?"99+":count.ToString();}
             service.Changed+=Render;bell.gameObject.AddComponent<FriendViewLifetime>().Released=()=>service.Changed-=Render;Render();
             bell.GetComponent<UnityEngine.UI.Button>().onClick.AddListener(OpenNotificationCenter);
+            return (RectTransform)badge.transform.parent;
         }
 
         void EnsureNotificationHeadsUp()
         {
-            if(_notificationHeadsUpWired)return;
-            _notificationHeadsUpWired=true;
-            ReportDeliveryClient.Instance.Changed+=OnNotificationInboxChanged;
+            if(_notificationHeadsUpService!=null)return;
+            _notificationHeadsUpService=ReportDeliveryClient.Instance;
+            _notificationHeadsUpService.Changed+=OnNotificationInboxChanged;
             OnNotificationInboxChanged();
         }
 
         void UnwireNotificationHeadsUp()
         {
-            if(!_notificationHeadsUpWired)return;
-            _notificationHeadsUpWired=false;
-            if(ReportDeliveryClient.Instance!=null)
-                ReportDeliveryClient.Instance.Changed-=OnNotificationInboxChanged;
+            if(_notificationHeadsUpService!=null)
+                _notificationHeadsUpService.Changed-=OnNotificationInboxChanged;
+            _notificationHeadsUpService=null;
         }
 
         void OnNotificationInboxChanged()
@@ -166,6 +290,11 @@ namespace Sandplay.Core
         public bool ReceiveForegroundPush(PushDestination target)
         {
             if(_safeArea==null)return false;
+            if (target?.kind == "messages")
+            {
+                FriendsClient.Instance.Refresh();
+                return true;
+            }
             if(target?.kind=="reports"){ReportDeliveryClient.Instance.Refresh();return true;}
             if(target?.kind=="schedules")
             {
@@ -275,9 +404,14 @@ namespace Sandplay.Core
             if(!BackendClient.Instance.IsLoggedIn){OpenLoginScreen();return;}
             var service=ReportDeliveryClient.Instance;service.EnsureAccount();
             var box=ClientDialog(F("Notification center","通知中心"),740,700);StyleFriendDialog(box);
-            var dialog=_clientDialog;var list=ClientScroll(box,"Notices",.03f,.13f,.94f,.71f);
+            if (MobilePushClient.Instance.Supported)
+                StyleWorkspaceAction(ClientButton(box, "chat.notification_settings", .59f, .765f, .36f, .058f, OpenPushSettings));
+            var dialog=_clientDialog;var list=ClientScroll(box,"Notices",.03f,.13f,.94f,MobilePushClient.Instance.Supported ? .60f : .71f);
             var status=ClientText(box,"",12,.04f,.045f,.66f,.06f,HomeMuted);status.richText=false;
             long before=0;bool loading=false;
+            bool reloadRequested = false, loadedMore = false;
+            ReportInbox displayedInbox = null;
+            MobileListGestures gestures = null;
             var orderedRows=new List<KeyValuePair<Transform,DateTimeOffset>>();
             DateTimeOffset NoticeTime(string value)=>DateTimeOffset.TryParse(value,out var parsed)
                 ?parsed:DateTimeOffset.MinValue;
@@ -316,7 +450,14 @@ namespace Sandplay.Core
             void Add(ReportInbox page,bool clear)
             {
                 if(box==null || _clientDialog!=dialog)return;
-                if(clear){ClearClientChildren(list);orderedRows.Clear();}before=page.before;
+                if (clear)
+                {
+                    ClearClientChildren(list);
+                    orderedRows.Clear();
+                    list.parent.GetComponent<ScrollRect>().verticalNormalizedPosition = 1;
+                }
+                before = page.before;
+                if (gestures != null) gestures.HasMore = before > 0;
                 // The backend cursor paginates report notices. The other live
                 // notification groups are returned on every page, so render them
                 // only on a fresh load to avoid duplicate rows after "More".
@@ -430,13 +571,44 @@ namespace Sandplay.Core
                     ClientText(ClientRow(list,"Empty",72),F("No notifications yet.","暂无通知。"),16,.04f,0,.92f,1,HomeMuted);
                 SortRows();
             }
-            if(service.Inbox!=null)Add(service.Inbox,true);
-            void Render(){if(box==null)return;status.text=service.Error??(service.PendingCount>0?F("Reports waiting to upload: ","等待上传的报告：")+service.PendingCount:F("Reports shared with you","与你共享的报告"));if(service.Inbox!=null && before==0)Add(service.Inbox,true);}
-            service.Changed+=Render;box.gameObject.AddComponent<FriendViewLifetime>().Released=()=>service.Changed-=Render;
-            ClientButton(box,F("More / refresh","更多 / 刷新"),.72f,.035f,.24f,.08f,()=>{
-                if(loading)return;if(before==0){service.Refresh();return;}loading=true;
-                FriendsClient.Instance.Request<ReportInbox>("notifications/?before="+before,null,page=>{loading=false;Add(page,false);},error=>{loading=false;if(status!=null)status.text=error;});
+            void Render()
+            {
+                if (box == null) return;
+                status.text=service.Error??(service.PendingCount>0?F("Reports waiting to upload: ","等待上传的报告：")+service.PendingCount:F("Reports shared with you","与你共享的报告"));
+                if (loading || service.Inbox == null || service.Inbox == displayedInbox || loadedMore && !reloadRequested) return;
+                displayedInbox = service.Inbox;
+                reloadRequested = loadedMore = false;
+                Add(displayedInbox, true);
+            }
+            void Refresh()
+            {
+                if (loading) return;
+                reloadRequested = true;
+                service.Refresh();
+            }
+            void More()
+            {
+                if(loading || before==0)return;
+                loading=true;
+                status.text=F("Loading more…","正在加载更多…");
+                FriendsClient.Instance.Request<ReportInbox>("notifications/?before="+before,null,page=>
+                {
+                    loading=false;
+                    loadedMore=true;
+                    Add(page,false);
+                    Render();
+                },error=>{loading=false;if(status!=null)status.text=error;});
+            }
+            var moreButton=ClientButton(box,F("More / refresh","更多 / 刷新"),.72f,.035f,.24f,.08f,()=>
+            {
+                if(before==0) Refresh(); else More();
             });
+            gestures = UseMobileList(list, Refresh, More, mobile =>
+            {
+                moreButton.gameObject.SetActive(!mobile);
+                status.rectTransform.anchorMax = new Vector2(mobile ? .96f : .70f, .105f);
+            });
+            service.Changed+=Render;box.gameObject.AddComponent<FriendViewLifetime>().Released=()=>service.Changed-=Render;
             Render();service.Refresh();GuardNotificationAccount(box,dialog);
         }
         void OpenScheduleNotice(ScheduleNoticeInfo notice)
@@ -457,20 +629,38 @@ namespace Sandplay.Core
         void OpenReportNotice(long id) => OpenSharedReport("notifications/"+id+"/", false);
         void OpenSharedReport(string path, bool fromReports)
         {
+            if(fromReports&&IsHomeMenuActive&&_activeHomeNav!="reports")ShowHomeSection("reports");
             var box=ClientDialog(F("Session report","会话报告"),1000,800);
             var card=(RectTransform)box;
-            card.anchorMin=new Vector2(.07f,.04f);card.anchorMax=new Vector2(.94f,.95f);
-            card.offsetMin=card.offsetMax=Vector2.zero;
             StyleFriendDialog(box);
+            var title=box.GetComponentInChildren<TMP_Text>();
+            title.enableWordWrapping=false;
+            title.fontSizeMin=12;
+            var close=box.Find("Close").GetComponent<Button>();
+            var sheetHandle=box.Find("SheetHandle");
+            if(sheetHandle!=null)sheetHandle.gameObject.SetActive(false);
             var dialog=_clientDialog;int user=BackendClient.Instance.UserId,epoch=LocalAccountStorage.Epoch;
             bool Current()=>box!=null && _clientDialog==dialog && BackendClient.Instance.IsLoggedIn &&
                 BackendClient.Instance.UserId==user && LocalAccountStorage.Epoch==epoch;
-            var status=ClientText(box,F("Loading…","加载中…"),12,.04f,.10f,.92f,.045f,HomeMuted);status.richText=false;
-            var content=ClientScroll(box,"ReceivedReportDocument",.04f,.16f,.92f,.66f);
-            content.parent.GetComponent<Image>().color=new Color(.98f,.985f,.98f);
+            var status=ClientText(box,"",13,0,0,1,0,HomeMuted);
+            status.name="ReceivedReportStatus";
+            status.rectTransform.offsetMin=new Vector2(12,4);
+            status.rectTransform.offsetMax=new Vector2(-12,30);
+            var content=ClientScroll(box,"ReceivedReportDocument",0,0,1,1);
+            var documentViewport=(RectTransform)content.parent;
+            documentViewport.GetComponent<Image>().color=new Color(.98f,.985f,.98f);
             var layout=content.GetComponent<VerticalLayoutGroup>();
             layout.padding=new RectOffset(24,24,20,24);layout.spacing=12;
             var ink=new Color(.09f,.16f,.19f);var teal=new Color(.03f,.43f,.40f);
+            const float appBarHeight=54;
+            const float documentInset=6;
+            void SetStatus(string message)
+            {
+                bool visible=!string.IsNullOrWhiteSpace(message);
+                status.text=visible?message:"";
+                status.gameObject.SetActive(visible);
+                WorkspaceLayout.Body(documentViewport,0,1,appBarHeight,visible?34:documentInset,documentInset,documentInset);
+            }
             void DocumentText(string value,int size,Color color,bool heading=false)
             {
                 var row=ClientRow(content,heading?"SectionHeading":"Paragraph",40);
@@ -484,10 +674,10 @@ namespace Sandplay.Core
             }
             SharedReportInfo loaded=null;
             Button export=null;
-            export=ClientButton(box,F("Export PDF","导出 PDF"),.515f,.025f,.445f,.065f,()=>
+            export=ClientButton(box,F("Export PDF","导出 PDF"),0,0,0,0,()=>
             {
                 if(!Current() || loaded==null)return;
-                export.interactable=false;status.text=Localization.Get("reports.pdf_downloading");
+                export.interactable=false;SetStatus(Localization.Get("reports.pdf_downloading"));
                 string id=loaded.id;
                 BackendClient.Instance.DownloadReceivedReportPdf(id,bytes=>
                 {
@@ -499,23 +689,58 @@ namespace Sandplay.Core
                         string dir=System.IO.Path.Combine(LocalAccountStorage.Root,"Reports");
                         System.IO.Directory.CreateDirectory(dir);
                         NativeShare.SavePdf(filename,bytes,System.IO.Path.Combine(dir,filename));
-                        status.text=Localization.Get("reports.pdf_saved");
+                        SetStatus(Localization.Get("reports.pdf_saved"));
                     }
-                    catch(Exception){status.text=F("Could not save the PDF. Please try again.","无法保存 PDF，请重试。");}
+                    catch(Exception){SetStatus(F("Could not save the PDF. Please try again.","无法保存 PDF，请重试。"));}
                     export.interactable=true;
-                },error=>{if(Current()){status.text=error;export.interactable=true;}});
+                },error=>{if(Current()){SetStatus(error);export.interactable=true;}});
             },true);
+            export.name="ReceivedReportExport";
             export.interactable=false;
+            StyleWorkspaceAction(export,true);
+            Button back=null;
+            TMP_Text backLabel=null;
+            Transform backChevron=null;
+            if(!fromReports)
+            {
+                back=ClientButton(box,F("Back to notifications","返回通知中心"),0,0,0,0,OpenNotificationCenter);
+                back.name="ReceivedReportBack";
+                backLabel=back.GetComponentInChildren<TMP_Text>(true);
+                backLabel.gameObject.SetActive(true);
+                StyleWorkspaceAction(back);
+                RecordSearchGlyph.StyleBackButton(back,EntryInk);
+                backChevron=back.transform.Find("BackChevron");
+            }
+            WorkspaceLayout.Track(card.parent,size=>
+            {
+                bool compact=size.x<520;
+                float outerInset=compact?2:8;
+                WorkspaceLayout.Body(card,0,1,outerInset,outerInset,outerInset,outerInset);
+                WorkspaceLayout.Top(close.transform,1,1,4,44,-48,4);
+                WorkspaceLayout.Top(export.transform,1,1,4,44,compact?-156:-184,54);
+                if(back!=null)
+                {
+                    backLabel.gameObject.SetActive(!compact);
+                    backChevron.gameObject.SetActive(compact);
+                    if(compact)
+                        WorkspaceLayout.Top(back.transform,0,0,4,44,4,-48);
+                    else
+                        WorkspaceLayout.Top(back.transform,1,1,4,44,-366,190);
+                }
+                WorkspaceLayout.Top(title.transform,0,1,4,44,compact&&back!=null?56:16,
+                    compact?164:back!=null?376:194);
+            });
+            SetStatus(F("Loading…","加载中…"));
             FriendsClient.Instance.Request<SharedReportInfo>(path,null,report=>{
                 if(!Current())return;
                 loaded=report;
                 if(!string.IsNullOrEmpty(report.rich_html))
                 {
-                    var viewport=(RectTransform)content.parent;content.gameObject.SetActive(false);
-                    var native=ClientRect(box,"Rich received report",.04f,.16f,.92f,.66f);
+                    content.gameObject.SetActive(false);
+                    var native=ClientRect(documentViewport,"Rich received report",0,0,1,1);
                     native.gameObject.AddComponent<Sandplay.UI.RichReportEditor>().Initialize(native,
                         new Sandplay.UI.RichReportEditor.Document {html=report.rich_html,readOnly=true,light=true},
-                        Current,null,null,message=>{if(Current())status.text=message;});
+                        Current,null,null,message=>{if(Current())SetStatus(message);});
                 }
                 else
                 {
@@ -535,11 +760,10 @@ namespace Sandplay.Core
                 else DocumentText(report.text,16,ink);
                 DocumentText(F("Report ID: ","报告编号：")+report.id,11,new Color(.38f,.45f,.48f));
                 }
-                status.text="";export.interactable=true;
+                SetStatus("");export.interactable=true;
                 Canvas.ForceUpdateCanvases();content.parent.GetComponent<ScrollRect>().verticalNormalizedPosition=1;
-                FriendsClient.Instance.Request<FriendResult>(path,new FriendResult(),_=>ReportDeliveryClient.Instance.Refresh(),error=>{if(Current())status.text=error;});
-            },error=>{if(Current())status.text=error;});
-            ClientButton(box,fromReports?F("Back to reports","返回报告"):F("Back to notifications","返回通知中心"),.04f,.025f,.445f,.065f,()=>{if(fromReports)OpenReceivedReports();else OpenNotificationCenter();});
+                FriendsClient.Instance.Request<FriendResult>(path,new FriendResult(),_=>ReportDeliveryClient.Instance.Refresh(),error=>{if(Current())SetStatus(error);});
+            },error=>{if(Current())SetStatus(error);});
             StartCoroutine(Guard());IEnumerator Guard(){while(box!=null){if(!Current()){Destroy(dialog);yield break;}yield return new WaitForSeconds(.5f);}}
         }
         [Serializable] private sealed class ClientReportPublication
@@ -547,104 +771,6 @@ namespace Sandplay.Core
             public string local_id, table_name, source, text, rich_html, organization_id, organization_client_id;
             public int revision, client_user_id;
             public bool send_to_client = true;
-        }
-
-        [Serializable] private class ProfileReportRecipient { public string name,email,digest;public bool client_self,supports_rich_reports; }
-        [Serializable] private class ProfileReportDelivery { public string id,status,recipient_name,email; }
-        [Serializable] private class ProfileReportRequest { public string client_id,local_id,table_name,source,text,rich_html,recipient_digest,schedule_id; }
-        private void SendSavedReportToClient(string board,AnalysisReport report,Button button,TMP_Text status)
-        {
-            if(report==null||!SessionManager.CanEditReport(report))return;
-            var manager=SessionManager.Instance;var session=manager.LoadSessionData(board);
-            if(session==null)return;
-            if(!string.IsNullOrEmpty(session.OrganizationId)) {SendSavedReportToClientLegacy(board,report,button,status);return;}
-            var client=ClientStore.GetAll().Find(item=>item.Id==session.ClientId);
-            if(client==null){status.text=F("Assign this table to a client before sending its report.","请先将此沙盘分配给来访者，再发送报告。");return;}
-            if(!ReportSharingText.TryPublication(report,out var text,out var error)){status.text=Localization.Get(error);return;}
-            int owner=BackendClient.Instance.UserId,epoch=LocalAccountStorage.Epoch;
-            string expectedText=report.ResultText,expectedFingerprint=ReportSharingText.Fingerprint(report);
-            string reportTitle=string.IsNullOrEmpty(session.ScheduledReviewId)?board:client.Name+F(" · Test report"," · 测试报告");
-            var dialog=_clientDialog;var host=dialog!=null?dialog.transform.Find("Card"):null;
-            if(host==null)return;
-            var overlay=ClientRect(host,"ReportRecipientReview",0,0,1,1);
-            overlay.gameObject.AddComponent<Image>().color=HomeCard;
-            ClientText(overlay,F("Send report","发送报告"),20,.04f,.89f,.92f,.08f,HomeText);
-            var recipientText=ClientText(overlay,F("Loading recipient from the client profile…","正在从来访者资料加载接收人…"),14,.04f,.70f,.92f,.17f,HomeText);recipientText.richText=false;
-            var preview=ClientScroll(overlay,"ReportToSend",.04f,.23f,.92f,.44f);
-            var row=ClientRow(preview,"PublicReport",100);
-            var body=ClientText(row,text,14,.03f,0,.94f,1,HomeText);body.richText=false;
-            Canvas.ForceUpdateCanvases();
-            row.GetComponent<LayoutElement>().preferredHeight=Mathf.Max(100,body.GetPreferredValues(text,Mathf.Max(180,((RectTransform)host).rect.width*.84f),0).y+24);
-            var info=ClientText(overlay,"",12,.04f,.13f,.92f,.08f,HomeMuted);info.richText=false;
-            bool Current()=>overlay!=null&&dialog!=null&&_clientDialog==dialog&&BackendClient.Instance.UserId==owner&&LocalAccountStorage.Epoch==epoch;
-            if (RichReportDocument.IsRich(report))
-            {
-                preview.parent.gameObject.SetActive(false);
-                var formattedPreview=ClientRect(overlay,"FormattedReportToSend",.04f,.23f,.92f,.44f);
-                formattedPreview.gameObject.AddComponent<Sandplay.UI.RichReportEditor>().Initialize(formattedPreview,
-                    new Sandplay.UI.RichReportEditor.Document {html=RichReportDocument.ExportHtml(report),readOnly=true,light=true},
-                    Current,null,null,message=>{if(Current())info.text=message;});
-            }
-            button.interactable=false;
-            void Close(){if(button!=null)button.interactable=true;if(overlay!=null){overlay.gameObject.SetActive(false);if(Application.isPlaying)Destroy(overlay.gameObject);else DestroyImmediate(overlay.gameObject);}}
-            var cancel=ClientButton(overlay,F("Cancel","取消"),.04f,.035f,.44f,.07f,Close);
-            ProfileReportRecipient recipient=null;
-            Button send=null;
-            send=ClientButton(overlay,F("Send report","发送报告"),.52f,.035f,.44f,.07f,()=>
-            {
-                if(!Current()||recipient==null)return;
-                if(!manager.IsCurrentReportText(board,report.ReportId,expectedText)||ReportSharingText.Fingerprint(manager.LoadSessionData(board).Reports.Find(r=>r.ReportId==report.ReportId))!=expectedFingerprint){info.text=F("The report changed. Reopen it before sending.","报告已更改，请重新打开后发送。");return;}
-                send.interactable=false;info.text=F("Queuing report…","正在加入报告发送队列…");
-                FriendsClient.Instance.Request<ProfileReportDelivery>("reports/deliver/",new ProfileReportRequest{client_id=client.Id,
-                    local_id=report.ReportId,table_name=reportTitle,source=report.Source=="ai"?"ai":"manual",text=text,rich_html=RichReportDocument.ExportHtml(report),recipient_digest=recipient.digest,
-                    schedule_id=session.ScheduledReviewId},job=>
-                {
-                    if(!Current())return;
-                    cancel.GetComponentInChildren<TMP_Text>().text=F("Done","完成");
-                    ShowDelivery(job);if(job.status=="pending"||job.status=="sending")StartCoroutine(Poll(job.id));
-                },failure=>{if(Current()){send.interactable=true;info.text=failure;}});
-            },true);send.interactable=false;
-            void ShowDelivery(ProfileReportDelivery job)
-            {
-                string message=job.status=="sent"?F("Sent to ","已发送至 ")+job.email:
-                    job.status=="pending"||job.status=="sending"?F("Queued for ","已排队发送至 ")+job.email:
-                    job.status=="cancelled"?F("Receiver settings changed. Close and review the current recipient.","接收人设置已更改，请关闭后重新核对。"):F("Delivery could not be confirmed. Check the recipient's inbox before sending again.","尚无法确认送达。再次发送前请先检查接收人邮箱。");
-                info.text=message;if(status!=null)status.text=message;
-            }
-            IEnumerator Poll(string id)
-            {
-                double until=Time.realtimeSinceStartupAsDouble+45;
-                bool finished=false;
-                while(Current()&&!finished&&Time.realtimeSinceStartupAsDouble<until)
-                {
-                    yield return new WaitForSecondsRealtime(2);if(!Current())yield break;
-                    bool done=false;
-                    FriendsClient.Instance.Request<ProfileReportDelivery>("reports/deliver/"+id+"/",null,job=>
-                    {done=true;if(Current()){ShowDelivery(job);finished=job.status!="pending"&&job.status!="sending";}},_=>done=true);
-                    double started=Time.realtimeSinceStartupAsDouble;
-                    while(Current()&&!done&&Time.realtimeSinceStartupAsDouble-started<16)yield return null;
-                }
-            }
-            StartCoroutine(LoadRecipient());
-            IEnumerator LoadRecipient()
-            {
-                var sync=PersonalClientSyncClient.Instance;sync.Refresh();double start=Time.realtimeSinceStartupAsDouble;
-                while(Current()&&sync.Busy&&Time.realtimeSinceStartupAsDouble-start<20)yield return null;
-                if(!Current())yield break;
-                if(sync.Busy){info.text=F("The client profile is still syncing. Please try again shortly.","来访者资料仍在同步，请稍后重试。");yield break;}
-                FriendsClient.Instance.Request<ProfileReportRecipient>("reports/deliver/?client_id="+Uri.EscapeDataString(client.Id),null,value=>
-                {
-                    if(!Current())return;recipient=value;
-                    if(RichReportDocument.IsRich(report)&&!value.supports_rich_reports)
-                    {info.text=F("The server needs the report-editor update before formatted reports can be sent.","服务器需要更新报告编辑器后才能发送格式化报告。");return;}
-                    recipientText.text=F("Report recipient: ","报告接收人：")+value.name+"\n"+value.email+"\n"+
-                        (value.client_self?F("Client himself · from client profile","来访者本人 · 按资料设置"):F("Named receiver only · from client profile","仅指定接收人 · 按资料设置"));
-                    info.text=value.client_self&&!string.IsNullOrEmpty(session.ScheduledReviewId)
-                        ?F("The client will receive the PDF by email and can read the report in Sandtray.","来访者将收到 PDF 邮件，并可在 Sandtray 中查看报告。")
-                        :F("The saved report will be emailed as a PDF to this recipient.","将把已保存报告的 PDF 发送至此接收人的邮箱。");
-                    send.interactable=true;
-                },failure=>{if(Current())info.text=failure;});
-            }
         }
 
         private void SendSavedReportToClientLegacy(string board, AnalysisReport report, Button button, TMP_Text status)

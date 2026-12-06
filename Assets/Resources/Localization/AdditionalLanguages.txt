@@ -108,6 +108,12 @@ sub.feature_replays|Historial completo de repeticiones|Histórico completo de re
 sub.feature_support|Soporte prioritario|Suporte prioritário|Assistance prioritaire|Bevorzugter Support|優先サポート
 sub.loading|Cargando planes…|Carregando planos…|Chargement des offres…|Tarife werden geladen…|プランを読み込み中…
 sub.subscribe|Suscribirse|Assinar|S’abonner|Abonnieren|登録する
+sub.plan_free|Gratis|Grátis|Gratuit|Kostenlos|無料
+sub.current_plan|Plan actual: {0}|Plano atual: {0}|Offre actuelle : {0}|Aktueller Tarif: {0}|現在のプラン：{0}
+sub.your_plan|Plan actual|Plano atual|Offre actuelle|Aktueller Tarif|現在のプラン
+sub.no_subscription_required|No requiere suscripción|Não requer assinatura|Aucun abonnement requis|Kein Abo erforderlich|サブスクリプション不要
+sub.details_loading|Cargando los detalles del plan…|Carregando os detalhes do plano…|Chargement des détails de l’offre…|Tarifdetails werden geladen…|プランの詳細を読み込み中…
+sub.details_unavailable|No se pudieron cargar los detalles. Vuelve a abrir esta pantalla.|Não foi possível carregar os detalhes. Abra esta tela novamente.|Détails indisponibles. Rouvrez cet écran pour réessayer.|Tarifdetails nicht verfügbar. Öffnen Sie diese Ansicht erneut.|プランの詳細を取得できませんでした。画面を開き直してください。
 sub.restore|Restaurar compras|Restaurar compras|Restaurer les achats|Käufe wiederherstellen|購入を復元
 sub.restoring|Restaurando…|Restaurando…|Restauration…|Wird wiederhergestellt…|復元中…
 sub.restored_yes|¡Suscripción restaurada!|Assinatura restaurada!|Abonnement restauré !|Abonnement wiederhergestellt!|登録を復元しました
@@ -256,7 +262,11 @@ login.sign_in|Iniciar sesión|Entrar|Se connecter|Anmelden|ログイン
 login.register|Crear cuenta|Criar conta|Créer un compte|Konto erstellen|アカウントを作成
 login.signing_in|Iniciando sesión…|Entrando…|Connexion…|Anmeldung läuft…|ログイン中…
 login.registering|Creando cuenta…|Criando conta…|Création du compte…|Konto wird erstellt…|アカウントを作成中…
-login.marketing_consent|Envíame novedades de Sandtray, consejos útiles y ofertas ocasionales. Es opcional; cancela la suscripción cuando quieras en Editar perfil.|Envie-me novidades do Sandtray, dicas úteis e ofertas ocasionais. Opcional — cancele quando quiser em Editar perfil.|Envoyez-moi les nouveautés Sandtray, des conseils utiles et des offres occasionnelles. Facultatif — désinscription à tout moment dans Modifier le profil.|Sende mir Sandtray-Produktneuigkeiten, hilfreiche Tipps und gelegentliche Angebote. Optional — jederzeit unter Profil bearbeiten abbestellbar.|Sandtray の製品情報、役立つヒント、お得な情報をメールで受け取る。任意です。プロフィール編集からいつでも配信停止できます。
+login.registration_region_conflict|Este correo ya está registrado. Región: {0}. Inicia sesión o restablece tu contraseña.|Este e-mail já está registrado. Região: {0}. Entre ou redefina sua senha.|Cette adresse est déjà enregistrée. Région : {0}. Connectez-vous ou réinitialisez votre mot de passe.|Diese E-Mail-Adresse ist bereits registriert. Region: {0}. Melde dich an oder setze dein Passwort zurück.|このメールアドレスは登録済みです。地域：{0}。ログインするか、パスワードをリセットしてください。
+login.registration_conflict|Este correo ya está en uso. Inicia sesión para continuar o inténtalo de nuevo en un momento si acabas de registrarte.|Este e-mail já está em uso. Entre para continuar ou tente novamente em instantes se você acabou de iniciar o cadastro.|Cette adresse est déjà utilisée. Connectez-vous pour continuer ou réessayez dans un instant si vous venez de commencer l’inscription.|Diese E-Mail-Adresse wird bereits verwendet. Melde dich an oder versuche es gleich erneut, wenn du dich gerade erst registriert hast.|このメールアドレスはすでに使用されています。ログインするか、登録を始めたばかりの場合は少し待ってからお試しください。
+login.region_hong_kong|Internacional|Internacional|International|International|海外
+login.region_hangzhou|China continental|China continental|Chine continentale|Festlandchina|中国本土
+login.marketing_consent|Envíame novedades, consejos y ofertas. Cancela en Editar perfil.|Envie-me novidades, dicas e ofertas. Cancele em Editar perfil.|Envoyez-moi des nouveautés, conseils et offres. Désinscription dans Modifier le profil.|Neuigkeiten, Tipps und Angebote per E-Mail. Abmelden unter Profil bearbeiten.|新着情報、ヒント、お得な情報をメールで受け取る。プロフィール編集から配信停止できます。
 login.success|Bienvenido, {0}|Boas-vindas, {0}|Bienvenue, {0}|Willkommen, {0}|ようこそ、{0}
 login.error|Error: {0}|Erro: {0}|Erreur : {0}|Fehler: {0}|エラー：{0}
 login.logged_in_as|Sesión iniciada como {0}|Conectado como {0}|Connecté en tant que {0}|Angemeldet als {0}|{0}としてログイン中
@@ -334,6 +344,10 @@ reconnect.return|Volver al menú|Voltar ao menu|Retour au menu|Zurück zum Menü
 reconnect.message|Conexión perdida\nReconectando… ({0}/10)|Conexão perdida\nReconectando… ({0}/10)|Connexion perdue\nReconnexion… ({0}/10)|Verbindung unterbrochen\nErneuter Verbindungsaufbau… ({0}/10)|接続が切れました\n再接続中…（{0}/10）
 clients.title|Clientes|Clientes|Clients|Klienten|クライエント
 clients.new|+ Nuevo cliente|+ Novo cliente|+ Nouveau client|+ Neuer Klient|＋クライエントを追加
+clients.profile|Perfil del cliente|Perfil do cliente|Profil du client|Klientenprofil|クライエントのプロフィール
+clients.unfinished_profiles|Perfiles sin terminar|Perfis incompletos|Profils à compléter|Unvollständige Profile|未完了のプロフィール
+clients.finish_profile|Completar perfil|Concluir perfil|Compléter le profil|Profil vervollständigen|プロフィールを完成させる
+clients.finish_later|Continuar más tarde|Continuar depois|Terminer plus tard|Später fortfahren|後で入力する
 clients.local_note|Los datos de clientes, bandejas e informes se guardan en este dispositivo. Sin sincronización en la nube.|Os registros de clientes, caixas e relatórios ficam neste dispositivo. Sem sincronização na nuvem.|Les dossiers clients, bacs et rapports sont enregistrés sur cet appareil. Sans synchronisation cloud.|Klientendaten, Sandkästen und Berichte werden auf diesem Gerät gespeichert. Keine Cloud-Synchronisierung.|クライエント情報、箱庭、レポートはこの端末に保存されます。クラウド同期はありません。
 clients.local_archived|Incluye clientes archivados · Guardado en este dispositivo, sin sincronización en la nube.|Inclui clientes arquivados · Salvo neste dispositivo, sem sincronização na nuvem.|Clients archivés inclus · Enregistré sur cet appareil, sans synchronisation cloud.|Archivierte Klienten eingeschlossen · Auf diesem Gerät gespeichert, ohne Cloud-Synchronisierung.|アーカイブ済みを含む · この端末に保存され、クラウドには同期されません。
 clients.search|Buscar por nombre o código de cliente…|Buscar por nome ou código do cliente…|Rechercher un nom ou un code client…|Nach Name oder Klientencode suchen…|名前・クライエントコードで検索…
@@ -378,6 +392,7 @@ clients.rename_error|No se pudo renombrar la bandeja. Elige un nombre que no est
 clients.invalid_dob|Usa una fecha válida: AAAA-MM-DD, que no sea futura.|Use uma data válida: AAAA-MM-DD, que não esteja no futuro.|Utilisez une date valide : AAAA-MM-JJ, pas dans le futur.|Gültiges Geburtsdatum verwenden: JJJJ-MM-TT, nicht in der Zukunft.|未来の日付ではない有効な生年月日をYYYY-MM-DD形式で指定してください。
 clients.duplicate_reference|Ese código de cliente ya está en uso. Elige otro o déjalo en blanco.|Esse código de cliente já está em uso. Escolha outro ou deixe em branco.|Ce code client est déjà utilisé. Choisissez-en un autre ou laissez le champ vide.|Dieser Klientencode wird bereits verwendet. Einen anderen wählen oder das Feld leer lassen.|このクライエントコードは使用済みです。別のコードを指定するか空欄にしてください。
 clients.storage_error|No se pudieron leer o guardar los registros locales. Revisa el almacenamiento del dispositivo e inténtalo de nuevo.|Não foi possível ler ou salvar os registros locais. Verifique o armazenamento do dispositivo e tente novamente.|Impossible de lire ou d’enregistrer les dossiers locaux. Vérifiez le stockage de l’appareil et réessayez.|Lokale Daten konnten nicht gelesen oder gespeichert werden. Gerätespeicher prüfen und erneut versuchen.|端末の記録を読み取り・保存できませんでした。空き容量を確認して再試行してください。
+clients.account_draft_error|Guarda este perfil ahora. No se pudo guardar la nueva cuenta como borrador en este dispositivo.|Salve este perfil agora. Não foi possível salvar a nova conta como rascunho neste dispositivo.|Enregistrez ce profil maintenant. Le brouillon du nouveau compte n’a pas pu être enregistré sur cet appareil.|Speichere dieses Profil jetzt. Das neue Konto konnte auf diesem Gerät nicht als Entwurf gespeichert werden.|今すぐプロフィールを保存してください。この端末に新しいアカウントの下書きを保存できませんでした。
 settings.title|Ajustes|Configurações|Paramètres|Einstellungen|設定
 settings.sand_color|Color de la arena|Cor da areia|Couleur du sable|Sandfarbe|砂の色
 settings.box_outer|Exterior de la caja|Exterior da caixa|Extérieur du bac|Außenwand|箱の外側
@@ -387,6 +402,59 @@ settings.allow_objects_in_air|Permitir objetos en el aire|Permitir objetos no ar
 settings.restore|Restaurar valores predeterminados|Restaurar padrões|Rétablir les valeurs par défaut|Standardwerte wiederherstellen|初期設定に戻す
 settings.pick|Elegir|Escolher|Choisir|Wählen|選択
 shortcuts.title|Atajos de teclado|Atalhos de teclado|Raccourcis clavier|Tastenkürzel|キーボードショートカット
+controls.title|Controles|Controles|Commandes|Steuerung|操作設定
+controls.mouse_legend|Ratón 1: izquierdo · Ratón 2: derecho · Ratón 3: central|Mouse 1: esquerdo · Mouse 2: direito · Mouse 3: central|Souris 1 : gauche · Souris 2 : droite · Souris 3 : milieu|Maus 1: links · Maus 2: rechts · Maus 3: Mitte|マウス 1：左 · マウス 2：右 · マウス 3：中央
+controls.edit_hint|Selecciona una asignación resaltada para cambiarla.|Selecione uma combinação destacada para alterá-la.|Sélectionnez un raccourci mis en évidence pour le modifier.|Markierte Tastenbelegungen lassen sich ändern.|強調表示されたキー割り当てを選ぶと変更できます。
+controls.restore|Restaurar valores|Restaurar padrões|Rétablir les valeurs|Vorgaben laden|初期設定に戻す
+controls.empty|Ningún control coincide con la búsqueda.|Nenhum controle encontrado.|Aucune commande ne correspond.|Keine passende Steuerung gefunden.|一致する操作がありません。
+controls.group.camera|Cámara|Câmera|Caméra|Kamera|カメラ
+controls.group.objects|Objetos|Objetos|Objets|Objekte|オブジェクト
+controls.group.editing|Edición|Edição|Édition|Bearbeiten|編集
+controls.group.tools|Arena y catálogo|Areia e catálogo|Sable et catalogue|Sand und Katalog|砂とカタログ
+controls.group.walk|Modo caminar|Modo caminhada|Mode marche|Gehmodus|歩行モード
+controls.group.navigation|Menús|Menus|Menus|Menüs|メニュー
+controls.mouse1|Ratón 1|Mouse 1|Souris 1|Maus 1|マウス 1
+controls.mouse1_drag|Ratón 1 · Arrastrar|Mouse 1 · Arrastar|Souris 1 · Glisser|Maus 1 · Ziehen|マウス 1 · ドラッグ
+controls.mouse2_drag|Ratón 2 · Arrastrar|Mouse 2 · Arrastar|Souris 2 · Glisser|Maus 2 · Ziehen|マウス 2 · ドラッグ
+controls.mouse3_drag|Ratón 3 · Arrastrar|Mouse 3 · Arrastar|Souris 3 · Glisser|Maus 3 · Ziehen|マウス 3 · ドラッグ
+controls.mouse1_double|Ratón 1 · Doble clic|Mouse 1 · Clique duplo|Souris 1 · Double-clic|Maus 1 · Doppelklick|マウス 1 · ダブルクリック
+controls.shift_mouse1|Mayús + Ratón 1|Shift + Mouse 1|Maj + Souris 1|Umschalt + Maus 1|Shift + マウス 1
+controls.shift_mouse1_drag|Mayús + Ratón 1 · Arrastrar|Shift + Mouse 1 · Arrastar|Maj + Souris 1 · Glisser|Umschalt + Maus 1 · Ziehen|Shift + マウス 1 · ドラッグ
+controls.wheel|Rueda del ratón|Roda do mouse|Molette|Mausrad|マウスホイール
+controls.mouse_move|Mover el ratón|Mover o mouse|Déplacer la souris|Maus bewegen|マウス移動
+controls.arrow_keys|Flechas|Setas|Touches fléchées|Pfeiltasten|矢印キー
+controls.action.orbit|Orbitar la cámara|Girar a câmera|Faire orbiter la caméra|Kamera umkreisen|カメラを周回
+controls.action.orbit_horizontal|Orbitar a izquierda / derecha|Girar à esquerda / direita|Orbiter à gauche / droite|Nach links / rechts umkreisen|左右に周回
+controls.action.pan|Desplazar la cámara|Deslocar a câmera|Déplacer la caméra|Kamera verschieben|カメラを平行移動
+controls.action.zoom|Zoom de cámara|Zoom da câmera|Zoom de la caméra|Kamerazoom|カメラをズーム
+controls.action.zoom_in_out|Acercar / alejar|Aproximar / afastar|Zoom avant / arrière|Vergrößern / verkleinern|ズームイン／アウト
+controls.action.focus_object|Enfocar un objeto|Focar em um objeto|Centrer sur un objet|Objekt fokussieren|オブジェクトに注目
+controls.action.view_cube|Elegir vista en el cubo|Escolher vista no cubo|Choisir une vue sur le cube|Ansicht am Würfel wählen|ビューキューブで視点を選ぶ
+controls.action.select|Seleccionar un objeto|Selecionar um objeto|Sélectionner un objet|Objekt auswählen|オブジェクトを選択
+controls.action.move|Mover objetos seleccionados|Mover objetos selecionados|Déplacer les objets sélectionnés|Ausgewählte Objekte verschieben|選んだオブジェクトを移動
+controls.action.box_select|Seleccionar arrastrando desde arena vacía|Iniciar seleção na areia vazia|Tracer une sélection depuis le sable vide|Rahmenauswahl auf freiem Sand|空いている砂面から範囲選択
+controls.action.toggle_selection|Añadir o quitar un objeto de la selección|Adicionar ou remover um objeto da seleção|Ajouter ou retirer un objet de la sélection|Objekt zur Auswahl hinzufügen oder entfernen|選択に追加または解除
+controls.action.add_box|Añadir un área a la selección|Adicionar uma área à seleção|Ajouter une zone à la sélection|Bereich zur Auswahl hinzufügen|空いている砂面から選択を追加
+controls.action.transform_handles|Arrastrar un control de transformación|Arrastar uma alça de transformação|Glisser une poignée de transformation|Transformationsgriff ziehen|変形ハンドルをドラッグ
+controls.action.fine_adjust|Ajuste fino con atajos de objetos|Ajuste fino com atalhos de objetos|Ajustement précis avec les raccourcis d’objet|Feinjustierung per Objekttaste|オブジェクトのキー操作を微調整
+controls.action.cancel_transform|Cancelar arrastre o transformación|Cancelar arraste ou transformação|Annuler la sélection ou la transformation|Ziehen oder Transformieren abbrechen|選択のドラッグや変形を中止
+controls.action.sand_stroke|Usar la herramienta de arena activa|Usar a ferramenta de areia ativa|Utiliser l’outil de sable sélectionné|Gewähltes Sandwerkzeug verwenden|選択中の砂ツールを使う
+controls.action.place_catalog|Arrastrar un objeto del catálogo|Arrastar um item do catálogo|Glisser un objet depuis le catalogue|Objekt aus dem Katalog ziehen|カタログからアイテムをドラッグ
+controls.action.scale_catalog|Cambiar tamaño del objeto al arrastrar|Redimensionar o item ao arrastar|Redimensionner l’objet pendant le glisser|Katalogobjekt beim Ziehen skalieren|ドラッグ中のアイテムを拡大縮小
+controls.action.cancel_catalog|Cancelar arrastre del catálogo|Cancelar arraste do catálogo|Annuler le glisser depuis le catalogue|Ziehen aus dem Katalog abbrechen|カタログからのドラッグを中止
+controls.action.walk_move|Caminar hacia delante / izquierda / atrás / derecha|Andar para frente / esquerda / trás / direita|Avancer / aller à gauche / reculer / aller à droite|Vorwärts / links / rückwärts / rechts gehen|前／左／後ろ／右へ歩く
+controls.action.walk_look|Mirar alrededor|Olhar ao redor|Regarder autour de soi|Sich umsehen|見回す
+controls.action.walk_jump|Saltar|Pular|Sauter|Springen|ジャンプ
+controls.action.walk_exit|Salir del modo caminar|Sair do modo caminhada|Quitter le mode marche|Gehmodus verlassen|歩行モードを終了
+controls.action.focus_next|Enfocar el control siguiente|Focar no próximo controle|Passer à la commande suivante|Nächstes Element fokussieren|次の項目へ移動
+controls.action.focus_previous|Enfocar el control anterior|Focar no controle anterior|Passer à la commande précédente|Vorheriges Element fokussieren|前の項目へ移動
+controls.action.focus_direction|Mover el foco entre controles|Mover o foco entre controles|Déplacer le focus entre les commandes|Fokus zwischen Elementen bewegen|項目間でフォーカスを移動
+controls.action.activate_focused|Activar el botón enfocado|Ativar o botão em foco|Activer le bouton sélectionné|Fokussierte Schaltfläche auslösen|選択中のボタンを実行
+controls.action.focus_first_last|Enfocar primer / último control|Focar no primeiro / último controle|Viser le premier / dernier contrôle|Erstes / letztes Element fokussieren|最初／最後の項目へ移動
+controls.action.scroll_page|Desplazar una página arriba / abajo|Rolar uma página para cima / baixo|Défiler d’une page vers le haut / bas|Eine Seite hoch / runter scrollen|1 ページ上／下へスクロール
+controls.action.board_search|Buscar un tablero en el espacio de trabajo|Buscar um tabuleiro no espaço de trabalho|Rechercher un plateau dans l’espace de travail|Sandtray im Arbeitsbereich suchen|ワークスペースからボードを検索
+controls.action.new_board|Abrir el diálogo de tablero nuevo|Abrir a janela de novo tabuleiro|Ouvrir la fenêtre de nouveau plateau|Dialog für neues Sandtray öffnen|新しいボードの画面を開く
+controls.action.close_menu|Cerrar un diálogo o volver|Fechar uma janela ou voltar|Fermer une fenêtre ou revenir|Dialog schließen oder zurückgehen|ダイアログを閉じる／戻る
 shortcuts.hint|Haz clic en un atajo para cambiarlo. Se guarda en este dispositivo. Mayús permite ajustes más precisos.|Clique em um atalho para alterá-lo. Salvo neste dispositivo. Shift permite ajustes mais precisos.|Cliquez sur un raccourci pour le modifier. Enregistré sur cet appareil. Maj permet des ajustements plus fins.|Zum Ändern auf ein Tastenkürzel klicken. Auf diesem Gerät gespeichert. Umschalt ermöglicht feinere Anpassungen.|キーの割り当てをクリックして変更します。この端末に保存されます。Shiftで細かく調整できます。
 shortcuts.search|Buscar acciones o teclas…|Buscar ações ou teclas…|Rechercher des actions ou des touches…|Aktionen oder Tasten suchen…|操作・キーを検索…
 shortcuts.default|Predeterminado|Padrão|Par défaut|Standard|標準
@@ -416,6 +484,10 @@ shortcuts.action.Paste|Pegar objeto|Colar objeto|Coller l’objet|Objekt einfüg
 shortcuts.action.Undo|Deshacer|Desfazer|Annuler|Rückgängig|元に戻す
 shortcuts.action.Redo|Rehacer|Refazer|Rétablir|Wiederholen|やり直す
 settings.language|Idioma|Idioma|Langue|Sprache|言語
+settings.section_preferences|Preferencias|Preferências|Préférences|Einstellungen|基本設定
+settings.section_data|Datos y copias de seguridad|Dados e backups|Données et sauvegardes|Daten und Sicherungen|データとバックアップ
+settings.section_account|Cuenta y uso|Conta e uso|Compte et utilisation|Konto und Nutzung|アカウントと利用状況
+settings.section_help|Ayuda y avisos legales|Ajuda e informações legais|Aide et mentions légales|Hilfe und Rechtliches|ヘルプと法的情報
 settings.theme|Apariencia|Aparência|Apparence|Darstellung|外観
 settings.theme_light|Claro|Claro|Clair|Hell|ライト
 settings.theme_dark|Oscuro|Escuro|Sombre|Dunkel|ダーク
@@ -443,6 +515,8 @@ account.type_title|Tipo de cuenta|Tipo de conta|Type de compte|Kontotyp|アカ�
 account.type_hint|Cambia tu forma de usar Sandtray. Se conservan tus bandejas, registros de clientes e informes. No modifica tu suscripción ni verifica credenciales profesionales.|Mude sua forma de usar o Sandtray. Suas caixas, registros de clientes e relatórios são mantidos. Isso não altera sua assinatura nem verifica credenciais profissionais.|Changez votre façon d’utiliser Sandtray. Vos bacs, dossiers clients et rapports sont conservés. Cela ne modifie pas votre abonnement et ne vérifie pas les qualifications professionnelles.|Ändern Sie Ihre Nutzung von Sandtray. Sandkästen, Klientendaten und Berichte bleiben erhalten. Dies ändert weder Ihr Abonnement noch bestätigt es berufliche Qualifikationen.|Sandtrayの利用方法を切り替えます。箱庭、クライエント情報、レポートは保持されます。登録プランの変更や専門資格の確認は行われません。
 account.normal|Usuario normal|Usuário comum|Utilisateur standard|Normales Benutzerkonto|一般ユーザー
 account.therapist|Terapeuta|Terapeuta|Thérapeute|Therapeut/in|セラピスト
+account.therapist_setup|Configura tu cuenta de terapeuta|Configure sua conta de terapeuta|Configurez votre compte thérapeute|Richte dein Therapeutenkonto ein|セラピストアカウントを設定
+account.switch_to_therapist|Cambiar a terapeuta|Mudar para terapeuta|Passer au compte thérapeute|Zum Therapeutenkonto wechseln|セラピストに切り替える
 account.current|Actual|Atual|Actuel|Aktuell|現在
 account.sign_in|Inicia sesión en «Cuenta» para cambiar tu tipo de cuenta.|Entre em “Conta” acima para alterar seu tipo de conta.|Connectez-vous via « Compte » ci-dessus pour changer de type de compte.|Oben unter „Konto“ anmelden, um den Kontotyp zu ändern.|上の「アカウント」からログインすると、種類を変更できます。
 account.managed|Un administrador gestiona este tipo de cuenta.|Este tipo de conta é gerenciado por um administrador.|Ce type de compte est géré par un administrateur.|Dieser Kontotyp wird von einem Administrator verwaltet.|このアカウントの種類は管理者が管理しています。

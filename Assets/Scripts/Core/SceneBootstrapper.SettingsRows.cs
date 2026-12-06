@@ -9,6 +9,7 @@ namespace Sandplay.Core
     public partial class SceneBootstrapper
     {
         private TMP_Text _settingsSubscriptionValue;
+        private Color SettingsValueColor => HomeIsLight ? HomePrimary : new Color32(145, 220, 210, 255);
 
         private bool IsSandboxSettingsTransform(Transform transform)
         {
@@ -22,9 +23,10 @@ namespace Sandplay.Core
             if (_settingsSubscriptionValue != null)
                 _settingsSubscriptionValue.text = Localization.Get(client.IsSubscribed ? "sub.subscribed_badge" : "settings.view_plans");
         }
-        private Transform SettingsRow(Transform list, string key, float height = 76)
+        private Transform SettingsRow(Transform list, string key, float height = 76, bool grouped = false)
         {
-            var row = ClientRow(list, key, height);
+            var row = grouped ? ClientRect(list, key, 0, 0, 1, 0) : ClientRow(list, key, height);
+            if (grouped) row.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
             bool lightSurface = IsHomeSettingsTransform(list) || IsSandboxSettingsTransform(list);
             var rowImage = row.GetComponent<Image>();
             if (rowImage != null)
@@ -47,9 +49,9 @@ namespace Sandplay.Core
             return row;
         }
 
-        private Button SettingsAction(Transform list, string key, string name, string value, Action action)
+        private Button SettingsAction(Transform list, string key, string name, string value, Action action, bool grouped = false)
         {
-            var row = SettingsRow(list, key);
+            var row = SettingsRow(list, key, grouped: grouped);
             var button = ClientButton(row, value, .55f,.20f,.425f,.60f, action);
             button.name = name;
             var image = button.GetComponent<Image>();
@@ -57,7 +59,7 @@ namespace Sandplay.Core
             ApplyHomeRoundedCorners(image, 10f);
             var label = button.GetComponentInChildren<TMP_Text>();
             label.richText = false;
-            label.color = HomeText;
+            label.color = SettingsValueColor;
             return button;
         }
 
@@ -74,8 +76,14 @@ namespace Sandplay.Core
             var dropdown = go.GetComponent<TMP_Dropdown>();
             bool lightSurface = useHomeTheme || IsHomeSettingsTransform(row) || IsSandboxSettingsTransform(row);
             var dropdownImage = go.GetComponent<Image>();
-            dropdownImage.color = useHomeTheme ? HomeChromeButton : lightSurface ? (HomeIsLight ? new Color(.94f,.96f,.96f) : new Color(.12f,.20f,.23f)) : new Color(.20f,.25f,.32f);
+            dropdownImage.color = useHomeTheme || !HomeIsLight ? HomeChromeButton :
+                lightSurface ? new Color(.94f,.96f,.96f) : new Color(.20f,.25f,.32f);
             ApplyHomeRoundedCorners(dropdownImage, 10f);
+            if (!HomeIsLight)
+            {
+                DarkActionStyle.ApplyTint(dropdown);
+                DarkActionStyle.ApplyBorder(dropdownImage);
+            }
             dropdown.template.GetComponent<Image>().color = lightSurface ? HomeCard : new Color(.12f,.16f,.23f);
             dropdown.template.sizeDelta = new Vector2(0, Mathf.Min(260, choices.Length*44+12));
             var scrollbar = dropdown.template.GetComponentInChildren<Scrollbar>(true);
@@ -100,6 +108,7 @@ namespace Sandplay.Core
                 text.color = lightSurface ? HomeText : Color.white; text.raycastTarget = false;
                 text.richText = false;
             }
+            if (useHomeTheme) dropdown.captionText.color = SettingsValueColor;
             // Null built-in sprites must not render as solid arrow-sized squares.
             var arrow = go.transform.Find("Arrow");
             arrow.GetComponent<Image>().enabled = false;
@@ -110,18 +119,47 @@ namespace Sandplay.Core
                 stroke.anchoredPosition = new Vector2(i == 0 ? -2.2f : 2.2f, 0);
                 stroke.localRotation = Quaternion.Euler(0,0,i == 0 ? -45 : 45);
                 var graphic = stroke.gameObject.AddComponent<Image>();
-                graphic.color = HomeMuted; graphic.raycastTarget = false;
+                graphic.color = useHomeTheme ? SettingsValueColor : HomeMuted; graphic.raycastTarget = false;
             }
             dropdown.ClearOptions();
             dropdown.AddOptions(new List<string>(choices));
             dropdown.SetValueWithoutNotify(selected);
-            dropdown.onValueChanged.AddListener(value => changed(value));
+            if (changed != null) dropdown.onValueChanged.AddListener(value => changed(value));
             return dropdown;
+        }
+
+        private void AddSettingsSection(Transform list, string key)
+        {
+            bool first = list.childCount == 0;
+            var heading = ClientRect(list, key, 0, 0, 1, 0);
+            heading.gameObject.AddComponent<LayoutElement>().preferredHeight = first ? 32f : 48f;
+            if (!first)
+            {
+                var divider = ClientRect(heading, "SectionDivider", .035f, 1, .94f, 0);
+                divider.sizeDelta = new Vector2(0, 1);
+                var line = divider.gameObject.AddComponent<Image>();
+                line.color = HomeCardBorder;
+                line.raycastTarget = false;
+            }
+
+            var label = ClientText(heading, Localization.Get(key), 15, .035f, .05f, .94f, .70f, HomeMuted);
+            label.fontStyle = FontStyles.Bold;
+            label.raycastTarget = false;
+            TrackLocalized((TextMeshProUGUI)label, key);
         }
 
         private void BuildGeneralSettingsRows(Transform list, bool account)
         {
-            var language = SettingsRow(list, "settings.language");
+            var panel = list.parent.GetComponent<Image>();
+            panel.color = HomeCard;
+            var outline = panel.gameObject.AddComponent<Outline>();
+            outline.effectColor = HomeCardBorder;
+            outline.effectDistance = new Vector2(1, -1);
+            list.GetComponent<VerticalLayoutGroup>().spacing = 0;
+
+            var client = BackendClient.Instance;
+            AddSettingsSection(list, "settings.section_preferences");
+            var language = SettingsRow(list, "settings.language", grouped: true);
             SettingsDropdown(language, "LanguageDropdown", Localization.NativeLanguageNames,
                 Array.IndexOf(Localization.SupportedLanguages, Localization.Current), index =>
                 {
@@ -129,32 +167,54 @@ namespace Sandplay.Core
                     if (next == Localization.Current) return;
                     CloseHomeSettingsSheet();
                     Localization.SetLanguage(next);
-                });
-            var theme = SettingsRow(list, "settings.theme");
+                }, useHomeTheme: true);
+            var theme = SettingsRow(list, "settings.theme", grouped: true);
             SettingsDropdown(theme, "ThemeDropdown",
                 new[] { Localization.Get("settings.theme_light"), Localization.Get("settings.theme_dark") },
-                (int)CurrentHomeTheme, index => SetHomeTheme((HomeTheme)index));
-            if (account && !BackendClient.Instance.IsClientAccount)
+                (int)CurrentHomeTheme, index => SetHomeTheme((HomeTheme)index), useHomeTheme: true);
+            if (SupportsDesktopControls(Application.platform))
+                SettingsAction(list, "controls.title", "Btn_ControlsSettings", "settings.configure", () =>
+                { CloseHomeSettingsSheet(); ShowDesktopControls(); }, grouped: true);
+            if (account && !client.IsClientAccount)
             {
-                var client = BackendClient.Instance;
-                BuildAccountTypeSettings(list);
+                AddSettingsSection(list, "settings.section_data");
                 SettingsAction(list, "ownership.title", "Btn_LocalOwnership", "settings.view", () =>
-                { CloseHomeSettingsSheet(); ShowLocalOwnershipPreparation(); });
+                { CloseHomeSettingsSheet(); ShowLocalOwnershipPreparation(); }, grouped: true);
                 SettingsAction(list, "records.local", "Btn_LocalRecordImportRecovery", "settings.view", () =>
-                { CloseHomeSettingsSheet(); ShowLocalRecords(); });
-                SettingsAction(list,"cloud.title","Btn_CloudBackups","settings.view",()=> {CloseHomeSettingsSheet();ShowCloudBackups();});
+                { CloseHomeSettingsSheet(); ShowLocalRecords(); }, grouped: true);
+                SettingsAction(list, "cloud.title", "Btn_CloudBackups", "settings.view", () =>
+                { CloseHomeSettingsSheet(); ShowCloudBackups(); }, grouped: true);
+
+                AddSettingsSection(list, "settings.section_account");
+                BuildAccountSettings(list);
                 SettingsAction(list, F("Hosting minutes", "主持分钟数"), "Btn_HostingUsage", "settings.view", () =>
-                { CloseHomeSettingsSheet(); ShowHostingUsage(); });
+                { CloseHomeSettingsSheet(); ShowHostingUsage(); }, grouped: true);
                 SettingsAction(list, "access.title", "Btn_AccessUsage", "settings.view", () =>
-                { CloseHomeSettingsSheet(); ShowAccessUsage(); });
+                { CloseHomeSettingsSheet(); ShowAccessUsage(); }, grouped: true);
                 _settingsSubscriptionValue = SettingsAction(list, "settings.subscription", "Btn_ProSettings",
-                    Localization.Get(client.IsSubscribed ? "sub.subscribed_badge" : "settings.view_plans"), () => ShowPaywallPanel()).GetComponentInChildren<TMP_Text>();
+                    Localization.Get(client.IsSubscribed ? "sub.subscribed_badge" : "settings.view_plans"),
+                    () => ShowPaywallPanel(), grouped: true).GetComponentInChildren<TMP_Text>();
             }
-            BuildSupportSettingsRows(list);
-            if (!BackendClient.Instance.IsClientAccount) SettingsAction(list, "shortcuts.title", "Btn_KeyboardShortcuts", "settings.configure", () =>
-            { CloseHomeSettingsSheet(); ShowKeyboardShortcutSettings(); });
+
+            if (account && (client.IsClientAccount || client.IsTherapistAccount))
+            {
+                AddSettingsSection(list, "entry.workspace_tools");
+                SettingsAction(list, "entry.profile", "Btn_WorkspaceProfile", "settings.view", ShowAccountPopover, grouped: true);
+                SettingsAction(list, "entry.notifications", "Btn_WorkspaceNotifications", "settings.view", OpenNotificationCenter, grouped: true);
+                if (client.IsTherapistAccount)
+                {
+                    SettingsAction(list, "entry.reports", "Btn_WorkspaceReports", "settings.view", OpenReceivedReports, grouped: true);
+                    SettingsAction(list, "menu.tile_replays", "Btn_WorkspaceReplays", "settings.view", () => ShowHomeSection("replays"), grouped: true);
+                    SettingsAction(list, "menu.tile_objects", "Btn_WorkspaceObjects", "settings.view", OpenHomeObjectsEntry, grouped: true);
+                    SettingsAction(list, "menu.tile_ai", "Btn_WorkspaceAi", "settings.view", () => ShowHomeSection("ai"), grouped: true);
+                    SettingsAction(list, "menu.nav_multiplayer", "Btn_WorkspaceMultiplayer", "settings.view", () => ShowHomeSection("multiplayer"), grouped: true);
+                }
+            }
+
+            AddSettingsSection(list, "settings.section_help");
+            BuildSupportSettingsRows(list, grouped: true);
             SettingsAction(list, "credits.title", "Btn_Attributions", "settings.view", () =>
-            { CloseHomeSettingsSheet(); ShowAttributionsPanel(); });
+            { CloseHomeSettingsSheet(); ShowAttributionsPanel(); }, grouped: true);
         }
     }
 }

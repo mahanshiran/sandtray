@@ -7,23 +7,28 @@ namespace Sandplay.Core
 {
     public partial class SceneBootstrapper
     {
-        private void BuildPersonalClientSyncControls()
+        private UnityEngine.UI.Button BuildPersonalClientSyncControls(Transform parent, out TMP_Text status, out Action pullToSync)
         {
             var service=PersonalClientSyncClient.Instance;
-            var label=ClientText(_clientsPage.transform,"",11,.305f,.895f,.685f,.025f,HomeMuted);
+            var label = ClientText(parent, "", 13, 0, 0, 0, 0, HomeMuted);
+            status = label;
             label.richText=false;
-            var sync=ClientButton(_clientsPage.transform,F("Sync now","立即同步"),.70f,.91f,.13f,.065f,()=>
+            void Sync()
             {
+                if(service.Busy)return;
                 if(!LocalAccountStorage.IsIsolated){ShowLocalCapacitySetup();return;}
                 if(service.Conflicts.Count>0)ShowPersonalClientSyncConflict();else service.Refresh();
-            });
+            }
+            pullToSync = Sync;
+            var sync=ClientButton(parent,F("Sync now","立即同步"),0,0,0,0,Sync);
+            StyleWorkspaceAction(sync);
             void Render()
             {
-                if(label==null)return;
+                if(label==null||_clientsPage==null)return;
                 label.text=service.Status;
                 sync.interactable=!service.Busy;
-                sync.GetComponentInChildren<TMP_Text>().text=service.Conflicts.Count>0
-                    ?F("Review edits","核对更改")+" ("+service.Conflicts.Count+")":F("Sync now","立即同步");
+                bool mobile = Sandplay.UI.MobileListGestures.UseGestures(((RectTransform)_clientsPage.transform).rect.size);
+                RenderClientSyncAction(sync, mobile);
                 if(!service.Busy && _clientsPage.activeInHierarchy && CanUsePersonalClientDirectory && !_independentOrganizationClientMode)
                 {
                     try { RefreshClientList();RefreshClientDetail(); }
@@ -33,12 +38,23 @@ namespace Sandplay.Core
             service.Changed+=Render;
             _clientsPage.AddComponent<FriendViewLifetime>().Released=()=>service.Changed-=Render;
             Render();
+            return sync;
+        }
+
+        private void RenderClientSyncAction(UnityEngine.UI.Button sync, bool mobile)
+        {
+            int conflicts = PersonalClientSyncClient.Instance.Conflicts.Count;
+            bool setup = !LocalAccountStorage.IsIsolated;
+            sync.gameObject.SetActive(!mobile || setup || conflicts > 0);
+            sync.GetComponentInChildren<TMP_Text>(true).text = conflicts > 0
+                ? F("Review edits", "核对更改") + " (" + conflicts + ")"
+                : mobile && setup ? F("Set up sync", "设置同步") : F("Sync now", "立即同步");
         }
         private string ClientSyncDescription(PersonalClientSyncItem item)
         {
             if(item==null||item.deleted)return F("Client deleted on this device/version.","此设备或版本已删除来访者。");
             var record=JsonUtility.FromJson<ClientRecord>(item.record_json);
-            return string.Join("\n",new[]{record.Name,record.Reference,record.DateOfBirth,record.Email,record.Phone,
+            return string.Join("\n",new[]{record.Name,record.Reference,record.DateOfBirth,ClientGenderLabel(record.Gender),record.Email,record.Phone,
                 record.Account?.DisplayName,record.Archived?F("Archived","已归档"):F("Active","使用中"),
                 string.IsNullOrEmpty(item.photo_base64)?F("No photo","无照片"):F("Has photo","有照片"),record.Notes}
                 .Where(value=>!string.IsNullOrWhiteSpace(value)));

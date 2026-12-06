@@ -71,7 +71,7 @@ namespace Sandplay.Tests
             overlay.GetComponent<Button>().onClick.Invoke();
             Assert.IsNull(Dialog.transform.Find("Card/RecordActions"));
         }
-        private void Reports() => Dialog.GetComponentsInChildren<TMP_Dropdown>().Single(d => d.name=="SearchKindDropdown").value=1;
+        private void Reports() => Button(Dialog.transform, "RecordKind_Report").onClick.Invoke();
         private int ResultCount => Results.Cast<Transform>().Count(t => t.name=="SearchResult");
         [Test] public void BoardAndReportTextSearchNeverMatchesAnotherAuthorsNotes()
         {
@@ -99,6 +99,16 @@ namespace Sandplay.Tests
             Assert.Throws<UnauthorizedAccessException>(() => SessionManager.Instance.LoadSessionData("Test board"));
             Assert.IsFalse(JsonUtility.FromJson<SessionData>(File.ReadAllText(boardPath)).Reports.Single(r=>r.ReportId=="mine").Archived);
         }
+        [Test] public void ReplayTabDoesNotShowBoardsOrReports()
+        {
+            Assert.AreEqual(1, ResultCount);
+            Button(Dialog.transform, "RecordKind_Replay").onClick.Invoke();
+            Assert.AreEqual(0, ResultCount);
+            Assert.IsTrue(Dialog.transform.Find("Card/EmptySearch").gameObject.activeSelf);
+            Button(Dialog.transform, "RecordKind_Board").onClick.Invoke();
+            Assert.AreEqual(1, ResultCount);
+        }
+
         [Test] public void InvalidDateStaysInFilterEditorAndCancelPreservesCurrentResults()
         {
             Button(Dialog.transform, "search.filters").onClick.Invoke();

@@ -13,7 +13,7 @@ namespace Sandplay.Core
         public bool schedules=true,reports=true;
         public bool enabled,messages=true,invitations=true,requests=true;
     }
-    [Serializable] public class PushDestination { public long notice_id; public string kind,peer,recipient,event_id,schedule_id,invitation_id; }
+    [Serializable] public class PushDestination { public long notice_id; public string kind,peer,recipient,event_id,schedule_id,invitation_id,region; }
     public sealed class MobilePushClient:MonoBehaviour
     {
         static MobilePushClient instance;
@@ -23,11 +23,26 @@ namespace Sandplay.Core
         string account="",lastRegistration="",pendingTap="",pendingForeground="";float nextCheck;bool sending,bindingFailed;
         public string Status {get;private set;}="not_enabled";
         // First-time accounts request OS permission after sign-in; an explicit opt-out stays disabled.
-        public bool Enabled=>PlayerPrefs.GetInt("push_enabled_"+BackendClient.Instance.UserId,1)==1;
-        public bool Preference(string kind)=>PlayerPrefs.GetInt("push_"+kind+"_"+BackendClient.Instance.UserId,1)==1;
-        public void SetPreference(string kind,bool value){PlayerPrefs.SetInt("push_"+kind+"_"+BackendClient.Instance.UserId,value?1:0);PlayerPrefs.Save();lastRegistration="";nextCheck=0;}
-        public void Enable(){if(!Supported)return;PlayerPrefs.SetInt("push_enabled_"+BackendClient.Instance.UserId,1);PlayerPrefs.Save();NativeEnable();nextCheck=0;}
-        public void Disable(){PlayerPrefs.SetInt("push_enabled_"+BackendClient.Instance.UserId,0);PlayerPrefs.Save();Revoke();NativeDisable();lastRegistration="";nextCheck=0;}
+        static string PreferenceOwner => AccountRegion.Current == AccountRegion.HongKong
+            ? BackendClient.Instance.UserId.ToString() : "hz_" + BackendClient.Instance.UserId;
+
+        internal static bool MatchesAccount(PushDestination target, int userId)
+        {
+            if (target == null || userId <= 0 || target.recipient != userId.ToString()) return false;
+            string region = string.IsNullOrEmpty(target.region) ? AccountRegion.HongKong : target.region;
+            return region == AccountRegion.Current;
+        }
+        public bool Enabled=>PlayerPrefs.GetInt("push_enabled_"+PreferenceOwner,1)==1;
+        public bool Preference(string kind)=>PlayerPrefs.GetInt("push_"+kind+"_"+PreferenceOwner,1)==1;
+        public void SetChatBadge(int count)
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            SandtrayPushSetChatBadge(count);
+#endif
+        }
+        public void SetPreference(string kind,bool value){PlayerPrefs.SetInt("push_"+kind+"_"+PreferenceOwner,value?1:0);PlayerPrefs.Save();lastRegistration="";nextCheck=0;}
+        public void Enable(){if(!Supported)return;PlayerPrefs.SetInt("push_enabled_"+PreferenceOwner,1);PlayerPrefs.Save();NativeEnable();nextCheck=0;}
+        public void Disable(){PlayerPrefs.SetInt("push_enabled_"+PreferenceOwner,0);PlayerPrefs.Save();Revoke();NativeDisable();lastRegistration="";nextCheck=0;}
         public void OpenSystemSettings(){
 #if UNITY_IOS && !UNITY_EDITOR
             SandtrayPushSettings();
@@ -52,7 +67,7 @@ namespace Sandplay.Core
         void Update(){
             if(!Supported)return;
             var backend=BackendClient.Instance;
-            string user=backend.CanUseCloudSession?backend.UserId.ToString():"";
+            string user=backend.CanUseCloudSession?PreferenceOwner:"";
             if(user!=account){account=user;lastRegistration="";nextCheck=0;if(user!="" && Enabled)NativeEnable();else NativeDisable();}
 #if UNITY_IOS && !UNITY_EDITOR
             Status=Read(SandtrayPushState());string tap=Read(SandtrayPushTap());
@@ -63,11 +78,11 @@ namespace Sandplay.Core
             if(Status=="ready" && bindingFailed)Status="server_registration_failed";
             if(pendingTap!="" && backend.IsLoggedIn){
                 var scene=FindObjectOfType<SceneBootstrapper>();
-                if(scene!=null){try{var target=JsonUtility.FromJson<PushDestination>(pendingTap);if(target.recipient!=backend.UserId.ToString() || scene.OpenPushDestination(target))pendingTap="";}catch{pendingTap="";}}
+                if(scene!=null){try{var target=JsonUtility.FromJson<PushDestination>(pendingTap);if(!MatchesAccount(target, backend.UserId) || scene.OpenPushDestination(target))pendingTap="";}catch{pendingTap="";}}
             }
             if(pendingForeground!="" && backend.IsLoggedIn){
                 var scene=FindObjectOfType<SceneBootstrapper>();
-                if(scene!=null){try{var target=JsonUtility.FromJson<PushDestination>(pendingForeground);if(target.recipient!=backend.UserId.ToString() || scene.ReceiveForegroundPush(target))pendingForeground="";}catch{pendingForeground="";}}
+                if(scene!=null){try{var target=JsonUtility.FromJson<PushDestination>(pendingForeground);if(!MatchesAccount(target, backend.UserId) || scene.ReceiveForegroundPush(target))pendingForeground="";}catch{pendingForeground="";}}
             }
             if(user=="" || sending || Time.unscaledTime<nextCheck)return;
             nextCheck=Time.unscaledTime+30;
@@ -120,6 +135,7 @@ namespace Sandplay.Core
         static string Read(IntPtr value)=>value==IntPtr.Zero?"":Marshal.PtrToStringAnsi(value);
         [DllImport("__Internal")] static extern void SandtrayPushEnable();
         [DllImport("__Internal")] static extern void SandtrayPushDisable();
+        [DllImport("__Internal")] static extern void SandtrayPushSetChatBadge(int count);
         [DllImport("__Internal")] static extern void SandtrayPushSettings();
         [DllImport("__Internal")] static extern void SandtrayPushClearTap();
         [DllImport("__Internal")] static extern IntPtr SandtrayPushState();

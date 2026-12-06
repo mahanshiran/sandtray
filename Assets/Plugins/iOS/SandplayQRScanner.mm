@@ -12,7 +12,11 @@ extern "C" {
 @interface SandplayQRScannerVC : UIViewController <AVCaptureMetadataOutputObjectsDelegate>
 @property (nonatomic, strong) AVCaptureSession* session;
 @property (nonatomic, strong) AVCaptureVideoPreviewLayer* previewLayer;
-@property (nonatomic, strong) UIView* viewfinder;
+@property (nonatomic, strong) CAShapeLayer* dimLayer;
+@property (nonatomic, strong) CAShapeLayer* corners;
+@property (nonatomic, strong) UILabel* titleLabel;
+@property (nonatomic, strong) UILabel* cameraUnavailable;
+@property (nonatomic, assign) BOOL chinese;
 @property (nonatomic, strong) UILabel* statusLabel;
 @property (nonatomic, copy)   NSString* callbackObject;
 @property (nonatomic, copy)   NSString* callbackMethod;
@@ -21,16 +25,32 @@ extern "C" {
 
 @implementation SandplayQRScannerVC
 
-- (BOOL)prefersStatusBarHidden { return YES; }
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    // Match Unity's allowed orientations
-    return UIInterfaceOrientationMaskAll;
-}
+- (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = UIColor.blackColor;
+    self.view.backgroundColor = [UIColor colorWithRed:0.063 green:0.098 blue:0.110 alpha:1.0];
+    [self buildOverlay];
 
+    AVAuthorizationStatus permission = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+    if (permission == AVAuthorizationStatusAuthorized) {
+        [self startCamera];
+    } else if (permission == AVAuthorizationStatusNotDetermined) {
+        __weak SandplayQRScannerVC* weakSelf = self;
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL allowed) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                SandplayQRScannerVC* scanner = weakSelf;
+                if (!scanner || scanner.finished) return;
+                if (allowed) [scanner startCamera]; else [scanner showUnavailable];
+            });
+        }];
+    } else {
+        [self showUnavailable];
+    }
+}
+
+- (void)startCamera {
     AVCaptureDevice* device = nil;
     if (@available(iOS 10.0, *)) {
         device = [AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInWideAngleCamera
@@ -38,11 +58,11 @@ extern "C" {
                                                      position:AVCaptureDevicePositionBack];
     }
     if (!device) device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
-    if (!device) { [self finishWithCode:@""]; return; }
+    if (!device) { [self showUnavailable]; return; }
 
     NSError* err = nil;
     AVCaptureDeviceInput* input = [AVCaptureDeviceInput deviceInputWithDevice:device error:&err];
-    if (!input || err) { [self finishWithCode:@""]; return; }
+    if (!input || err) { [self showUnavailable]; return; }
 
     self.session = [[AVCaptureSession alloc] init];
     if ([self.session canSetSessionPreset:AVCaptureSessionPresetHigh]) {
@@ -73,28 +93,10 @@ extern "C" {
     self.previewLayer = [[AVCaptureVideoPreviewLayer alloc] initWithSession:self.session];
     self.previewLayer.frame = self.view.bounds;
     self.previewLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
-    [self.view.layer addSublayer:self.previewLayer];
-
-    // Dimmed overlay with a clear viewfinder hole
-    [self buildOverlay];
-
-    // Cancel button
-    UIButton* cancelBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    cancelBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    [cancelBtn setTitle:@"×" forState:UIControlStateNormal];
-    cancelBtn.accessibilityLabel = @"Close scanner";
-    [cancelBtn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    cancelBtn.titleLabel.font = [UIFont systemFontOfSize:32 weight:UIFontWeightSemibold];
-    cancelBtn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
-    cancelBtn.layer.cornerRadius = 10;
-    [cancelBtn addTarget:self action:@selector(onCancel) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:cancelBtn];
-    [NSLayoutConstraint activateConstraints:@[
-        [cancelBtn.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:16],
-        [cancelBtn.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
-        [cancelBtn.widthAnchor constraintEqualToConstant:48],
-        [cancelBtn.heightAnchor constraintEqualToConstant:48]
-    ]];
+    [self.view.layer insertSublayer:self.previewLayer atIndex:0];
+    self.dimLayer.hidden = NO;
+    self.corners.hidden = NO;
+    [self.view setNeedsLayout];
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         [self.session startRunning];
@@ -102,43 +104,119 @@ extern "C" {
 }
 
 - (void)buildOverlay {
-    CGFloat side = MIN(self.view.bounds.size.width, self.view.bounds.size.height) * 0.65;
-    CGRect hole = CGRectMake((self.view.bounds.size.width - side) / 2.0,
-                             (self.view.bounds.size.height - side) / 2.0,
-                             side, side);
+    self.dimLayer = [CAShapeLayer layer];
+    self.dimLayer.fillRule = kCAFillRuleEvenOdd;
+    self.dimLayer.fillColor = [UIColor colorWithWhite:0 alpha:0.46].CGColor;
+    self.dimLayer.hidden = YES;
+    [self.view.layer addSublayer:self.dimLayer];
 
-    UIView* dim = [[UIView alloc] initWithFrame:self.view.bounds];
-    dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
-    dim.userInteractionEnabled = NO;
-    dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.corners = [CAShapeLayer layer];
+    self.corners.strokeColor = UIColor.whiteColor.CGColor;
+    self.corners.fillColor = UIColor.clearColor.CGColor;
+    self.corners.lineWidth = 3;
+    self.corners.lineCap = kCALineCapRound;
+    self.corners.lineJoin = kCALineJoinRound;
+    self.corners.hidden = YES;
+    [self.view.layer addSublayer:self.corners];
 
-    CAShapeLayer* mask = [CAShapeLayer layer];
-    UIBezierPath* path = [UIBezierPath bezierPathWithRect:dim.bounds];
-    [path appendPath:[[UIBezierPath bezierPathWithRoundedRect:hole cornerRadius:12] bezierPathByReversingPath]];
-    mask.path = path.CGPath;
-    mask.fillRule = kCAFillRuleEvenOdd;
-    dim.layer.mask = mask;
-    [self.view addSubview:dim];
+    UILayoutGuide* safe = self.view.safeAreaLayoutGuide;
+    UIView* top = [UIView new];
+    top.backgroundColor = self.view.backgroundColor;
+    top.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:top];
 
-    self.viewfinder = [[UIView alloc] initWithFrame:hole];
-    self.viewfinder.layer.borderColor = [UIColor colorWithRed:0.3 green:0.8 blue:1.0 alpha:1.0].CGColor;
-    self.viewfinder.layer.borderWidth = 2.0;
-    self.viewfinder.layer.cornerRadius = 12;
-    self.viewfinder.userInteractionEnabled = NO;
-    [self.view addSubview:self.viewfinder];
+    UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
+    close.translatesAutoresizingMaskIntoConstraints = NO;
+    [close setTitle:@"×" forState:UIControlStateNormal];
+    [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:29 weight:UIFontWeightRegular];
+    close.accessibilityLabel = self.chinese ? @"关闭扫描" : @"Close scanner";
+    [close addTarget:self action:@selector(onCancel) forControlEvents:UIControlEventTouchUpInside];
+    [top addSubview:close];
 
-    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, hole.origin.y + side + 20,
-                                                                  self.view.bounds.size.width, 24)];
+    self.titleLabel = [UILabel new];
+    self.titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.titleLabel.text = self.chinese ? @"扫描二维码" : @"Scan QR code";
+    self.titleLabel.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
+    self.titleLabel.textColor = UIColor.whiteColor;
+    [top addSubview:self.titleLabel];
+
+    UIButton* manual = [UIButton buttonWithType:UIButtonTypeSystem];
+    manual.translatesAutoresizingMaskIntoConstraints = NO;
+    [manual setTitle:self.chinese ? @"手动输入房间码" : @"Enter room code manually" forState:UIControlStateNormal];
+    [manual setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    manual.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    manual.backgroundColor = [UIColor colorWithRed:0.09 green:0.16 blue:0.18 alpha:0.97];
+    manual.layer.borderWidth = 1.0;
+    manual.layer.borderColor = [UIColor colorWithRed:0.31 green:0.45 blue:0.46 alpha:1.0].CGColor;
+    manual.layer.cornerRadius = 12.0;
+    [manual addTarget:self action:@selector(onCancel) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:manual];
+
+    self.statusLabel = [UILabel new];
+    self.statusLabel.textColor = UIColor.whiteColor;
     self.statusLabel.textAlignment = NSTextAlignmentCenter;
-    self.statusLabel.textColor = [UIColor colorWithWhite:0.9 alpha:1.0];
+    self.statusLabel.numberOfLines = 2;
     self.statusLabel.font = [UIFont systemFontOfSize:15];
-    self.statusLabel.text = @"Point camera at a QR code";
+    self.statusLabel.text = self.chinese ? @"将房间二维码放入框内" : @"Place the room’s QR code inside the frame";
     [self.view addSubview:self.statusLabel];
+    [NSLayoutConstraint activateConstraints:@[
+        [top.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [top.leftAnchor constraintEqualToAnchor:self.view.leftAnchor],
+        [top.rightAnchor constraintEqualToAnchor:self.view.rightAnchor],
+        [top.bottomAnchor constraintEqualToAnchor:safe.topAnchor constant:54],
+        [close.leftAnchor constraintEqualToAnchor:safe.leftAnchor constant:5],
+        [close.topAnchor constraintEqualToAnchor:safe.topAnchor constant:3],
+        [close.widthAnchor constraintEqualToConstant:48],
+        [close.heightAnchor constraintEqualToConstant:48],
+        [self.titleLabel.leftAnchor constraintEqualToAnchor:close.rightAnchor constant:2],
+        [self.titleLabel.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
+        [manual.leftAnchor constraintEqualToAnchor:safe.leftAnchor constant:24],
+        [manual.rightAnchor constraintEqualToAnchor:safe.rightAnchor constant:-24],
+        [manual.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-16],
+        [manual.heightAnchor constraintEqualToConstant:48],
+    ]];
+}
+
+- (void)showUnavailable {
+    self.dimLayer.hidden = YES;
+    self.corners.hidden = YES;
+    self.statusLabel.text = self.chinese ? @"请在系统设置中允许相机访问。" : @"Allow camera access in system Settings.";
+    self.cameraUnavailable = [UILabel new];
+    self.cameraUnavailable.text = self.chinese ? @"无法使用相机" : @"Camera unavailable";
+    self.cameraUnavailable.textColor = UIColor.whiteColor;
+    self.cameraUnavailable.textAlignment = NSTextAlignmentCenter;
+    self.cameraUnavailable.font = [UIFont systemFontOfSize:24 weight:UIFontWeightSemibold];
+    [self.view addSubview:self.cameraUnavailable];
+    [self.view setNeedsLayout];
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    self.previewLayer.frame = self.view.bounds;
+    CGRect bounds = self.view.bounds;
+    self.previewLayer.frame = bounds;
+    CGFloat width = CGRectGetWidth(bounds), height = CGRectGetHeight(bounds);
+    CGFloat side = MIN(width * .66, MAX(76, height - self.view.safeAreaInsets.top - self.view.safeAreaInsets.bottom - 205));
+    CGRect hole = CGRectMake((width - side) / 2, (height - side) / 2 - 10, side, side);
+    UIBezierPath* mask = [UIBezierPath bezierPathWithRect:bounds];
+    [mask appendPath:[UIBezierPath bezierPathWithRect:hole]];
+    self.dimLayer.frame = bounds;
+    self.dimLayer.path = mask.CGPath;
+    UIBezierPath* brackets = [UIBezierPath bezierPath];
+    CGFloat length = side * .14;
+    for (int horizontal = 0; horizontal < 2; horizontal++) {
+        CGFloat x = horizontal ? CGRectGetMaxX(hole) : CGRectGetMinX(hole);
+        for (int vertical = 0; vertical < 2; vertical++) {
+            CGFloat y = vertical ? CGRectGetMaxY(hole) : CGRectGetMinY(hole);
+            [brackets moveToPoint:CGPointMake(x + (horizontal ? -length : length), y)];
+            [brackets addLineToPoint:CGPointMake(x, y)];
+            [brackets addLineToPoint:CGPointMake(x, y + (vertical ? -length : length))];
+        }
+    }
+    self.corners.frame = bounds;
+    self.corners.path = brackets.CGPath;
+    self.statusLabel.frame = CGRectMake(18, self.cameraUnavailable ? height * .50 : CGRectGetMaxY(hole) + 12, width - 36, 42);
+    self.cameraUnavailable.frame = CGRectMake(18, height * .50 - 37, width - 36, 36);
 
     AVCaptureConnection* conn = self.previewLayer.connection;
     if (conn.isVideoOrientationSupported) {
@@ -220,24 +298,19 @@ static UIViewController* _SandplayQR_TopVC() {
 
 extern "C" {
 
-void _SandplayQR_Start(const char* callbackObject, const char* callbackMethod) {
-    if (g_currentVC) return; // already presenting
+void _SandplayQR_Start(const char* callbackObject, const char* callbackMethod, int chinese) {
     NSString* obj = callbackObject ? [NSString stringWithUTF8String:callbackObject] : @"";
     NSString* mtd = callbackMethod ? [NSString stringWithUTF8String:callbackMethod] : @"";
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController* top = _SandplayQR_TopVC();
-        if (!top) return;
+        if (!top || g_currentVC) return;
         SandplayQRScannerVC* vc = [[SandplayQRScannerVC alloc] init];
         vc.callbackObject = obj;
         vc.callbackMethod = mtd;
+        vc.chinese = chinese != 0;
         vc.modalPresentationStyle = UIModalPresentationFullScreen;
         g_currentVC = vc;
         [top presentViewController:vc animated:YES completion:nil];
-        // Clear the global once dismissed
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            // no-op; actual clearing happens in _SandplayQR_Stop or finishWithCode dismissal
-        });
     });
 }
 

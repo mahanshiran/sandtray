@@ -1086,6 +1086,7 @@ extern "C" {
     void _CWebViewPlugin_SendMouseEvent(void *instance, int x, int y, float deltaY, int mouseState);
     void _CWebViewPlugin_SendKeyEvent(void *instance, int x, int y, char *keyChars, unsigned short keyCode, int keyState);
     void _CWebViewPlugin_SendEditingKey(void *instance, const char *characters, unsigned short keyCode, int modifiers);
+    int _CWebViewPlugin_CopyImage(const unsigned char *bytes, int length, const char *contentType, const char *html);
     void _CWebViewPlugin_Update(void *instance, BOOL refreshBitmap, int devicePixelRatio);
     int _CWebViewPlugin_BitmapWidth(void *instance);
     int _CWebViewPlugin_BitmapHeight(void *instance);
@@ -1231,6 +1232,30 @@ void _CWebViewPlugin_SendEditingKey(void *instance, const char *characters, unsi
 {
     CWebViewPlugin *plugin = (__bridge CWebViewPlugin *)instance;
     [plugin sendEditingKey:[NSString stringWithUTF8String:characters] keyCode:keyCode modifiers:modifiers];
+}
+
+// Expose both a native image and rich HTML from a single clipboard item.
+int _CWebViewPlugin_CopyImage(const unsigned char *bytes, int length, const char *contentType, const char *html)
+{
+    if (!bytes || length <= 0 || !contentType) return 0;
+    NSData *imageData = [NSData dataWithBytes:bytes length:length];
+    NSString *mime = [NSString stringWithUTF8String:contentType];
+    NSPasteboardType imageType = nil;
+    if ([mime isEqualToString:@"image/png"]) imageType = NSPasteboardTypePNG;
+    else if ([mime isEqualToString:@"image/jpeg"]) imageType = @"public.jpeg";
+    else if ([mime isEqualToString:@"image/webp"]) {
+        NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:imageData];
+        imageData = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        imageType = NSPasteboardTypePNG;
+    }
+    if (!imageType || !imageData.length) return 0;
+    NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
+    if (![item setData:imageData forType:imageType]) return 0;
+    NSString *markup = html ? [NSString stringWithUTF8String:html] : nil;
+    if (markup.length) [item setString:markup forType:NSPasteboardTypeHTML];
+    NSPasteboard *clipboard = NSPasteboard.generalPasteboard;
+    [clipboard clearContents];
+    return [clipboard writeObjects:@[item]] ? 1 : 0;
 }
 
 void _CWebViewPlugin_Update(void *instance, BOOL refreshBitmap, int devicePixelRatio)

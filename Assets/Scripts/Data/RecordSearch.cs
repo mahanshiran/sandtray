@@ -5,7 +5,7 @@ using System.Linq;
 
 namespace Sandplay.Data
 {
-    public enum RecordKind { Board, Report, Client }
+    public enum RecordKind { Board, Report, Client, Replay }
     public enum ArchiveFilter { Active, Archived, All }
 
     public sealed class RecordSearchOptions
@@ -33,7 +33,7 @@ namespace Sandplay.Data
     public sealed class RecordSearchEntry
     {
         public RecordKind Kind;
-        public string Name, BoardName, ClientId, ClientName, Date, Text, Source;
+        public string Name, BoardName, ClientId, ClientName, Date, Text, Source, ReplayPath;
         public bool Archived;
         public int AuthorUserId;
         public AnalysisReport Report;
