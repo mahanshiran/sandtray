@@ -24,7 +24,7 @@ namespace Sandplay.Core
             StyleWorkspaceAction(sync);
             void Render()
             {
-                if(label==null||_clientsPage==null)return;
+                if(label==null||_clientsPage==null||LocalAccountStorage.RequiresRestart)return;
                 label.text=service.Status;
                 sync.interactable=!service.Busy;
                 bool mobile = Sandplay.UI.MobileListGestures.UseGestures(((RectTransform)_clientsPage.transform).rect.size);

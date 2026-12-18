@@ -155,7 +155,7 @@ namespace Sandplay.Core
             {
                 var panel = ClientRect(_safeArea.transform, "HostingTimeWarning", .23f,.88f,.54f,.075f);
                 _hostingWarning = panel.gameObject;
-                panel.gameObject.AddComponent<Image>().color = HomeCard;
+                StylePopupSurface(panel.gameObject.AddComponent<Image>());
                 _hostingWarningLabel = ClientText(panel, message, 14, .035f,.12f,.70f,.76f, HomeText);
                 _hostingWarningLabel.richText = false;
                 _hostingWarningLabel.enableWordWrapping = true;

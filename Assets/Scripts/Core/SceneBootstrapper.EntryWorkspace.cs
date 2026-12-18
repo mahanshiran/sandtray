@@ -13,7 +13,8 @@ namespace Sandplay.Core
         private enum EntryButtonStyle { Filled, Outline }
 
         private GameObject _entryMenuRoot;
-        private RectTransform _entrySurface, _entryNavigation;
+        private RectTransform _entrySurface, _entryNavigation, _entryHomeBar;
+        private Vector3 _entryPageScale;
         private Image _entryMenuBackground;
         private RectTransform _entryAdjustedPage;
         private (Vector2 Min, Vector2 Max, Vector2 Lower, Vector2 Upper) _entryPageBounds;
@@ -24,7 +25,8 @@ namespace Sandplay.Core
         private bool? _entryPortraitAllowed;
         private float _entryUnit, _entryWidth, _entryHeight, _entryRailWidth;
         private Texture2D _entryTray;
-        private const float EntryTabHeight = 70;
+        private const float EntryTabHeight = 60;
+        private const float PhoneBarHeight = 52;
         private const float EntrySettingsButtonSize = 44;
 
         private Color EntryBackground => HomeIsLight ? new Color32(247, 242, 233, 255) : new Color32(16, 25, 29, 255);
@@ -90,7 +92,7 @@ namespace Sandplay.Core
             RestoreEntryPageBounds();
             RemoveEntryView(_entrySurface);
             RemoveEntryView(_entryNavigation);
-            _entrySurface = _entryNavigation = null;
+            _entrySurface = _entryNavigation = _entryHomeBar = null;
             _entryScheduleTitle = _entryScheduleStatus = null;
             _entryScheduleButton = _entryScheduleListButton = null;
             _therapistRecentBoards = null;
@@ -108,23 +110,25 @@ namespace Sandplay.Core
             _entryUnit = _entryCompact
                 ? Mathf.Min(size.x / 390, size.y / 420)
                 : Mathf.Min(size.x / 1280, size.y / 720);
-            _entryWidth = _entryCompact ? Mathf.Min(size.x / _entryUnit, 520) : size.x / _entryUnit;
+            _entryWidth = size.x / _entryUnit;
             _entryHeight = size.y / _entryUnit;
             _entryRailWidth = _entryCompact ? 0 : Mathf.Clamp(_entryWidth * .179f, 202, 280);
 
             bool primary = landing || IsPrimaryHomeSection(section) || section == "boards" || section == "settings";
 
+            bool phoneTabs = primary && section != "settings" && role != EntryRole.Guest;
             if (landing)
             {
                 if (_homePages.TryGetValue(section, out var previous) && previous != null) previous.SetActive(false);
                 BuildEntryLanding(menu, role);
             }
-            else if (primary && role != EntryRole.Guest)
-                InsetEntryPage(section);
-            if (primary && role != EntryRole.Guest)
+            else if (_entryCompact || primary && role != EntryRole.Guest)
+                InsetEntryPage(section, phoneTabs);
+            if (_entryCompact ? phoneTabs : primary && role != EntryRole.Guest)
                 BuildEntryNavigation(menu, role, section);
+            if (_secondaryHomeHeader != null) RefreshHomeNavigationLevel(section);
             if (section == "chats") UpdateChatPresentation();
-            if (_secondaryHomeHeader != null)
+            if (!_entryCompact && _secondaryHomeHeader != null)
                 ((RectTransform)_secondaryHomeHeader.transform).offsetMin =
                     new Vector2(primary ? _entryRailWidth * _entryUnit : 0,
                         ((RectTransform)_secondaryHomeHeader.transform).offsetMin.y);
@@ -144,20 +148,40 @@ namespace Sandplay.Core
             else DestroyImmediate(view.gameObject);
         }
 
-        private void InsetEntryPage(string section)
+        private void InsetEntryPage(string section, bool phoneTabs)
         {
             if (!_homePages.TryGetValue(section, out var page) || page == null) return;
             var rect = (RectTransform)page.transform;
             _entryAdjustedPage = rect;
             _entryPageBounds = (rect.anchorMin, rect.anchorMax, rect.offsetMin, rect.offsetMax);
+            _entryPageScale = rect.localScale;
+            if (_entryCompact)
+            {
+                bool externalBar = !IsPrimaryHomeSection(section) && !(section == "boards" && UseWorkspaceBoardPage);
+                LayoutPhonePage(rect, externalBar, phoneTabs);
+                return;
+            }
             bool secondary = !IsPrimaryHomeSection(section);
             rect.anchorMin = Vector2.zero;
             rect.anchorMax = Vector2.one;
             bool boards = section == "boards";
-            rect.offsetMin = new Vector2(_entryRailWidth * _entryUnit + (_entryCompact ? 12 : boards ? 20 : 26),
-                (boards ? 10 : 16) + (_entryCompact ? EntryTabHeight * _entryUnit : 0));
-            rect.offsetMax = new Vector2(_entryCompact ? -12 : boards ? -20 : -24,
+            bool boardMargins = boards || section == "reports";
+            rect.offsetMin = new Vector2(_entryRailWidth * _entryUnit + (boardMargins ? 20 : 26), boardMargins ? 10 : 16);
+            rect.offsetMax = new Vector2(boardMargins ? -20 : -24,
                 boards && UseWorkspaceBoardPage ? -16 : boards ? -68 : secondary ? -72 : -16);
+        }
+
+        private void LayoutPhonePage(RectTransform rect, bool externalBar, bool phoneTabs)
+        {
+            float top = externalBar ? PhoneBarHeight + 4 : 4;
+            float bottom = phoneTabs ? EntryTabHeight + 4 : 4;
+            const float side = 16;
+            rect.anchorMin = rect.anchorMax = Vector2.up;
+            var content = new Vector2(_entryWidth - 2 * side, Mathf.Max(1, _entryHeight - top - bottom));
+            rect.localScale = Vector3.one * _entryUnit;
+            rect.sizeDelta = content;
+            rect.anchoredPosition = new Vector2(side + content.x * rect.pivot.x,
+                -top - content.y * (1 - rect.pivot.y)) * _entryUnit;
         }
 
         private void RestoreEntryPageBounds()
@@ -168,6 +192,7 @@ namespace Sandplay.Core
                 header.offsetMin = new Vector2(0, header.offsetMin.y);
             }
             if (_entryAdjustedPage == null) return;
+            _entryAdjustedPage.localScale = _entryPageScale;
             _entryAdjustedPage.anchorMin = _entryPageBounds.Min;
             _entryAdjustedPage.anchorMax = _entryPageBounds.Max;
             _entryAdjustedPage.offsetMin = _entryPageBounds.Lower;
@@ -186,14 +211,23 @@ namespace Sandplay.Core
             hitArea.color = Color.clear;
             _entrySurface.gameObject.AddComponent<RectMask2D>();
             var scroll = _entrySurface.gameObject.AddComponent<ScrollRect>();
-            scroll.viewport = _entrySurface;
+            var viewport = _entrySurface;
+            if (_entryCompact)
+            {
+                viewport = EntryRect(_entrySurface, "PageViewport", 0, PhoneBarHeight, width, height - PhoneBarHeight);
+                viewport.gameObject.AddComponent<RectMask2D>();
+                _entryHomeBar = EntryRect(_entrySurface, "AppBar", 0, 0, width, PhoneBarHeight);
+                EntryFill(_entryHomeBar, EntryBackground);
+                EntryLineAt(_entryHomeBar, 0, PhoneBarHeight - 1, width, .5f);
+            }
+            scroll.viewport = viewport;
             scroll.horizontal = false;
             scroll.movementType = ScrollRect.MovementType.Clamped;
             scroll.scrollSensitivity = 30;
             bool workspace = role == EntryRole.Therapist || role == EntryRole.Legacy;
-            float minimum = role == EntryRole.Guest ? 750 : workspace ? (_entryCompact ? 710 : 680) : 500;
-            var body = EntryRect(_entrySurface, role.ToString(), 0, 0, width,
-                _entryCompact || workspace ? Mathf.Max(height, minimum) : height);
+            float minimum = role == EntryRole.Guest ? (_entryCompact ? 523 : 750) : workspace ? (_entryCompact ? 710 : 680) : 500;
+            var body = EntryRect(viewport, role.ToString(), 0, 0, width,
+                _entryCompact || workspace ? Mathf.Max(viewport.rect.height, minimum) : height);
             scroll.content = body;
             if (role == EntryRole.Guest) BuildWelcomeEntry(body);
             else if (role == EntryRole.Client) BuildClientEntry(body);
@@ -226,10 +260,11 @@ namespace Sandplay.Core
                 _entryNavigation.anchoredPosition = new Vector2(_entryNavigation.anchoredPosition.x,
                     -(_entryHeight - EntryTabHeight) * _entryUnit);
                 EntryFill(_entryNavigation, EntrySidebar);
+                BottomSafeAreaFill.Attach(_entryNavigation);
                 EntryLineAt(_entryNavigation, 0, 0, _entryWidth, 1);
                 float tabWidth = (_entryWidth - 16) / items.Count;
                 for (int i = 0; i < items.Count; i++)
-                    AddEntryNavItem(_entryNavigation, items[i], selected, 8 + tabWidth * i, 7, tabWidth - 3, 55, true);
+                    AddEntryNavItem(_entryNavigation, items[i], selected, 8 + tabWidth * i, 3, tabWidth - 3, 54, true);
                 return;
             }
             _entryNavigation = EntryFrame(menu, "WorkspaceSidebar", _entryRailWidth, _entryHeight, 0);
@@ -246,7 +281,9 @@ namespace Sandplay.Core
             float x, float y, float width, float height, bool compact)
         {
             var node = EntryRect(parent, "Nav_" + item.Key, x, y, width, height);
-            var surface = EntryFill(node, selected == item.Key ? EntrySelected : Color.clear, rounded: true);
+            var surface = EntryFill(node, !compact && selected == item.Key ? EntrySelected : Color.clear, rounded: true);
+            if (compact && selected == item.Key)
+                EntryFill(EntryRect(node, "Selected", (width - 48) * .5f, 2, 48, 26), EntrySelected, rounded: true).raycastTarget = false;
             var button = node.gameObject.AddComponent<Button>();
             button.targetGraphic = surface;
             button.onClick.AddListener(() =>
@@ -254,7 +291,7 @@ namespace Sandplay.Core
                 if (item.Key == "clients" && _entryCompact) _clientProfileOpen = false;
                 ShowHomeSection(item.Key);
             });
-            var icon = compact ? EntryRect(node, "Icon", width * .5f - 12, 5, 24, 24) :
+            var icon = compact ? EntryRect(node, "Icon", width * .5f - 10, 5, 20, 20) :
                 EntryRect(node, "Icon", 16, (height - 28) * .5f, 28, 28);
             if (item.Icon == "chat")
             {
@@ -268,32 +305,40 @@ namespace Sandplay.Core
                 WireReportsBadge(node);
                 if (CanUsePersonalClientDirectory) RefreshTherapistReportBadge();
             }
-            EntryText(node, item.Label, compact ? 0 : 66, compact ? 28 : 0,
-                compact ? width : width - 72, compact ? 23 : height, compact ? 12 : 22,
+            EntryText(node, item.Label, compact ? 0 : 66, compact ? 27 : 0,
+                compact ? width : width - 72, compact ? 23 : height, compact ? 11 : 22,
                 bold: selected == item.Key, center: compact);
         }
 
         private void BuildWelcomeEntry(RectTransform body)
         {
             float width = body.rect.width, height = body.rect.height;
-            float right = _entryCompact ? 17 : 27;
+            var bar = _entryCompact ? _entryHomeBar : body;
+            float right = _entryCompact ? 8 : 27;
             float settingsX = width - right - EntrySettingsButtonSize;
-            float signInWidth = _entryCompact ? 133 : 218;
+            float signInWidth = _entryCompact ? 146 : 218;
             float signInX = settingsX - signInWidth - 10;
-            float signInHeight = _entryCompact ? 44 : 48;
-            EntryButton(body, "entry.therapist_signin", signInX, 22, signInWidth, signInHeight, EntryButtonStyle.Outline,
+            float signInHeight = _entryCompact ? 30 : 48;
+            float signInTop = _entryCompact ? (PhoneBarHeight - signInHeight) * .5f : 22;
+            var signIn = EntryButton(bar, "entry.therapist_signin", signInX, signInTop, signInWidth, signInHeight, EntryButtonStyle.Outline,
                 () => OpenEntryLogin(LoginScreen.EntryMode.SignIn), _entryCompact ? 14 : 23);
-            EntrySettingsIcon(body, settingsX, 22 + (signInHeight - EntrySettingsButtonSize) * .5f);
             if (_entryCompact)
             {
-                EntryBrand(body, 17, 24, signInX - 27, 40);
-                EntryText(body, "entry.headline", 21, 99, width - 42, 98, 38, bold: true);
-                EntryText(body, "entry.subtitle", 21, 207, width - 42, 32, 18, muted: true);
-                EntryArt(body, 3, 250, width - 6, 214);
-                EntryButton(body, "entry.therapist_register", 16, 495, width - 32, 55, EntryButtonStyle.Filled,
-                    () => OpenEntryLogin(LoginScreen.EntryMode.Register), 22);
-                AddWelcomeRow(body, 16, 574, width - 32, 80, false);
-                AddWelcomeRow(body, 16, 654, width - 32, 76, true);
+                float hitInset = (44 - signInHeight) * .5f;
+                signIn.image.raycastPadding = new Vector4(0, -hitInset, 0, -hitInset);
+                signIn.GetComponentInChildren<TMP_Text>().enableWordWrapping = false;
+            }
+            EntrySettingsIcon(bar, settingsX, signInTop + (signInHeight - EntrySettingsButtonSize) * .5f);
+            if (_entryCompact)
+            {
+                EntryBrand(bar, 16, 11, signInX - 24, 30);
+                EntryText(body, "entry.headline", 16, 20, width - 32, 58, 25, bold: true);
+                EntryText(body, "entry.subtitle", 16, 80, width - 32, 30, 15, muted: true);
+                EntryArt(body, 12, 118, width - 24, 170);
+                EntryButton(body, "entry.therapist_register", 16, 303, width - 32, 48, EntryButtonStyle.Filled,
+                    () => OpenEntryLogin(LoginScreen.EntryMode.Register), 16);
+                AddWelcomeRow(body, 16, 371, width - 32, 66, false);
+                AddWelcomeRow(body, 16, 437, width - 32, 66, true);
                 return;
             }
             float mainHeight = height * .782f;
@@ -322,11 +367,11 @@ namespace Sandplay.Core
                 else OpenEntryLogin(LoginScreen.EntryMode.Client);
             });
             EntryLineAt(row, 0, 0, width, 1);
-            int headingSize = center ? 34 : 24;
+            int headingSize = center ? 34 : 16;
             var heading = EntryText(row, demo ? "entry.demo" : "entry.client_signin", 4, height * .18f,
                 width - (center ? 32 : 40), height * .37f, headingSize, bold: true, center: center);
             EntryText(row, demo ? "entry.demo_hint" : "entry.client_hint", 4,
-                height * .52f, width - 8, height * .40f, center ? 21 : 14, muted: true, center: center);
+                height * .52f, width - 8, height * .40f, center ? 21 : 13, muted: true, center: center);
             if (center)
                 EntryArrow(row, Mathf.Min(width - 36, width * .5f + heading.preferredWidth * .5f),
                     height * .365f - 12, 24);
@@ -338,14 +383,15 @@ namespace Sandplay.Core
             float width = body.rect.width, height = body.rect.height;
             float margin = _entryCompact ? 14 : 25;
             float main = width - margin * 2;
-            float headerTop = _entryCompact ? 8 : height * .086f;
+            var bar = _entryCompact ? _entryHomeBar : body;
+            float headerTop = _entryCompact ? 2 : height * .086f;
             float headerHeight = _entryCompact ? 48 : 61;
-            float actionsLeft = BuildClientHomeActions(body, width - margin, headerTop, headerHeight);
-            var title = EntryText(body, "entry.your_sessions", margin + 3, headerTop,
+            float actionsLeft = BuildClientHomeActions(bar, width - margin, headerTop, headerHeight);
+            var title = EntryText(bar, "entry.your_sessions", margin + 3, headerTop,
                 actionsLeft - margin - 13, headerHeight, _entryCompact ? 19 : 52, bold: true);
             title.enableWordWrapping = false;
 
-            float top = _entryCompact ? headerTop + headerHeight + 10 : height * .212f;
+            float top = _entryCompact ? 12 : height * .212f;
             float heroHeight = _entryCompact ? 308 : height * .422f;
             var hero = EntryRect(body, "NextSession", margin, top, main, heroHeight);
             EntryFill(hero, EntryPanel, rounded: true);
@@ -413,11 +459,12 @@ namespace Sandplay.Core
             badge.anchoredPosition = new Vector2(-5, -3) * visualScale - Vector2.one * visualInset;
             AddAction("ClientHomeSettings", 2, "settings", () => ShowHomeSection("settings"));
 
-            var profile = AddAction("ClientHomeProfile", 3, null, ShowAccountPopover);
+            var profile = AddAction("ClientHomeProfile", 3, null);
             profile.targetGraphic.color = Color.clear;
             float avatarSize = 40 * visualScale;
             float avatarInset = (size - avatarSize) * .5f;
             var avatar = EntryRect(profile.transform, "Avatar", avatarInset, avatarInset, avatarSize, avatarSize);
+            profile.onClick.AddListener(() => OpenAccountMenu((RectTransform)profile.transform));
             var image = EntryFill(avatar, HomeAvatarBackground);
             image.raycastTarget = false;
             var backend = BackendClient.Instance;
@@ -481,12 +528,10 @@ namespace Sandplay.Core
             EntryButtonStyle style, Action action, int size)
         {
             var rect = EntryRect(parent, key + "_button", x, y, width, height);
-            var button = rect.gameObject.AddComponent<Button>();
-            button.targetGraphic = EntryFill(rect, style == EntryButtonStyle.Filled ? EntryPrimary : Color.clear, rounded: true);
-            if (style == EntryButtonStyle.Outline) EntryBorder(rect, EntryInk, 1.6f);
-            var text = EntryText(rect, key, 8, 0, width - 16, height, size,
-                bold: style != EntryButtonStyle.Outline, center: true);
-            if (style == EntryButtonStyle.Filled) text.color = Color.white;
+            var button = rect.gameObject.AddComponent<SandtrayActionButton>();
+            button.targetGraphic = EntryFill(rect, Color.white, rounded: true);
+            EntryText(rect, key, 8, 0, width - 16, height, size, bold: true, center: true);
+            SandtrayActionButton.Style(button, HomeIsLight, style == EntryButtonStyle.Filled);
             button.onClick.AddListener(() => action());
             return button;
         }

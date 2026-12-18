@@ -9,7 +9,7 @@ namespace Sandplay.Core
         public string kind,server_time,deadline,table_type,test_client_id,timing_mode,ends_at,report_state,report_snapshot_digest;
         public string live_report_id, appointment_id, hosted_session_id;
         [NonSerialized] public string saved_test_report_id;
-        public bool has_submission,submission_late,can_manage,notify_receiver,test_live;
+        public bool auto_submitted,has_submission,submission_late,can_manage,notify_receiver,test_live;
         public int revision,report_revision;
         public float table_width,table_height;
         public int duration_minutes;
@@ -26,6 +26,7 @@ namespace Sandplay.Core
     {
         public string id,client_code,organization_id,organization_client_id,starts_at;
         public int utc_offset_minutes;
+        public int duration_minutes = 60;
     }
     [Serializable] public class ScheduleAction { public string action,room_code; }
     public partial class BackendClient

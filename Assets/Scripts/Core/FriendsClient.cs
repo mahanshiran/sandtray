@@ -50,7 +50,7 @@ namespace Sandplay.Core
         string credential="",owner="",device=Guid.NewGuid().ToString();
         float nextPoll,nextHeartbeat; bool busy,paused,refreshQueued;
         FriendsState lastUnreadState;
-        public static string Text(string english,string chinese)=>Localization.Current==Language.Chinese?chinese:english;
+        public static string Text(string english,string chinese)=>Localization.Text(english,chinese);
         public void EnsureAccount()
         {
             var backend=BackendClient.Instance;

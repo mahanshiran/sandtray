@@ -385,7 +385,6 @@ namespace Sandplay.Core
 
         private void ResolveAccountRegion(string login, Action<string> resolved, Action<string> failure)
         {
-            if (IsLoggedIn) { resolved(AccountRegion.Current); return; }
             int attempt = _loginAttempt;
             string digest = AccountRegion.LoginDigest(login);
             void Select(string region)
@@ -400,17 +399,28 @@ namespace Sandplay.Core
         }
 
         public void Login(string email, string password,
-            Action<string> onSuccess, Action<string> onError)
+            Action<string> onSuccess, Action<string> onError, Action<Action> confirmSwitch = null,
+            string verifiedRegion = null)
         {
             int attempt = ++_loginAttempt;
+            if (verifiedRegion == AccountRegion.HongKong || verifiedRegion == AccountRegion.Hangzhou)
+            {
+                LoginInRegion(verifiedRegion, email, password, attempt, onSuccess, onError, confirmSwitch);
+                return;
+            }
+            if (RequiresSignIn && string.Equals(email.Trim(), UserEmail, StringComparison.OrdinalIgnoreCase))
+            {
+                LoginInRegion(AccountRegion.Current, email, password, attempt, onSuccess, onError, confirmSwitch);
+                return;
+            }
             ResolveAccountRegion(email, region =>
             {
-                if (attempt == _loginAttempt) LoginInRegion(region, email, password, attempt, onSuccess, onError);
+                if (attempt == _loginAttempt) LoginInRegion(region, email, password, attempt, onSuccess, onError, confirmSwitch);
             }, error => { if (attempt == _loginAttempt) onError?.Invoke(error); });
         }
 
         private void LoginInRegion(string region, string email, string password, int attempt,
-            Action<string> onSuccess, Action<string> onError)
+            Action<string> onSuccess, Action<string> onError, Action<Action> confirmSwitch)
         {
             var body = $"{{\"email\":\"{Escape(email)}\",\"password\":\"{Escape(password)}\"}}";
             StartCoroutine(Post($"{AccountRegion.ApiFor(region)}/auth/login/", body, null, json =>
@@ -422,8 +432,8 @@ namespace Sandplay.Core
                     onError?.Invoke("Invalid response from server.");
                     return;
                 }
-                CompleteEmailLogin(region, resp.access, resp.refresh, attempt, onSuccess, onError);
-            }, onError));
+                CompleteEmailLogin(region, resp.access, resp.refresh, attempt, onSuccess, onError, confirmSwitch);
+            }, error => { if (attempt == _loginAttempt) onError?.Invoke(error); }));
         }
 
         public void Register(string email, string password, bool marketingEmailConsent,
@@ -432,7 +442,7 @@ namespace Sandplay.Core
             // The registration API requires a display name. Use the same generic name as social sign-in.
             var body = $"{{\"email\":\"{Escape(email)}\",\"name\":\"Sandtray user\"," +
                        $"\"password\":\"{Escape(password)}\",\"user_type\":\"psychologist\"," +
-                       $"\"language\":\"{(Localization.Current == Language.Chinese ? "zh" : "en")}\"," +
+                       $"\"language\":\"{(Localization.UsesChinese ? "zh" : "en")}\"," +
                        $"\"marketing_email_consent\":{(marketingEmailConsent ? "true" : "false")}}}";
             string signupRegion = region ?? AccountRegion.Current;
             long responseCode = 0;
@@ -976,7 +986,7 @@ namespace Sandplay.Core
                 SaveToPrefs();
                 Complete(null);
             }, error => HandleRefreshFailure(current, Complete, refreshStatus),
-                onHttpStatus: code => refreshStatus = code));
+                onHttpStatus: code => refreshStatus = code, refreshingToken: true));
         }
 
         private void HandleRefreshFailure(Func<bool> current, Action<string> complete, long status)
@@ -993,10 +1003,9 @@ namespace Sandplay.Core
         }
 
         private void CompleteEmailLogin(string region, string access, string refresh, int attempt,
-            Action<string> success, Action<string> error)
+            Action<string> success, Action<string> error, Action<Action> confirmSwitch)
         {
-            int expectedUser = RequiresSignIn ? UserId : 0;
-            var current = CaptureCredentialGuard();
+            var current = CaptureLoginContext();
             // Verify the replacement identity before publishing new credentials. A
             // temporary UserId=0 would invalidate the existing board workspace.
             StartCoroutine(Get($"{AccountRegion.ApiFor(region)}/auth/me/", access, json =>
@@ -1006,23 +1015,45 @@ namespace Sandplay.Core
                 try { me = JsonUtility.FromJson<MeResponse>(json); }
                 catch (Exception) { error?.Invoke("Invalid account response. Please retry."); return; }
                 if (me == null || me.id <= 0) { error?.Invoke("Invalid account response. Please retry."); return; }
-                if (expectedUser > 0 && (region != AccountRegion.Current || !CanResumeCloudIdentity(expectedUser, me.id)))
-                {
-                    error?.Invoke(Localization.Current == Language.Chinese
-                        ? "请使用原账户重新登录。切换账户请先退出登录。"
-                        : "Please sign in with the original account. To switch accounts, sign out first.");
-                    return;
-                }
-                if (expectedUser == 0 && !AccountRegion.ActivateAfterAuthentication(region))
+                FinishAuthenticatedLogin(region, access, refresh, me, current, success, error, confirmSwitch);
+            }, message => { if (attempt == _loginAttempt && current()) error?.Invoke(message); }, false, verifyingLogin: true));
+        }
+
+        private void FinishAuthenticatedLogin(string region, string access, string refresh, MeResponse me, Func<bool> current,
+            Action<string> success, Action<string> error, Action<Action> confirmSwitch)
+        {
+            void Finish(bool activateRegion)
+            {
+                if (activateRegion && !AccountRegion.ActivateAfterAuthentication(region))
                 {
                     error?.Invoke("Save your current table before switching accounts.");
                     return;
                 }
-                AccessToken = access; RefreshToken = refresh ?? "";
+                AccessToken = access;
+                RefreshToken = refresh ?? "";
                 _rejectedCredentials = null;
                 ApplyAccountResponse(me, _userTypeRevision, name =>
                 { InitializeAccountAccess(); success?.Invoke(name); });
-            }, message => { if (attempt == _loginAttempt && current()) error?.Invoke(message); }, false));
+            }
+
+            if (UserId > 0 && (region != AccountRegion.Current || !CanResumeCloudIdentity(UserId, me.id)))
+            {
+                if (confirmSwitch == null)
+                {
+                    error?.Invoke(Localization.Text("Please sign in with the original account. To switch accounts, sign out first.",
+                        "请使用原账户重新登录。切换账户请先退出登录。"));
+                    return;
+                }
+                confirmSwitch(() =>
+                {
+                    if (!current()) { error?.Invoke(Localization.Text("Account changed. Sign in again.", "账户已变更，请重新登录。")); return; }
+                    SignOut();
+                    if (UserId != 0) { error?.Invoke(Localization.Text("Save your open board before switching accounts.", "请先保存当前沙盘，再切换账户。")); return; }
+                    Finish(true);
+                });
+                return;
+            }
+            Finish(!IsLoggedIn || UserId == 0);
         }
 
         internal static bool CanResumeCloudIdentity(int expected, int actual) => expected > 0 && expected == actual;
@@ -1032,6 +1063,14 @@ namespace Sandplay.Core
             int user = UserId;
             string access = AccessToken, refresh = RefreshToken;
             return () => this != null && UserId == user && AccessToken == access && RefreshToken == refresh;
+        }
+
+        // Public login and recovery requests belong to an identity, not an access-token lifetime.
+        private Func<bool> CaptureLoginContext()
+        {
+            int user = UserId, attempt = _loginAttempt;
+            string region = AccountRegion.Current;
+            return () => this != null && UserId == user && _loginAttempt == attempt && AccountRegion.Current == region;
         }
 
         private Func<bool> CaptureAccountGuard()
@@ -1072,7 +1111,7 @@ namespace Sandplay.Core
 
         private IEnumerator Post(string url, string jsonBody, string token,
             Action<string> onSuccess, Action<string> onError, bool allowTokenRefresh = true,
-            Action<long> onHttpStatus = null)
+            Action<long> onHttpStatus = null, bool refreshingToken = false)
         {
             if (BlockRejectedSession(token, onError)) yield break;
             using var req = new UnityWebRequest(url, "POST");
@@ -1085,14 +1124,15 @@ namespace Sandplay.Core
             if (!string.IsNullOrEmpty(token))
                 req.SetRequestHeader("Authorization", "Bearer " + token);
 
-            var requestGuard = !string.IsNullOrEmpty(token) && UserId > 0 ? CaptureAccountGuard() : CaptureCredentialGuard();
+            var requestGuard = string.IsNullOrEmpty(token) ? CaptureLoginContext() :
+                UserId > 0 ? CaptureAccountGuard() : CaptureCredentialGuard();
             int requestEpoch = Sandplay.Data.LocalAccountStorage.Epoch;
 
             if(Sandplay.Core.UnityRequestLifetime.IsStopping){req.Dispose();yield break;}
             using var requestLifetime=Sandplay.Core.UnityRequestLifetime.Track(req,this);
             yield return req.SendWebRequest();
 
-            if (requestEpoch != Sandplay.Data.LocalAccountStorage.Epoch || !requestGuard()) yield break;
+            if (!refreshingToken && (requestEpoch != Sandplay.Data.LocalAccountStorage.Epoch || !requestGuard())) yield break;
             onHttpStatus?.Invoke(req.responseCode);
 
             if (req.responseCode == 401 && allowTokenRefresh && !string.IsNullOrEmpty(token))
@@ -1119,7 +1159,7 @@ namespace Sandplay.Core
         }
 
         private IEnumerator Get(string url, string token,
-            Action<string> onSuccess, Action<string> onError, bool allowTokenRefresh = true)
+            Action<string> onSuccess, Action<string> onError, bool allowTokenRefresh = true, bool verifyingLogin = false)
         {
             if (BlockRejectedSession(token, onError)) yield break;
             var req = UnityWebRequest.Get(url);
@@ -1128,9 +1168,9 @@ namespace Sandplay.Core
             if (!string.IsNullOrEmpty(token))
                 req.SetRequestHeader("Authorization", "Bearer " + token);
 
-            // Login resolves /auth/me/ before publishing a positive user ID.
-            // Keep that response guarded by its credentials during the transition.
-            var requestGuard = !string.IsNullOrEmpty(token) && UserId > 0 ? CaptureAccountGuard() : CaptureCredentialGuard();
+            // A cached offline user can have an ID and no access token during sign-in.
+            var requestGuard = verifyingLogin || string.IsNullOrEmpty(token) ? CaptureLoginContext() :
+                UserId > 0 ? CaptureAccountGuard() : CaptureCredentialGuard();
             int requestEpoch = Sandplay.Data.LocalAccountStorage.Epoch;
 
             if(Sandplay.Core.UnityRequestLifetime.IsStopping){req.Dispose();yield break;}
@@ -1228,16 +1268,14 @@ namespace Sandplay.Core
                 return ExtractError(body, request.responseCode);
             }
             string error = request.error ?? "";
-            bool zh = Localization.Current == Language.Chinese;
             if (error.IndexOf("certificate", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 error.IndexOf("SSL", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 error.IndexOf("TLS", StringComparison.OrdinalIgnoreCase) >= 0)
-                return zh ? "无法验证服务器的安全证书，请检查网络或代理连接后重试。"
-                    : "The server's security certificate could not be verified. Check your network or proxy connection and retry.";
+                return Sandplay.Core.Localization.Text("The server's security certificate could not be verified. Check your network or proxy connection and retry.", "无法验证服务器的安全证书，请检查网络或代理连接后重试。");
             if (error.IndexOf("timed out", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 error.IndexOf("timeout", StringComparison.OrdinalIgnoreCase) >= 0)
-                return zh ? "请求超时，尚未收到服务器响应，请重试。" : "The request timed out before a server response arrived. Please retry.";
-            return zh ? "无法连接服务器，请检查网络连接后重试。" : "Could not connect to the server. Check your connection and retry.";
+                return Sandplay.Core.Localization.Text("The request timed out before a server response arrived. Please retry.", "请求超时，尚未收到服务器响应，请重试。");
+            return Sandplay.Core.Localization.Text("Could not connect to the server. Check your connection and retry.", "无法连接服务器，请检查网络连接后重试。");
         }
 
         private static string ClientSyncValidationError(string body)

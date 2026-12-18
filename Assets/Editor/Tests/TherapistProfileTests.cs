@@ -21,12 +21,12 @@ namespace Sandplay.Tests
                     .Where(r => !string.IsNullOrWhiteSpace(r) && !r.StartsWith("#")).Select(r => r.TrimEnd('\r').Split('|')).ToArray();
                 foreach (var row in rows)
                 {
-                    Assert.AreEqual(8, row.Length, row[0]);
+                    Assert.AreEqual(Localization.SupportedLanguages.Length, row.Length, row[0]);
                     Assert.IsTrue(row.All(v => !string.IsNullOrWhiteSpace(v)), row[0]);
-                    for (int i = 0; i < 8; i++)
+                    foreach (var language in Localization.SupportedLanguages)
                     {
-                        Localization.SetLanguage((Language)i);
-                        Assert.AreEqual(row[i], Localization.Get(row[0]));
+                        Localization.SetLanguage(language);
+                        Assert.AreEqual(row[(int)language], Localization.Get(row[0]));
                     }
                 }
             }
@@ -65,7 +65,8 @@ namespace Sandplay.Tests
                     .Invoke(scene, new object[] { box, new TherapistProfileData(), status.GetComponent<TMP_Text>(), (Func<bool>)(() => true) });
                 Assert.IsNotNull(box.GetComponentInChildren<ScrollRect>());
                 var inputs = box.GetComponentsInChildren<TMP_InputField>();
-                Assert.AreEqual(17, inputs.Length);
+                const int practiceFields = 17, certificateFields = 4;
+                Assert.AreEqual(practiceFields + certificateFields, inputs.Length);
                 Assert.IsTrue(inputs.All(input => input.text == ""));
                 var add = box.GetComponentsInChildren<Button>().Single(b => b.GetComponentInChildren<TMP_Text>().text == "Add qualification or registration");
                 add.onClick.Invoke();

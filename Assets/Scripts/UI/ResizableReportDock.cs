@@ -15,6 +15,7 @@ namespace Sandplay.UI
         public Action Closed;
         private RectTransform surface, pane, card;
         private UnityEngine.Camera sceneCamera, backgroundCamera;
+        private Image edgeBackground;
         private Rect originalViewport;
         private bool initialized;
         private float reportFraction=DefaultReportFraction;
@@ -101,6 +102,31 @@ namespace Sandplay.UI
             backgroundCamera.depth=sceneCamera.depth-1;
             backgroundCamera.enabled=sceneCamera.enabled;
         }
+        private void UpdateEdgeBackground()
+        {
+            var canvas = surface.GetComponentInParent<Canvas>()?.rootCanvas;
+            if (canvas == null || canvas.renderMode != RenderMode.ScreenSpaceOverlay) return;
+
+            if (edgeBackground == null)
+            {
+                // The controls live in the safe area. Paint behind them all the
+                // way to the display edge, including the landscape notch inset.
+                var backing = new GameObject("DockEdgeBackground", typeof(RectTransform), typeof(Image));
+                backing.transform.SetParent(canvas.transform, false);
+                backing.transform.SetAsFirstSibling();
+                edgeBackground = backing.GetComponent<Image>();
+                edgeBackground.raycastTarget = false;
+                var panel = pane.GetComponent<Image>();
+                var color = panel != null && panel.color.a > 0f ? panel.color : backgroundCamera.backgroundColor;
+                color.a = 1f;
+                edgeBackground.color = color;
+            }
+
+            var rect = edgeBackground.rectTransform;
+            rect.anchorMin = new Vector2(sceneCamera.rect.xMax, 0f);
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = rect.offsetMax = Vector2.zero;
+        }
         private void Apply()
         {
             if(!initialized||surface==null)return;
@@ -115,6 +141,7 @@ namespace Sandplay.UI
                 Canvas.ForceUpdateCanvases();
                 sceneCamera.rect=SceneViewport(SurfaceScreenRect(),new Vector2(Screen.width,Screen.height),split,heightFraction,originalViewport);
                 EnsureBackgroundClear();
+                UpdateEdgeBackground();
             }
             lastSurfaceScreenRect=SurfaceScreenRect();lastScreenSize=new Vector2(Screen.width,Screen.height);
             Canvas.ForceUpdateCanvases();LayoutChanged?.Invoke();
@@ -123,6 +150,12 @@ namespace Sandplay.UI
         {
             if(!initialized)return;
             initialized=false;
+            if (edgeBackground != null)
+            {
+                edgeBackground.gameObject.SetActive(false);
+                Destroy(edgeBackground.gameObject);
+                edgeBackground = null;
+            }
             if(backgroundCamera!=null)
             {
                 backgroundCamera.enabled=false;

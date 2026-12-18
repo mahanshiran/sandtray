@@ -83,6 +83,7 @@ namespace Sandplay.Data
                 SandboxWidth = _sandMesh.Width,
                 SandboxDepth = _sandMesh.Depth,
                 CircularTray = _sandMesh.IsCircular,
+                Environment = GameManager.Instance?.Config?.Environment ?? BoardEnvironment.TherapyRoom,
                 HeightmapResolution = _sandMesh.Resolution
             };
 
@@ -119,7 +120,12 @@ namespace Sandplay.Data
         public void SaveSession(string sessionName)
         {
             var data = CaptureValidatedSession(sessionName);
+            SaveSnapshot(data, SceneSignature(data));
+        }
 
+        private void SaveSnapshot(SessionData data, string sceneSignature)
+        {
+            string sessionName = data.SessionName;
             string sanitized = SanitizeFileName(sessionName);
             string filePath = Path.Combine(SavePath, sanitized + ".json");
 
@@ -146,7 +152,7 @@ namespace Sandplay.Data
             string json = JsonUtility.ToJson(data, true);
             WriteTableRecord(filePath, json);
             _boardReady = true;
-            _lastSavedContent = SceneSignature(data);
+            _lastSavedContent = sceneSignature;
             RecordLastLocalSave(data.ModifiedAt);
             RefreshBoardPersistenceStatus(data);
 
@@ -202,6 +208,7 @@ namespace Sandplay.Data
                 return;
             }
 
+            SceneBootstrapper.ApplyEnvironmentState(data.Environment);
             if (data.HeightmapBase64 != previous.HeightmapBase64)
             {
                 var heights = data.DecodeHeightmap();
@@ -287,6 +294,8 @@ namespace Sandplay.Data
                 if (bootstrapper != null && frame != null)
                     bootstrapper.UpdateMaterialReferences(frame);
             }
+
+            SceneBootstrapper.ApplyEnvironmentState(data.Environment);
 
             // Restore heightmap
             float[] heightmap = data.DecodeHeightmap();
@@ -679,7 +688,8 @@ namespace Sandplay.Data
         public bool IsRestoringNetworkObjects => PendingNetworkRestores > 0;
 
         /// <summary>Load and return session data without applying it to the scene.</summary>
-        public void RestoreScheduledTest(string boardName, string snapshot, string clientId = null, string[] deletedReportIds = null)
+        public void RestoreScheduledTest(string boardName, string snapshot, string clientId = null, string[] deletedReportIds = null,
+            bool keepNewerAttempt = false)
         {
             var data = JsonUtility.FromJson<SessionData>(snapshot);
             if(data == null) throw new InvalidDataException("Invalid test recovery data.");
@@ -691,6 +701,14 @@ namespace Sandplay.Data
                 if(existing==null)throw new InvalidDataException("The existing test table needs recovery before it can be refreshed.");
             }
             bool review=!string.IsNullOrWhiteSpace(data.ScheduledReviewId);
+            // A local autosave can reach disk while its upload is still in flight when the player exits.
+            if (keepNewerAttempt && !review && existing != null && string.IsNullOrEmpty(existing.ScheduledReviewId) &&
+                existing.SessionName == boardName && data.SessionName == boardName &&
+                existing.CreatorUserId > 0 && existing.CreatorUserId == BackendClient.Instance.UserId &&
+                existing.CreatorUserId == data.CreatorUserId && existing.HasFiniteObjectTransforms() &&
+                DateTimeOffset.TryParse(existing.ModifiedAt, out var localSave) &&
+                DateTimeOffset.TryParse(data.ModifiedAt, out var cloudSave) && localSave > cloudSave)
+                return;
             // The local review owns its own identity; never import the client's storage slot.
             data.BoardHistoryId=!string.IsNullOrWhiteSpace(existing?.BoardHistoryId)?existing.BoardHistoryId:
                 review||string.IsNullOrWhiteSpace(data.BoardHistoryId)?Guid.NewGuid().ToString("N"):data.BoardHistoryId;

@@ -213,10 +213,7 @@ namespace Sandplay.Core
             card = ClientRect(overlay, "Card", .5f, .5f, 0, 0);
             var size = ((RectTransform)parent).rect.size;
             card.sizeDelta = new Vector2(Mathf.Min(width, size.x - 24), Mathf.Min(height, size.y - 24));
-            card.gameObject.AddComponent<Image>().color = HomeCard;
-            var outline = card.gameObject.AddComponent<Outline>();
-            outline.effectColor = HomeCardBorder;
-            outline.effectDistance = new Vector2(1,-1);
+            StylePopupSurface(card.gameObject.AddComponent<Image>());
             return overlay.gameObject;
         }
         private void DestroyShortcutOverlay(GameObject overlay)

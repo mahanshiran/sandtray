@@ -712,8 +712,12 @@ namespace Sandplay.Tests
             Directory.CreateDirectory(directory);
             var root = new GameObject("Workflow", typeof(RectTransform), typeof(Canvas));
             var previous = SessionManager.Instance;
+            var account = BackendClient.Instance;
+            string oldRole = account.UserType, oldAccess = account.AccessToken;
             try
             {
+                typeof(BackendClient).GetProperty("UserType").SetValue(account, "psychologist");
+                typeof(BackendClient).GetProperty("AccessToken").SetValue(account, "test-only-not-sent");
                 ((RectTransform)root.transform).sizeDelta = new Vector2(1000, 800);
                 var bootstrap = root.AddComponent<SceneBootstrapper>();
                 var sessions = root.AddComponent<SessionManager>();
@@ -750,6 +754,8 @@ namespace Sandplay.Tests
             }
             finally
             {
+                typeof(BackendClient).GetProperty("UserType").SetValue(account, oldRole);
+                typeof(BackendClient).GetProperty("AccessToken").SetValue(account, oldAccess);
                 UnityEngine.Object.DestroyImmediate(root);
                 typeof(SessionManager).GetProperty("Instance").SetValue(null, previous);
                 Directory.Delete(directory, true); // This test's uniquely generated fixtures only.

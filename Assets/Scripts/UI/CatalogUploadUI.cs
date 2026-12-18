@@ -155,12 +155,15 @@ namespace Sandplay.UI
                     NativeFilePicker.ConvertExtensionToFileType("webp"),
                 };
             NativeFilePicker.PickFile(path => ApplyPickedPath(path, model), types);
+#elif UNITY_STANDALONE_OSX && !UNITY_EDITOR
+            StartCoroutine(MacFilePicker.Pick(model ? "Select GLB Model" : "Select Thumbnail",
+                model ? "glb" : "png,jpg,jpeg,webp", path => ApplyPickedPath(path, model)));
 #else
             StartCoroutine(PickDesktopFile(model));
 #endif
         }
 
-#if !UNITY_IOS && !UNITY_ANDROID
+#if !UNITY_IOS && !UNITY_ANDROID && (!UNITY_STANDALONE_OSX || UNITY_EDITOR)
         private IEnumerator PickDesktopFile(bool model)
         {
             if (model)
@@ -321,10 +324,7 @@ namespace Sandplay.UI
 
             var card = CreateRect(panel.transform, "UploadCard",
                 new Vector2(0.12f, 0.04f), new Vector2(0.88f, 0.96f));
-            var cardImage = StyleSurface(card, Surface);
-            var shadow = card.gameObject.AddComponent<Shadow>();
-            shadow.effectColor = new Color(0, 0, 0, Light ? .18f : .38f);
-            shadow.effectDistance = new Vector2(0, -6);
+            DialogBackdrop.StyleSurface(StyleSurface(card, Surface), Light);
 
             var title = CreateLabel(card, "Title", "Upload custom object", font, 26,
                 new Vector2(0.055f, 0.88f), new Vector2(0.82f, 0.96f), TextAlignmentOptions.Left, Ink);
@@ -438,7 +438,7 @@ namespace Sandplay.UI
 
             var template = CreateRect(rt, "Template", new Vector2(0, 0), new Vector2(1, 0));
             template.pivot = new Vector2(0.5f, 1); template.sizeDelta = new Vector2(0, 240);
-            StyleSurface(template, Surface);
+            DialogBackdrop.StyleSurface(StyleSurface(template, Surface), Light);
             var viewport = CreateRect(template, "Viewport", Vector2.zero, Vector2.one);
             viewport.gameObject.AddComponent<RectMask2D>();
             var content = CreateRect(viewport, "Content", new Vector2(0, 1), Vector2.one);
@@ -452,7 +452,9 @@ namespace Sandplay.UI
             var item = CreateRect(content, "Item", new Vector2(0, 0.5f), new Vector2(1, 0.5f));
             item.sizeDelta = new Vector2(0, 30);
             var toggle = item.gameObject.AddComponent<Toggle>();
-            toggle.targetGraphic = StyleSurface(item, Surface);
+            var itemImage = item.gameObject.AddComponent<Image>();
+            itemImage.color = DialogBackdrop.SurfaceColor(Light);
+            toggle.targetGraphic = itemImage;
             var itemText = CreateLabel(item, "Item Label", "Category", font, 14,
                 new Vector2(0.04f, 0), new Vector2(0.96f, 1), TextAlignmentOptions.Left);
             dropdown.template = template;

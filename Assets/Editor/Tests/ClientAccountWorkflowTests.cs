@@ -191,6 +191,13 @@ namespace Sandplay.Tests
                 Assert.That(tabsTop, Is.GreaterThan(-rows.Last().offsetMin.y));
                 Assert.That(rows[3].GetComponent<TMP_Text>().text, Does.Contain(Localization.Get("clients.gender_female")));
                 var linked = rows[2];
+                var copy = linked.Find("CopyLinkedAccount").GetComponent<Button>();
+                var edit = detail.Find("clients.edit").GetComponent<Button>();
+                Assert.That(((RectTransform)copy.transform).rect.size, Is.EqualTo(new Vector2(40, 22)));
+                Assert.That(copy.GetComponentInChildren<TMP_Text>().fontSizeMax, Is.EqualTo(10));
+                Assert.That(((RectTransform)edit.transform).rect.height, Is.EqualTo(30));
+                Assert.That(((RectTransform)edit.transform).rect.width, Is.LessThan(76));
+                Assert.That(edit.GetComponentInChildren<TMP_Text>().fontSizeMax, Is.EqualTo(11));
                 Assert.That((linked.Find("LinkedAccountLabel") as RectTransform).offsetMax.x,
                     Is.LessThan((linked.Find("CopyLinkedAccount") as RectTransform).offsetMin.x));
             }

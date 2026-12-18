@@ -2,6 +2,16 @@ using UnityEngine;
 
 namespace Sandplay.Core
 {
+    public enum BoardEnvironment : byte
+    {
+        TherapyRoom = 0,
+        QuietGarden = 1,
+        Desert = 2,
+        HawaiianIsland = 3,
+        SkyIsland = 4,
+        WinterForest = 5
+    }
+
     [CreateAssetMenu(fileName = "GameConfig", menuName = "Sandplay/Game Config")]
     public class GameConfig : ScriptableObject
     {
@@ -9,6 +19,13 @@ namespace Sandplay.Core
         public float SandboxWidth = 10f;
         public float SandboxDepth = 10f;
         public bool CircularTray;
+        public BoardEnvironment Environment;
+
+        public static BoardEnvironment NormalizeEnvironment(BoardEnvironment environment) =>
+            (byte)environment <= (byte)BoardEnvironment.WinterForest ? environment : BoardEnvironment.TherapyRoom;
+
+        public static bool IsIslandEnvironment(BoardEnvironment environment) =>
+            environment == BoardEnvironment.HawaiianIsland || environment == BoardEnvironment.SkyIsland;
         public float SandMaxHeight = 2f;
         public float SandBaseHeight = 0.5f;
         public int HeightmapResolution = 128;

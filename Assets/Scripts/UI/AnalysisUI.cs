@@ -243,9 +243,7 @@ namespace Sandplay.UI
             if (_askAIBtn) _askAIBtn.interactable = false;
             if (_loadingIndicator) _loadingIndicator.SetActive(true);
             if (_actionStatusText)
-                _actionStatusText.text = Localization.Current == Language.Chinese
-                    ? "正在检查本月 AI 分析额度…"
-                    : "Checking your AI analysis allowance…";
+                _actionStatusText.text = Sandplay.Core.Localization.Text("Checking your AI analysis allowance…", "正在检查本月 AI 分析额度…");
             var current = CaptureResultGuard();
             AIAnalysisManager.Instance.RequestAnalysis(payload, _requestScreenshotB64,
                 result =>
@@ -276,9 +274,8 @@ namespace Sandplay.UI
                     string remaining = quota.unlimited
                         ? Localization.Get("access.unlimited")
                         : quota.remaining.ToString(Localization.Culture);
-                    _actionStatusText.text = Localization.Current == Language.Chinese
-                        ? $"本月剩余 AI 分析：{remaining}"
-                        : $"AI analyses remaining this month: {remaining}";
+                    _actionStatusText.text = Localization.Text("AI analyses remaining this month: {0}",
+                        "本月剩余 AI 分析：{0}", remaining);
                 }
             );
         }
@@ -385,7 +382,7 @@ namespace Sandplay.UI
             }
             catch { }
             var label = _historyBtn.GetComponentInChildren<TextMeshProUGUI>();
-            if (label) label.text = (Localization.Current == Language.Chinese ? "历史" : "History") + " (" + count + ")";
+            if (label) label.text = (Sandplay.Core.Localization.Text("History", "历史")) + " (" + count + ")";
         }
 
         private void RebuildHistoryRail(AnalysisReport[] reports, string board)
@@ -411,7 +408,7 @@ namespace Sandplay.UI
                 label.font = _resultText ? _resultText.font : null;
                 string date = System.DateTimeOffset.TryParse(report.CreatedAt, out var created)
                     ? created.ToLocalTime().ToString("MMM d · HH:mm") : report.CreatedAt;
-                label.text = (Localization.Current == Language.Chinese ? "AI 反思" : "AI reflection") + "\n" + date;
+                label.text = (Sandplay.Core.Localization.Text("AI reflection", "AI 反思")) + "\n" + date;
                 label.fontSize = 11; label.fontStyle = selected ? FontStyles.Bold : FontStyles.Normal;
                 label.color = _resultText ? _resultText.color : Color.white;
                 label.alignment = TextAlignmentOptions.MidlineLeft;
@@ -453,7 +450,14 @@ namespace Sandplay.UI
         {
             var client = BackendClient.Instance;
             if (client == null || !client.IsLoggedIn) { SetStatus(Localization.Get("analysis.pdf_login_required")); return; }
-#if UNITY_STANDALONE || UNITY_EDITOR
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+            var current = CaptureResultGuard();
+            string title = Sandplay.Core.Localization.Text("Save PDF", "保存 PDF");
+            StartCoroutine(MacFilePicker.Pick(title, "pdf", path =>
+            {
+                if (current() && !string.IsNullOrEmpty(path)) RequestPdfBytes(path);
+            }, PdfFileName()));
+#elif UNITY_STANDALONE || UNITY_EDITOR
             StartCoroutine(ChoosePdfDestination());
 #else
             RequestPdfBytes(null);
@@ -469,8 +473,8 @@ namespace Sandplay.UI
             SimpleFileBrowser.FileBrowser.SetDefaultFilter(".pdf");
             yield return SimpleFileBrowser.FileBrowser.WaitForSaveDialog(
                 SimpleFileBrowser.FileBrowser.PickMode.Files, false, null, fileName,
-                Localization.Current == Language.Chinese ? "保存 PDF" : "Save PDF",
-                Localization.Current == Language.Chinese ? "保存" : "Save");
+                Sandplay.Core.Localization.Text("Save PDF", "保存 PDF"),
+                Sandplay.Core.Localization.Text("Save", "保存"));
             if (!SimpleFileBrowser.FileBrowser.Success ||
                 SimpleFileBrowser.FileBrowser.Result == null ||
                 SimpleFileBrowser.FileBrowser.Result.Length == 0) yield break;
@@ -576,9 +580,7 @@ namespace Sandplay.UI
             }
             if (_localReport == null || !SessionManager.CanEditReport(_localReport))
             {
-                SetStatus(Localization.Current == Language.Chinese
-                    ? "只有此报告的创建者可以编辑。"
-                    : "Only the report creator can edit this reflection.");
+                SetStatus(Sandplay.Core.Localization.Text("Only the report creator can edit this reflection.", "只有此报告的创建者可以编辑。"));
                 return;
             }
             _editOriginalText = _lastResultText;
@@ -622,7 +624,7 @@ namespace Sandplay.UI
                 if (_resultText) _resultText.text = _lastResultText;
                 BuildReflectionCards(_lastResultText);
                 _reflectionWidth = -1;
-                SetStatus(Localization.Current == Language.Chinese ? "更改已保存" : "Changes saved");
+                SetStatus(Sandplay.Core.Localization.Text("Changes saved", "更改已保存"));
                 UpdateActionLabels();
                 RefreshHistoryButton();
             }
@@ -653,7 +655,7 @@ namespace Sandplay.UI
                 ? Localization.Get("dialog.cancel") : Localization.Get("analysis.export_pdf");
             var editLabel = _editReportBtn ? _editReportBtn.GetComponentInChildren<TextMeshProUGUI>() : null;
             if (editLabel) editLabel.text = _editingReflection
-                ? (Localization.Current == Language.Chinese ? "保存更改" : "Save changes")
+                ? (Sandplay.Core.Localization.Text("Save changes", "保存更改"))
                 : Localization.Get("reports.edit");
         }
 
@@ -684,7 +686,7 @@ namespace Sandplay.UI
             message.transform.SetParent(panel, false); message.font = _resultText.font;
             message.fontSize = 16; message.color = _resultText.color; message.richText = false;
             message.alignment = TextAlignmentOptions.Center;
-            message.text = (Localization.Current == Language.Chinese ? "暂时无法生成反思\n\n" : "Could not create the reflection\n\n") + error;
+            message.text = (Sandplay.Core.Localization.Text("Could not create the reflection\n\n", "暂时无法生成反思\n\n")) + error;
             bool allowanceSpent = HasSpentAnalysisAllowance(_lastAnalysisQuota);
             message.rectTransform.anchorMin = new Vector2(0, allowanceSpent ? .55f : .4f);
             message.rectTransform.anchorMax = Vector2.one;
@@ -704,7 +706,7 @@ namespace Sandplay.UI
                 StartAIAnalysis(_retryPayload);
             });
             retry.interactable = true;
-            retry.GetComponentInChildren<TextMeshProUGUI>().text = Localization.Current == Language.Chinese ? "重试" : "Retry";
+            retry.GetComponentInChildren<TextMeshProUGUI>().text = Sandplay.Core.Localization.Text("Retry", "重试");
             var rt = retry.GetComponent<RectTransform>();
             rt.anchorMin = rt.anchorMax = new Vector2(allowanceSpent ? .36f : .5f, .2f);
             rt.anchoredPosition = Vector2.zero; rt.sizeDelta = new Vector2(180, 44);
@@ -822,12 +824,13 @@ namespace Sandplay.UI
             _reflectionParts.Clear();
             _renderedReflection = text;
             _resultText.enabled = false;
-            bool zh = Localization.Current == Language.Chinese;
             var headings = new[] { "SUMMARY", "OBSERVATIONS", "OPTIONAL HYPOTHESES", "QUESTIONS FOR REFLECTION", "CONCLUSION", "PRACTICE CONTEXT", "SOURCES",
                 "摘要", "观察", "可选假设", "反思问题", "总结", "实践参考", "资料来源", "SCENE COMPOSITION", "画面结构", "METHOD AND SOURCES", "方法与来源" };
-            var labels = zh ? new[] { "摘要", "观察", "探索不同可能", "反思问题", "总结", "实践参考", "资料来源" }
-                : new[] { "At a glance", "Key observations", "Possibilities to explore", "Questions for you", "Overall reading", "Practice context", "Sources" };
-            string title = zh ? "关于本次反思" : "About this reflection";
+            var labels = new[] { Localization.Text("At a glance", "摘要"),
+                Localization.Text("Key observations", "观察"), Localization.Text("Possibilities to explore", "探索不同可能"),
+                Localization.Text("Questions for you", "反思问题"), Localization.Text("Overall reading", "总结"),
+                Localization.Text("Practice context", "实践参考"), Localization.Text("Sources", "资料来源") };
+            string title = Sandplay.Core.Localization.Text("About this reflection", "关于本次反思");
             string heading = null;
             int section = -1;
             var body = new System.Text.StringBuilder();
@@ -853,8 +856,8 @@ namespace Sandplay.UI
                 {
                     Flush();
                     body.Clear(); section = index >= 16 ? 6 : index >= 14 ? 2 : index % 7;
-                    title = index >= 16 ? (zh ? "方法与来源" : "Method and sources")
-                        : index >= 14 ? (zh ? "画面结构" : "Scene composition") : labels[section]; heading = candidate;
+                    title = index >= 16 ? (Sandplay.Core.Localization.Text("Method and sources", "方法与来源"))
+                        : index >= 14 ? (Sandplay.Core.Localization.Text("Scene composition", "画面结构")) : labels[section]; heading = candidate;
                 }
                 else body.AppendLine(line);
             }

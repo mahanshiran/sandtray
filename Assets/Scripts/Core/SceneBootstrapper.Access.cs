@@ -18,7 +18,7 @@ namespace Sandplay.Core
             _accessStatus.richText = false;
             _accessList = ClientScroll(_accessCard, "AccessList", .04f,.12f,.92f,.58f);
             var refresh = ClientButton(_accessCard, Localization.Get("access.refresh"), .65f,.025f,.30f,.065f, RefreshAccessUsage);
-            var recovery = ClientButton(_accessCard, Localization.Current == Language.Chinese ? "本地保存恢复" : "Local save recovery", .05f,.025f,.55f,.065f, ShowCapacityRecovery);
+            var recovery = ClientButton(_accessCard, Sandplay.Core.Localization.Text("Local save recovery", "本地保存恢复"), .05f,.025f,.55f,.065f, ShowCapacityRecovery);
             UseMobileList(_accessList, RefreshAccessUsage, layout: mobile =>
             {
                 refresh.gameObject.SetActive(!mobile);

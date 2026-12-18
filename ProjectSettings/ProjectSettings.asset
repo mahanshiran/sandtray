@@ -139,9 +139,9 @@ PlayerSettings:
   vulkanEnableLateAcquireNextImage: 0
   vulkanEnableCommandBufferRecycling: 1
   loadStoreDebugModeEnabled: 0
-  visionOSBundleVersion: 2.7
-  tvOSBundleVersion: 2.7
-  bundleVersion: 2.7
+  visionOSBundleVersion: 2.8
+  tvOSBundleVersion: 2.8
+  bundleVersion: 2.8
   preloadedAssets: []
   metroInputSource: 0
   wsaTransparentSwapchain: 0
@@ -167,12 +167,12 @@ PlayerSettings:
     Standalone: com.mahanshiran.sandtray
     iPhone: com.mahanshiran.sandtray
   buildNumber:
-    Standalone: 16
-    VisionOS: 16
-    iPhone: 16
-    tvOS: 16
+    Standalone: 17
+    VisionOS: 17
+    iPhone: 17
+    tvOS: 17
   overrideDefaultApplicationIdentifier: 1
-  AndroidBundleVersionCode: 16
+  AndroidBundleVersionCode: 17
   AndroidMinSdkVersion: 23
   AndroidTargetSdkVersion: 36
   AndroidPreferredInstallLocation: 1

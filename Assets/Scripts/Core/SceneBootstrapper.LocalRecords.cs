@@ -9,10 +9,10 @@ namespace Sandplay.Core
     {
         private void ShowLocalRecords()
         {
-            bool zh = Localization.Current == Language.Chinese;
-            var card = ClientDialog(zh ? "导入与恢复本地记录" : "Import and recover local records", 820, 780);
+
+            var card = ClientDialog(Sandplay.Core.Localization.Text("Import and recover local records", "导入与恢复本地记录"), 820, 780);
             var dialog = _clientDialog;
-            var status = ClientText(card, zh ? "选择记录以检查。原始文件会保留。" : "Choose a record to review. Original files are preserved.", 15, .04f,.72f,.92f,.16f,HomeMuted);
+            var status = ClientText(card, Sandplay.Core.Localization.Text("Choose a record to review. Original files are preserved.", "选择记录以检查。原始文件会保留。"), 15, .04f,.72f,.92f,.16f,HomeMuted);
             status.richText = false;
             var list = ClientScroll(card,"LocalRecordActions",.04f,.05f,.92f,.64f);
             bool Idle() => _mainMenuPanel != null && _mainMenuPanel.activeInHierarchy && !(SessionManager.Instance?.AutoSaveActive ?? false) &&
@@ -24,18 +24,18 @@ namespace Sandplay.Core
             {
                 var row = ClientRow(list,"LocalRecord",86);
                 var text = ClientText(row,label,14,.02f,.08f,.67f,.84f,HomeText); text.richText = false;
-                ClientButton(row,zh ? "检查" : "Review",.71f,.12f,.27f,.76f,()=> { try { Current(); action(); } catch(Exception ex) { Error(ex); } });
+                ClientButton(row,Sandplay.Core.Localization.Text("Review", "检查"),.71f,.12f,.27f,.76f,()=> { try { Current(); action(); } catch(Exception ex) { Error(ex); } });
             }
             void Confirm(string explanation, Action action)
             {
                 ClearClientChildren(list); status.text = explanation;
                 var row=ClientRow(list,"ConfirmRecord",86);
-                ClientButton(row,zh ? "确认：这些记录属于我" : "Confirm: these records belong to me",.02f,.12f,.96f,.76f,()=> { try { Current(); action(); } catch(Exception ex) { Error(ex); } });
+                ClientButton(row,Sandplay.Core.Localization.Text("Confirm: these records belong to me", "确认：这些记录属于我"),.02f,.12f,.96f,.76f,()=> { try { Current(); action(); } catch(Exception ex) { Error(ex); } });
             }
             void Import(LocalTableImport imports, LocalTableImport.Operation op)
             {
                 Current();
-                if(op.Complete) {status.text=zh ? "此副本已导入；不会重复创建。" : "This copy was already imported; no duplicate created.";return;}
+                if(op.Complete) {status.text=Sandplay.Core.Localization.Text("This copy was already imported; no duplicate created.", "此副本已导入；不会重复创建。");return;}
                 var manager=SessionManager.Instance;
                 string target=Path.Combine(LocalAccountStorage.Root,op.Path);
                 LocalTableImport.Safe(LocalAccountStorage.Root,target);
@@ -62,10 +62,10 @@ namespace Sandplay.Core
                     {
                         guard();
                         imports.Confirm(op.Id);
-                        if(dialog!=null&&dialog==_clientDialog)status.text=zh ? "已导入；原文件保留。" : "Imported; original preserved.";
+                        if(dialog!=null&&dialog==_clientDialog)status.text=Sandplay.Core.Localization.Text("Imported; original preserved.", "已导入；原文件保留。");
                     },id=>{},Failed);
                 }
-                else { imports.Finish(op.Id); status.text=zh ? "已导入；原文件保留。" : "Imported; original preserved."; }
+                else { imports.Finish(op.Id); status.text=Sandplay.Core.Localization.Text("Imported; original preserved.", "已导入；原文件保留。"); }
             }
             try
             {
@@ -73,9 +73,9 @@ namespace Sandplay.Core
                 var backend=BackendClient.Instance;
                 if(!LocalAccountStorage.IsIsolated)
                 {
-                    if(!backend.IsLoggedIn || backend.UserId<=0) {status.text=zh ? "请先登录。" : "Sign in first.";return;}
-                    ActionRow(zh ? "新建私有资料库，稍后选择旧记录" : "Start a private library; choose legacy records afterward",()=>Confirm(
-                        zh ? "将启用账号隔离。不会自动认领、移动或删除旧记录。" : "Enable account isolation without claiming, moving or deleting legacy records.",()=>
+                    if(!backend.IsLoggedIn || backend.UserId<=0) {status.text=Sandplay.Core.Localization.Text("Sign in first.", "请先登录。");return;}
+                    ActionRow(Sandplay.Core.Localization.Text("Start a private library; choose legacy records afterward", "新建私有资料库，稍后选择旧记录"),()=>Confirm(
+                        Sandplay.Core.Localization.Text("Enable account isolation without claiming, moving or deleting legacy records.", "将启用账号隔离。不会自动认领、移动或删除旧记录。"),()=>
                         { LocalAccountStorage.ActivateEmptyWorkspace(); }));
                     return;
                 }
@@ -124,7 +124,7 @@ namespace Sandplay.Core
                                     else LocalRecordFile.Write(path,content);
                                 });
                             }
-                            void Saved(){if(dialog!=null&&dialog==_clientDialog)status.text=zh ? "已恢复。两份记录都已保留。" : "Recovered. Both versions are preserved.";}
+                            void Saved(){if(dialog!=null&&dialog==_clientDialog)status.text=Sandplay.Core.Localization.Text("Recovered. Both versions are preserved.", "已恢复。两份记录都已保留。");}
                             if(SessionManager.Instance!=null && SessionManager.Instance.CapacityEnforced)
                             {
                                 string target=Path.Combine(root,review.Target);

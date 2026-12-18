@@ -10,10 +10,18 @@ namespace Sandplay.Core
     {
         public const float LegHeight = 4.8f;
         public const float RoomFloorY = -0.1f - LegHeight;
+        public const float OutdoorLegHeight = LegHeight * .5f;
+
+        public static float LegHeightForEnvironment(BoardEnvironment environment) =>
+            GameConfig.NormalizeEnvironment(environment) == BoardEnvironment.TherapyRoom ? LegHeight : OutdoorLegHeight;
+
+        public static float FloorYForEnvironment(BoardEnvironment environment) => -.1f - LegHeightForEnvironment(environment);
+
         [SerializeField] private GameConfig _config;
         [SerializeField] private Material _frameMaterial;
 
         private readonly System.Collections.Generic.List<Mesh> _roundMeshes = new();
+        private readonly Transform[] _tableLegs = new Transform[4];
         private Material _outerWallMaterial;
         private Material _innerPanelMaterial;
         private Material _floorMaterial;
@@ -76,8 +84,8 @@ namespace Sandplay.Core
 
         private void BuildLegs()
         {
-            // Keep the sand and saved object coordinates unchanged; the room floor
-            // sits lower so these supports raise the tray visually into a taller table.
+            // The tabletop and sand remain fixed. The environment determines
+            // how far the supports extend down to its floor.
             float width = Mathf.Clamp(Mathf.Min(_config.SandboxWidth, _config.SandboxDepth) * .054f, .24f, .6f);
             float x = _config.SandboxWidth * .5f - width;
             float z = _config.SandboxDepth * .5f - width;
@@ -87,11 +95,32 @@ namespace Sandplay.Core
                 var leg = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 leg.name = "TableLeg_" + (i + 1);
                 leg.transform.SetParent(transform, false);
+                _tableLegs[i] = leg.transform;
                 leg.transform.localPosition = new Vector3((i % 2 == 0 ? -1 : 1) * x,
-                    RoomFloorY + LegHeight * .5f, (i < 2 ? -1 : 1) * z);
-                leg.transform.localScale = new Vector3(width, LegHeight, width);
+                    0f, (i < 2 ? -1 : 1) * z);
+                leg.transform.localScale = new Vector3(width, 1f, width);
                 leg.GetComponent<Renderer>().sharedMaterial = _frameMaterial != null ? _frameMaterial : _outerWallMaterial;
                 leg.layer = LayerMask.NameToLayer("Ignore Raycast");
+            }
+            RefreshLegHeight();
+        }
+
+        // Change only the supports when an open board changes environments.
+        // The frame materials, tabletop, sand and miniatures stay in place.
+        public void RefreshLegHeight()
+        {
+            if (_config == null) return;
+            float height = LegHeightForEnvironment(_config.Environment);
+            float centerY = FloorYForEnvironment(_config.Environment) + height * .5f;
+            foreach (var leg in _tableLegs)
+            {
+                if (leg == null) continue;
+                var position = leg.localPosition;
+                position.y = centerY;
+                leg.localPosition = position;
+                var scale = leg.localScale;
+                scale.y = height;
+                leg.localScale = scale;
             }
         }
 

@@ -30,6 +30,46 @@ namespace Sandplay.Tests
         [TearDown] public void TearDown() => UnityEngine.Object.DestroyImmediate(root);
 
         [Test]
+        public void LoginRequestSurvivesTokenRotationButStopsForAnotherLoginOrAccount()
+        {
+            var current = (Func<bool>)Call("CaptureLoginContext");
+            Set("AccessToken", "renewed-access"); Set("RefreshToken", "renewed-refresh");
+            Assert.IsTrue(current());
+            typeof(BackendClient).GetField("_loginAttempt", Private).SetValue(client, 1);
+            Assert.IsFalse(current());
+            current = (Func<bool>)Call("CaptureLoginContext");
+            Set("UserId", 902);
+            Assert.IsFalse(current());
+        }
+
+        [TestCase(902, false)]
+        [TestCase(901, true)]
+        public void DifferentVerifiedIdentityWaitsForConsentAndRejectsAStaleConfirmation(int id, bool otherRegion)
+        {
+            var regionType = typeof(BackendClient).Assembly.GetType("Sandplay.Core.AccountRegion");
+            string region = (string)regionType.GetProperty("Current", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+            if (otherRegion) region = region == "hk" ? "hz" : "hk";
+            var meType = typeof(BackendClient).GetNestedType("MeResponse", BindingFlags.NonPublic);
+            var me = Activator.CreateInstance(meType, true);
+            meType.GetField("id").SetValue(me, id);
+
+            bool current = true;
+            string failure = null;
+            Action confirm = null;
+            Call("FinishAuthenticatedLogin", region, "replacement", "replacement-refresh", me,
+                (Func<bool>)(() => current), (Action<string>)(_ => Assert.Fail()),
+                (Action<string>)(message => failure = message), (Action<Action>)(next => confirm = next));
+            Assert.NotNull(confirm);
+            Assert.IsNull(failure);
+            Assert.AreEqual("test-expired-access", client.AccessToken);
+            current = false;
+            confirm();
+            Assert.IsNotEmpty(failure);
+            Assert.AreEqual(901, client.UserId);
+            Assert.AreEqual("test-expired-access", client.AccessToken);
+        }
+
+        [Test]
         public void RejectedCredentialsBlockPollingAndNotifyOnlyOnce()
         {
             int notifications = 0;

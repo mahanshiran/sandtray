@@ -66,7 +66,7 @@ namespace Sandplay.Core
             card.pivot = new Vector2(.5f, 1);
             card.sizeDelta = new Vector2(Mathf.Min(460, ((RectTransform)_safeArea.transform).rect.width - 24), 72);
             card.anchoredPosition = new Vector2(0, -12);
-            StyleWorkspaceCard(card.gameObject.AddComponent<Image>());
+            StylePopupSurface(card.gameObject.AddComponent<Image>());
             var canvas = card.gameObject.AddComponent<Canvas>();
             canvas.overrideSorting = true;
             canvas.sortingOrder = 140;

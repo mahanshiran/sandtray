@@ -14,7 +14,6 @@ namespace Sandplay.Core
         private Action<ClientAccountLink> AddClientAccountLogin(Transform content, GameObject editor, bool narrow)
         {
             var row = ClientRow(content, "ClientLogin", narrow ? 130 : 78);
-            StyleWorkspaceCard(row.GetComponent<Image>());
             var label = ClientText(row, F("Login username", "登录用户名"), 13, .03f, .65f, .94f, .30f, HomeMuted);
             var username = ClientInput(row, "", "", .03f, .12f, .57f, .51f, 150);
             username.name = "LoginUsername";
@@ -95,7 +94,7 @@ namespace Sandplay.Core
             DialogBackdrop.Apply(backdrop);
             var card = ClientRect(overlay, "Card", .5f, .5f, 0, 0);
             PlaceWorkspaceDialog(card, 460, 290, centerOnPhone: true);
-            StyleWorkspaceCard(card.gameObject.AddComponent<Image>());
+            StylePopupSurface(card.gameObject.AddComponent<Image>());
 
             var heading = ClientText(card, F("Reset password", "重置密码"), 23, .06f, .79f, .88f, .16f, HomeText);
             heading.fontStyle = FontStyles.Bold;
@@ -116,8 +115,7 @@ namespace Sandplay.Core
             show.onClick.AddListener(() =>
             {
                 bool reveal = password.inputType == TMP_InputField.InputType.Password;
-                password.inputType = reveal ? TMP_InputField.InputType.Standard : TMP_InputField.InputType.Password;
-                password.ForceLabelUpdate();
+                RuntimeTextInput.SetPasswordVisibility(password, reveal);
                 show.GetComponentInChildren<TMP_Text>().text = reveal ? F("Hide", "隐藏") : F("Show", "显示");
             });
 
@@ -147,8 +145,7 @@ namespace Sandplay.Core
                 }
                 busy = true;
                 confirm.interactable = cancel.interactable = show.interactable = password.interactable = false;
-                password.inputType = TMP_InputField.InputType.Password;
-                password.ForceLabelUpdate();
+                RuntimeTextInput.SetPasswordVisibility(password, false);
                 show.GetComponentInChildren<TMP_Text>().text = F("Show", "显示");
                 status.text = F("Resetting password…", "正在重置密码…");
                 backend.ResetClientAccountPassword(clientUserId, password.text, () =>
@@ -198,7 +195,7 @@ namespace Sandplay.Core
                 overlay.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, HomeIsLight ? .42f : .72f);
                 var card = ClientRect(overlay, "Card", .5f, .5f, 0, 0);
                 PlaceWorkspaceDialog(card, 620, 480);
-                StyleWorkspaceCard(card.gameObject.AddComponent<Image>());
+                StylePopupSurface(card.gameObject.AddComponent<Image>());
                 ClientText(card, F("New account", "新建账号"), 24, .06f, .85f, .88f, .10f, HomeText);
                 box = card;
             }
@@ -206,6 +203,7 @@ namespace Sandplay.Core
             ClientText(box, F("Username (email optional)", "用户名（无需邮箱）"), 13, .06f, .73f, .88f, .07f, HomeMuted);
             var username = ClientInput(box, "", "", .06f, .60f, .88f, .12f, 150);
             username.name = "ClientUsername";
+            username.keyboardType = TouchScreenKeyboardType.EmailAddress;
             ClientText(box, F("Password", "密码"), 13, .06f, .49f, .88f, .07f, HomeMuted);
             var password = ClientInput(box, "", "", .06f, .36f, .88f, .12f, 128);
             password.name = "ClientPassword";
@@ -296,7 +294,7 @@ namespace Sandplay.Core
             backdrop.color = new Color(0, 0, 0, HomeIsLight ? .42f : .72f);
             var box = ClientRect(overlay, "Card", .5f, .5f, 0, 0);
             PlaceWorkspaceDialog(box, 560, 410);
-            StyleWorkspaceCard(box.gameObject.AddComponent<Image>());
+            StylePopupSurface(box.gameObject.AddComponent<Image>());
             var title = ClientText(box, Localization.Get("clients.unfinished_profiles"), 23, .06f, .82f, .88f, .13f, HomeText);
             title.fontStyle = TMPro.FontStyles.Bold;
             var list = ClientScroll(box, "Accounts", .06f, .20f, .88f, .58f);
@@ -330,7 +328,7 @@ namespace Sandplay.Core
             Sandplay.UI.DialogBackdrop.Apply(overlay.GetComponent<Image>());
             var box = ClientRect(overlay, "Card", .5f, .5f, 0, 0);
             PlaceWorkspaceDialog(box, 620, friends ? 398 : 560);
-            StyleWorkspaceCard(box.gameObject.AddComponent<Image>());
+            StylePopupSurface(box.gameObject.AddComponent<Image>());
             var service = FriendsClient.Instance;
             service.EnsureAccount();
             int epoch = Sandplay.Data.LocalAccountStorage.Epoch;

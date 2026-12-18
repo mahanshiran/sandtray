@@ -36,6 +36,7 @@ namespace Sandplay.Core
         string ScheduleState(string state)=>state=="pending"?F("Awaiting client response","等待来访者回复"):state=="accepted"?F("Confirmed","已确认"):state=="in_progress"?F("In session","会话进行中"):state=="completed"?F("Ended","已结束"):state=="cancelled"?F("Cancelled","已取消"):state=="declined"?F("Declined","已拒绝"):F("Expired","已过期");
         private string ScheduledSessionState(ScheduledSession item)
         {
+            if (item.auto_submitted && item.status == "completed") return F("Auto-submitted", "已自动提交");
             if (ScheduleHasEnded(item, DateTimeOffset.Now) &&
                 item.status != "cancelled" && item.status != "declined" && item.status != "expired")
                 return ScheduleState("completed");
@@ -49,7 +50,7 @@ namespace Sandplay.Core
         {
             if(!DateTimeOffset.TryParse(item.starts_at,out var start))return "";
             string label=start.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
-            if(item.kind=="test"&&DateTimeOffset.TryParse(item.ends_at,out var end))
+            if(DateTimeOffset.TryParse(item.ends_at,out var end))
             {
                 var localEnd=end.ToLocalTime();
                 return label+" – "+localEnd.ToString(localEnd.Date==start.ToLocalTime().Date?"HH:mm zzz":"yyyy-MM-dd HH:mm zzz");
@@ -112,11 +113,15 @@ namespace Sandplay.Core
             int ongoing = _scheduleServerOngoingCount ?? (items == null ? 0 : items.Count(IsScheduleOngoing));
             if (_scheduleOngoingBadge != null)
             {
-                var label=_scheduleOngoingTab.GetComponentInChildren<TMP_Text>();
-                var badgeRect=(RectTransform)_scheduleOngoingBadge.transform.parent;
-                badgeRect.anchoredPosition=new Vector2(label.preferredWidth*.5f+8f,0f);
+                var badge = (RectTransform)_scheduleOngoingBadge.transform.parent;
+                bool show = ongoing > 0;
+                if (badge.gameObject.activeSelf != show)
+                {
+                    var label = (RectTransform)badge.parent;
+                    label.offsetMax = new Vector2(show ? -badge.rect.width - 2 : 0, label.offsetMax.y);
+                    badge.gameObject.SetActive(show);
+                }
                 _scheduleOngoingBadge.text = ongoing > 99 ? "99+" : ongoing.ToString();
-                _scheduleOngoingBadge.transform.parent.gameObject.SetActive(ongoing > 0);
             }
             if (_scheduleNavBadge != null)
             {
@@ -153,16 +158,20 @@ namespace Sandplay.Core
             catch (Exception) { return Array.Empty<ClientRecord>(); }
         }
 
+        private static ClientRecord ScheduledClientRecord(ScheduledSession item, int viewerId, ClientRecord[] records)
+        {
+            if (item.therapist_id != viewerId || !string.IsNullOrEmpty(item.organization_id) ||
+                !string.IsNullOrEmpty(item.organization_client_id)) return null;
+            return records.FirstOrDefault(client => client?.Account?.Backend == BackendClient.BaseUrl &&
+                client.Account.UserId == item.client_id &&
+                (string.IsNullOrEmpty(item.test_client_id) || client.Id == item.test_client_id));
+        }
+
         private RectTransform AddScheduledParticipantAvatar(Transform parent, ScheduledSession item, int viewerId,
             ClientRecord[] records, float x, float y, float size)
         {
             bool viewerIsTherapist = item.therapist_id == viewerId;
-            var record = viewerIsTherapist && string.IsNullOrEmpty(item.organization_id) &&
-                string.IsNullOrEmpty(item.organization_client_id)
-                ? records.FirstOrDefault(client => client?.Account?.Backend == BackendClient.BaseUrl &&
-                    client.Account.UserId == item.client_id &&
-                    (string.IsNullOrEmpty(item.test_client_id) || client.Id == item.test_client_id))
-                : null;
+            var record = ScheduledClientRecord(item, viewerId, records);
             return (RectTransform)AddScheduleAvatar(parent, viewerIsTherapist ? item.client_id : item.therapist_id,
                 viewerIsTherapist ? item.client_avatar_url : item.therapist_avatar_url,
                 viewerIsTherapist ? item.client_name : item.therapist_name, x, y, size, record);
@@ -240,12 +249,25 @@ namespace Sandplay.Core
             _scheduleUpcomingTab = ClientButton(page, F("Upcoming", "即将开始"), 0, 0, 0, 0, () => SetScheduleFilter(0));
             _scheduleOngoingTab = ClientButton(page, F("Ongoing", "进行中"), 0, 0, 0, 0, () => SetScheduleFilter(1));
             _scheduleEndedTab = ClientButton(page, F("Ended", "已结束"), 0, 0, 0, 0, () => SetScheduleFilter(2));
-            _scheduleOngoingBadge = CreateCountBadge(_scheduleOngoingTab.transform, "OngoingCountBadge");
+            var ongoingLabel = _scheduleOngoingTab.GetComponentInChildren<TMP_Text>(true);
+            _scheduleOngoingBadge = CreateCountBadge(ongoingLabel.transform, "OngoingCountBadge");
             var ongoingBadge = (RectTransform)_scheduleOngoingBadge.transform.parent;
-            ongoingBadge.anchorMin = ongoingBadge.anchorMax = new Vector2(.82f, .68f);
-            ongoingBadge.gameObject.SetActive(false);
+            ongoingBadge.anchorMin = ongoingBadge.anchorMax = ongoingLabel.rectTransform.pivot;
+            ongoingBadge.pivot = new Vector2(0, .5f);
+            ongoingLabel.OnPreRenderText += info =>
+            {
+                if (!ongoingBadge.gameObject.activeSelf || info.characterCount == 0) return;
+                var corner = new Vector2(float.NegativeInfinity, float.NegativeInfinity);
+                for (int i = 0; i < info.characterCount; i++)
+                {
+                    var glyph = info.characterInfo[i];
+                    if (glyph.isVisible) corner = Vector2.Max(corner, glyph.topRight);
+                }
+                if (float.IsNegativeInfinity(corner.x)) return;
+                ongoingBadge.anchoredPosition = new Vector2(corner.x + 2,
+                    Mathf.Min(corner.y, ongoingLabel.rectTransform.rect.yMax - ongoingBadge.rect.height * .5f));
+            };
             _scheduleListContent = ClientScroll(page, "ScheduleList", 0, 0, 1, 1);
-            _scheduleListContent.parent.GetComponent<Image>().color = Color.clear;
             _scheduleStatus = ClientText(page, "", 14, 0, 0, 0, 0, HomeMuted);
             _schedulePrevious = ClientButton(page, "‹", 0, 0, 0, 0, () =>
             {
@@ -439,7 +461,6 @@ namespace Sandplay.Core
         {
             if (_scheduleListContent == null) return;
             var row = ClientRow(_scheduleListContent, "ScheduleMessage", 260);
-            StyleWorkspaceCard(row.GetComponent<Image>());
             var icon = ClientRect(row, "CalendarIcon", .5f, .72f, 0, 0);
             icon.sizeDelta = new Vector2(44, 44);
             AddHomeIconGraphic(icon, "calendar", Vector2.zero, Vector2.one, HomeMuted);
@@ -451,6 +472,12 @@ namespace Sandplay.Core
                     ShowScheduleClientPicker, true);
                 StyleWorkspaceAction(create, true);
             }
+        }
+
+        [Serializable] private class LiveScheduleEdit
+        {
+            public string action = "edit", starts_at;
+            public int revision, live_duration_minutes, utc_offset_minutes;
         }
 
         [Serializable] private class TestScheduleRequest
@@ -738,7 +765,7 @@ namespace Sandplay.Core
             Sandplay.UI.DialogBackdrop.Apply(overlay.GetComponent<Image>());
             var box=ClientRect(overlay,"TableTypeCard",.5f,.5f,0,0);
             PlaceWorkspaceDialog(box, 780, 570);
-            StyleWorkspaceCard(box.gameObject.AddComponent<Image>());
+            StylePopupSurface(box.gameObject.AddComponent<Image>());
             ClientText(box,F("Test tray settings", "测试沙盘设置"),24,.06f,.86f,.88f,.10f,HomeText);
             ClientText(box,F("Table type", "沙盘类型"),14,.06f,.75f,.88f,.07f,HomeMuted);
             bool circular=currentCircular;
@@ -1019,6 +1046,7 @@ namespace Sandplay.Core
 
         private string TestCloudSaveStatus(ScheduledSession item)
         {
+            if (item.auto_submitted && HasFinalTestTable(item)) return F("Auto-submitted from the last saved table.", "已自动提交最后保存的沙盘。");
             if(HasFinalTestTable(item))return item.submission_late?
                 F("Final table recovered after a delayed upload.","最终沙盘已在延迟上传后恢复。"):
                 F("Final submission available.","最终提交已上传。");
@@ -1046,7 +1074,7 @@ namespace Sandplay.Core
                         if(dialog==null||dialog!=_clientDialog||open==null||status==null)return;
                         var latest=JsonUtility.FromJson<ScheduledSession>(json);
                         if(latest==null)return;
-                        item.has_submission=latest.has_submission;item.status=latest.status;item.submission_late=latest.submission_late;
+                        item.has_submission=latest.has_submission;item.status=latest.status;item.submission_late=latest.submission_late;item.auto_submitted=latest.auto_submitted;
                         open.gameObject.SetActive(HasFinalTestTable(latest));
                         if(watch!=null)watch.gameObject.SetActive(CanWatchSchedule(latest,BackendClient.Instance.UserId));
                         status.text=TestCloudSaveStatus(latest);
@@ -1113,7 +1141,7 @@ namespace Sandplay.Core
             string board="Test_"+item.id;
             var manager=SessionManager.Instance;
             SetNewBoardHosting(false);
-            if(!string.IsNullOrEmpty(initial.snapshot)) manager.RestoreScheduledTest(board, initial.snapshot);
+            if(!string.IsNullOrEmpty(initial.snapshot)) manager.RestoreScheduledTest(board, initial.snapshot, keepNewerAttempt: true);
             bool existing=manager.LoadSessionData(board)!=null;
             EnterAuthorizedSandbox(board,!existing,initial.table_width,initial.table_height,null,null,null,null,initial.table_type=="circle");
             while(_enterSandboxRoutine!=null) yield return null;
@@ -1184,7 +1212,8 @@ namespace Sandplay.Core
                 yield return null;
             }
             Destroy(warningRect.gameObject);
-            StopCoroutine(livePreview);
+            // A quick submit during board restoration can finish the preview before its first yield.
+            if (livePreview != null) StopCoroutine(livePreview);
             watchBadge.SetActive(false);
             Destroy(watchBadge);
             if (Current()) BackendClient.Instance.Schedules("tests/"+item.id+"/live/",new TestLiveUpdate { leave = true },_=>{},_=>{});
@@ -1248,7 +1277,9 @@ namespace Sandplay.Core
         }
 
 
-        void ShowScheduleClientPicker()
+        void ShowScheduleClientPicker() => OpenScheduleClientPicker(null, "");
+
+        private void OpenScheduleClientPicker(ClientRecord selected, string previousQuery)
         {
             var card = WorkspaceDialog(F("Choose client", "选择来访者"), 620, 620, fullPage: true);
             var search = ClientInput(card, "", F("Search client names", "搜索来访者姓名"), 0, 0, 1, 0, 100);
@@ -1258,10 +1289,18 @@ namespace Sandplay.Core
             var list = ClientScroll(card, "LinkedClients", 0, 0, 1, 1);
             list.parent.GetComponent<Image>().color = Color.clear;
             var items = ClientStore.GetAll().Where(client => client != null && !client.Archived).ToArray();
-            ClientRecord selected = null;
+            search.SetTextWithoutNotify(previousQuery);
             var submit = WorkspaceAction(card, F("Confirm", "确定"), () =>
             {
-                if (selected != null) ShowScheduleProposal(selected);
+                if (selected == null) return;
+                var query = search.text;
+                ShowScheduleProposal(selected);
+                if (!PhoneFullPage || _clientDialog == null) return;
+                void Back() => OpenScheduleClientPicker(selected, query);
+                var back = _clientDialog.transform.Find("Card/Close").GetComponent<Button>();
+                back.onClick.RemoveAllListeners();
+                back.onClick.AddListener(Back);
+                _clientDialog.GetComponent<KeyboardFocusScope>().Configure(true, Back);
             }, true);
             submit.name = "ConfirmScheduleClient";
             WorkspaceLayout.Bottom(submit.transform, 0, 1, 16, 48, 16, 16);
@@ -1276,7 +1315,7 @@ namespace Sandplay.Core
                 var visible = items.Where(client => query.Length == 0 ||
                     (client.Name ?? "").IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0)
                     .OrderByDescending(Eligible).ThenBy(client => client.Name).ToArray();
-                submit.interactable = selected != null && visible.Contains(selected);
+                submit.interactable = selected != null && visible.Any(client => client.Id == selected.Id && Eligible(client));
                 if (visible.Length == 0 || !eligible)
                 {
                     var row = ClientRow(list, "NoScheduleClients", 68);
@@ -1294,7 +1333,7 @@ namespace Sandplay.Core
                     var button = WorkspaceAction(row, "", () => { selected = client; Render(); });
                     WorkspaceLayout.Body(button.transform, 0, 1, 2, 2, 4, 4);
                     button.interactable = canSelect;
-                    if (selected == client) button.GetComponent<Image>().color = WorkspaceSelection;
+                    if (selected != null && selected.Id == client.Id) button.GetComponent<Image>().color = WorkspaceSelection;
                     var avatar = (RectTransform)AddScheduleAvatar(button.transform, client.Account?.UserId ?? 0, null,
                         client.Name, 0, .5f, 38, client);
                     avatar.anchoredPosition = new Vector2(32, 0);
@@ -1308,7 +1347,7 @@ namespace Sandplay.Core
                 }
             }
             if (_clientDialog != null)
-                _clientDialog.AddComponent<KeyboardAwareLayout>().Configure(search, (size, keyboard) =>
+                card.gameObject.AddComponent<KeyboardAwareLayout>().Configure(search, (size, keyboard) =>
                 {
                     WorkspaceLayout.Body(list.parent, 0, 1, 122, keyboard + 73, 12, 12);
                     WorkspaceLayout.Bottom(submit.transform, 0, 1, keyboard + 16, 48, 16, 16);
@@ -1330,6 +1369,31 @@ namespace Sandplay.Core
             if(!allowed)return;
             ShowScheduleProposal(client.name,null,workspace.id,client.id,null,client.linked_user_id,client.avatar_url);
         }
+        private RectTransform LiveScheduleDuration(Transform parent, Func<DateTime> start, int initialMinutes,
+            Action<int> changed, out Action refresh)
+        {
+            int minutes = initialMinutes;
+            var row = ClientRect(parent, "PlannedEnd", .06f, .32f, .88f, .11f);
+            var label = ClientText(row, "", 16, .15f, 0, .70f, 1, HomeText);
+            label.alignment = TextAlignmentOptions.Center;
+            void UpdateLabel()
+            {
+                var end = ScheduleInstant(start()).AddMinutes(minutes).ToLocalTime();
+                label.text = F("Ends at ", "计划结束于 ") + end.ToString("HH:mm") + " · " + minutes + F(" min", " 分钟");
+            }
+            void Change(int delta)
+            {
+                minutes = Mathf.Clamp(minutes + delta, 5, 1440);
+                changed(minutes);
+                UpdateLabel();
+            }
+            ClientButton(row, "−", 0, 0, .14f, 1, () => Change(-5));
+            ClientButton(row, "+", .86f, 0, .14f, 1, () => Change(5));
+            refresh = UpdateLabel;
+            UpdateLabel();
+            return row;
+        }
+
         private void ShowScheduleProposal(string clientName,string clientCode,
             string organizationId,string organizationClientId,ClientRecord client,int participantId,string avatarUrl)
         {
@@ -1348,10 +1412,13 @@ namespace Sandplay.Core
             DateTime selectedStart = DefaultScheduleStart(ScheduleStartMinimum());
             var dateLabel = ClientText(box, F("Date", "会话日期"), 16, 0, 0, 1, 0, EntryInk);
             var timeLabel = ClientText(box, F("Start time", "开始时间"), 16, 0, 0, 1, 0, EntryInk);
+            int minutes = 60;
+            var duration = LiveScheduleDuration(box, () => selectedStart, minutes, value => minutes = value, out var refreshEnd);
             Button date = null, time = null;
             void SetStart(DateTime value)
             {
                 selectedStart = value;
+                refreshEnd();
                 date.GetComponentInChildren<TMP_Text>().text = value.ToString("D", Localization.Culture);
                 time.GetComponentInChildren<TMP_Text>().text = ScheduleClockLabel(value);
             }
@@ -1359,9 +1426,6 @@ namespace Sandplay.Core
                 () => ShowScheduleStartDatePicker(dialog.transform, selectedStart, SetStart));
             time = ClientButton(box, ScheduleClockLabel(selectedStart), .05f, .39f, .9f, .065f,
                 () => ShowScheduleTimePicker(dialog.transform, selectedStart, SetStart, ScheduleStartMinimum, ScheduleLeadMinutes));
-            var duration = ClientText(box, F("Start time only. Sessions have no time limit after starting.",
-                "仅预约开始时间。会话开始后无时长限制。"), 14, 0, 0, 1, 0, EntryMuted);
-            duration.enableWordWrapping = true;
             var status = ClientText(box, "", 14, 0, 0, 1, 0, EntryMuted);
             bool busy=false;string signature="",requestId="";
             var cancel = ClientButton(box,"dialog.cancel",.05f,.025f,.4f,.065f,()=>{CloseClientDialog();ShowSchedules();});
@@ -1373,11 +1437,11 @@ namespace Sandplay.Core
                 var start = ScheduleInstant(selectedStart);
                 var now=DateTimeOffset.UtcNow;
                 if(start<now.AddMinutes(ScheduleLeadMinutes)||start>now.AddDays(366)){status.text=ScheduleStartTimeError();return;}
-                string current=start.ToString("o");
+                string current=start.ToString("o") + "/" + minutes;
                 if(current!=signature){signature=current;requestId=Guid.NewGuid().ToString();}
                 var body=new ScheduleProposal{id=requestId,client_code=clientCode,
                     organization_id=organizationId,organization_client_id=organizationClientId,
-                    starts_at=start.ToString("o"),utc_offset_minutes=(int)start.Offset.TotalMinutes};
+                    starts_at=start.ToString("o"),duration_minutes=minutes,utc_offset_minutes=(int)start.Offset.TotalMinutes};
                 busy=true;date.interactable=time.interactable=false;
                 var loading=BeginUiOperation(F("Scheduling session…","正在安排会话…"),20f,()=>
                 {
@@ -1486,7 +1550,7 @@ namespace Sandplay.Core
             Sandplay.UI.DialogBackdrop.Apply(backdrop);
             var card=ClientRect(overlay,"Time",.5f,.5f,0,0);
             PlaceWorkspaceDialog(card, 480, 570);
-            StyleWorkspaceCard(card.gameObject.AddComponent<Image>());
+            StylePopupSurface(card.gameObject.AddComponent<Image>());
             void Close()
             {
                 overlay.gameObject.SetActive(false);
@@ -1628,9 +1692,11 @@ namespace Sandplay.Core
                 }
                 string participantName=viewerIsTherapist?item.client_name:item.therapist_name;
                 var clientRecords=viewerIsTherapist?LoadScheduleClientRecords():Array.Empty<ClientRecord>();
-                AddScheduledParticipantAvatar(box,item,BackendClient.Instance.UserId,clientRecords,.10f,.76f,58);
+                var portrait = AddScheduledParticipantAvatar(box,item,BackendClient.Instance.UserId,clientRecords,.10f,.76f,58);
                 var participantLabel=ClientText(box,participantName,20,.05f,.70f,.9f,.12f,HomeText);
                 participantLabel.rectTransform.offsetMin=new Vector2(76,0);
+                participantLabel.color = WorkspaceAccent;
+                BindScheduledProfile(portrait, participantLabel, item, BackendClient.Instance.UserId);
                 ClientText(box,ScheduleTime(item),16,.05f,.57f,.9f,.12f,HomeText);
                 var stateLabel=ClientText(box,ScheduledSessionState(item),18,.05f,.48f,.9f,.07f,HomeMuted);
                 bool ended = ScheduleHasEnded(item, DateTimeOffset.Now);
@@ -1730,11 +1796,14 @@ namespace Sandplay.Core
         {
             var box=WorkspaceDialog(F("Edit online session","编辑在线会话"),620,540, fullPage: true);var dialog=_clientDialog;
             DateTime selectedStart = DateTimeOffset.Parse(item.starts_at).LocalDateTime;
-            ClientText(box,F("The client will be notified of the new time. Reminders will use the updated schedule.","来访者会收到新时间通知，提醒也将按新日程发送。"),14,.06f,.65f,.88f,.16f,HomeMuted);
+            var reminder = ClientText(box,F("The client will be notified of the new time. Reminders will use the updated schedule.","来访者会收到新时间通知，提醒也将按新日程发送。"),14,.06f,.65f,.88f,.16f,HomeMuted);
+            int minutes = item.duration_minutes > 0 ? item.duration_minutes : 60;
+            var duration = LiveScheduleDuration(box, () => selectedStart, minutes, value => minutes = value, out var refreshEnd);
             Button dateButton=null,timeButton=null;
             void SetStart(DateTime value)
             {
                 selectedStart = value;
+                refreshEnd();
                 dateButton.GetComponentInChildren<TMP_Text>().text = value.ToString("d", Localization.Culture);
                 timeButton.GetComponentInChildren<TMP_Text>().text = ScheduleClockLabel(value);
             }
@@ -1742,8 +1811,8 @@ namespace Sandplay.Core
                 () => ShowScheduleStartDatePicker(dialog.transform, selectedStart, SetStart));
             timeButton = ClientButton(box, ScheduleClockLabel(selectedStart), .65f, .48f, .29f, .12f,
                 () => ShowScheduleTimePicker(dialog.transform, selectedStart, SetStart, ScheduleStartMinimum, ScheduleLeadMinutes));
-            var status=ClientText(box,"",12,.06f,.25f,.88f,.16f,HomeMuted);bool busy=false;
-            ClientButton(box,F("Save changes","保存更改"),.06f,.07f,.88f,.13f,()=>
+            var status=ClientText(box,"",12,.06f,.205f,.88f,.10f,HomeMuted);bool busy=false;
+            var save = ClientButton(box,F("Save changes","保存更改"),.06f,.07f,.88f,.13f,()=>
             {
                 if(busy)return;
                 if (TimeZoneInfo.Local.IsInvalidTime(selectedStart) || TimeZoneInfo.Local.IsAmbiguousTime(selectedStart))
@@ -1756,9 +1825,19 @@ namespace Sandplay.Core
                     return;
                 }
                 busy = true;
-                BackendClient.Instance.Schedules(item.id+"/change/",new TestScheduleRequest{action="edit",revision=item.revision,starts_at=start.ToString("o"),utc_offset_minutes=(int)start.Offset.TotalMinutes},_=>
+                BackendClient.Instance.Schedules(item.id+"/change/",new LiveScheduleEdit{revision=item.revision,starts_at=start.ToString("o"),utc_offset_minutes=(int)start.Offset.TotalMinutes,live_duration_minutes=minutes},_=>
                 {if(dialog!=null&&dialog==_clientDialog)ShowScheduleDetail(item.id);},error=>{if(status!=null){busy=false;status.text=ScheduleRequestError(error);}});
             },true);
+            if (PhoneFullPage)
+            {
+                WorkspaceLayout.Top(reminder.transform, 0, 1, 60, 54, 16, 16);
+                WorkspaceLayout.Top(dateButton.transform, 0, .62f, 120, 46, 16, 4);
+                WorkspaceLayout.Top(timeButton.transform, .62f, 1, 120, 46, 4, 16);
+                WorkspaceLayout.Top(duration, 0, 1, 175, 44, 16, 16);
+                WorkspaceLayout.Top(status.transform, 0, 1, 224, 45, 16, 16);
+                WorkspaceLayout.Bottom(save.transform, 0, 1, 16, 48, 16, 16);
+                StyleWorkspaceAction(save, true);
+            }
         }
 
         void ConfirmScheduleCancellation(string id)

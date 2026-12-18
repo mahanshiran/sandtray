@@ -15,7 +15,10 @@ using System.IO;
 public static class iOSPostBuild
 {
 #if UNITY_IOS
-    [PostProcessBuild(100)]
+    private const string WeChatAppId = "wx823c1b6d8841944f";
+    private const string WeChatLinkHost = "sandtray-api.mahanshiran.com";
+
+    [PostProcessBuild(120)]
     public static void OnPostProcessBuild(BuildTarget target, string buildPath)
     {
         if (target != BuildTarget.iOS) return;
@@ -32,7 +35,33 @@ public static class iOSPostBuild
         project.AddFrameworkToProject(frameworkTargetGuid, "Security.framework", false);
 
         project.WriteToFile(pbxProjectPath);
-        Debug.Log("[iOSPostBuild] In-App Purchase capability and Security.framework added to Xcode project.");
+
+        string entitlements = project.GetBuildPropertyForAnyConfig(mainTargetGuid, "CODE_SIGN_ENTITLEMENTS");
+        if (string.IsNullOrEmpty(entitlements)) entitlements = "Sandtray.entitlements";
+        var capabilities = new ProjectCapabilityManager(pbxProjectPath, entitlements, null, mainTargetGuid);
+        capabilities.AddAssociatedDomains(new[] { "applinks:" + WeChatLinkHost });
+        capabilities.WriteToFile();
+
+        string plistPath = Path.Combine(buildPath, "Info.plist");
+        var plist = new PlistDocument();
+        plist.ReadFromFile(plistPath);
+        plist.root.SetString("SandtrayWeChatAppId", WeChatAppId);
+        plist.root.SetString("SandtrayWeChatUniversalLink", "https://" + WeChatLinkHost + "/wechat/ios/");
+        var types = plist.root.values.TryGetValue("CFBundleURLTypes", out var urlTypes)
+            ? urlTypes.AsArray() : plist.root.CreateArray("CFBundleURLTypes");
+        bool hasScheme = types.values.Exists(value => value.AsDict().values.TryGetValue("CFBundleURLSchemes", out var schemes)
+            && schemes.AsArray().values.Exists(scheme => scheme.AsString() == WeChatAppId));
+        if (!hasScheme)
+        {
+            var type = types.AddDict();
+            type.SetString("CFBundleURLName", "WeChat sign-in");
+            type.CreateArray("CFBundleURLSchemes").AddString(WeChatAppId);
+        }
+        var queries = plist.root.values.TryGetValue("LSApplicationQueriesSchemes", out var querySchemes)
+            ? querySchemes.AsArray() : plist.root.CreateArray("LSApplicationQueriesSchemes");
+        foreach (string scheme in new[] { "weixin", "weixinULAPI", "weixinURLParamsAPI" })
+            if (!queries.values.Exists(value => value.AsString() == scheme)) queries.AddString(scheme);
+        plist.WriteToFile(plistPath);
     }
 #endif
 }

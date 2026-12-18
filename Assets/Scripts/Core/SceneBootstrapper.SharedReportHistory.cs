@@ -17,7 +17,7 @@ namespace Sandplay.Core
             var account = BackendClient.Instance;
             int user = account.UserId; string token = account.AccessToken;
             var overlay = ClientRect(parent, "SharedHistory", 0, 0, 1, 1);
-            overlay.gameObject.AddComponent<Image>().color = HomeCard;
+            StylePopupSurface(overlay.gameObject.AddComponent<Image>());
             bool Current() => overlay != null && account == BackendClient.Instance && account.IsLoggedIn && account.UserId == user && account.AccessToken == token;
             ClientText(overlay, Localization.Get("sharing.history"), 22, .04f, .88f, .92f, .09f, HomeText);
             var status = ClientText(overlay, Localization.Get("sharing.history_notice"), 13, .04f, .75f, .92f, .12f, HomeMuted);
@@ -50,7 +50,7 @@ namespace Sandplay.Core
                                 if (!Current()) return;
                                 busy = false;
                                 var panel = ClientRect(overlay, "Shared revision text", 0, 0, 1, 1);
-                                panel.gameObject.AddComponent<Image>().color = HomeCard;
+                                StylePopupSurface(panel.gameObject.AddComponent<Image>());
                                 ClientText(panel, "#" + detail.revision + " · " + detail.actor_name, 20, .04f, .87f, .92f, .10f, HomeText).richText = false;
                                 var text = ClientInput(panel, detail.text ?? "", "", .04f, .15f, .92f, .70f, 0);
                                 StyleReportInput(text); text.readOnly = true; text.lineType = TMP_InputField.LineType.MultiLineNewline;

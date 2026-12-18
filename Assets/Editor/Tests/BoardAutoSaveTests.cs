@@ -52,6 +52,23 @@ namespace Sandplay.Tests
             manager.BeginAutoSave();
         }
 
+        [Test] public void SceneCanCloseAfterNetworkManagerIsDestroyed()
+        {
+            var previousNetwork = NetworkBootstrapper.Instance;
+            var singleton = typeof(NetworkBootstrapper).GetProperty("Instance");
+            var scene = root.AddComponent<SceneBootstrapper>();
+            try
+            {
+                singleton.SetValue(null, null);
+                var close = typeof(SceneBootstrapper).GetMethod("OnDestroy", Private);
+                Assert.DoesNotThrow(() => close.Invoke(scene, null));
+            }
+            finally
+            {
+                singleton.SetValue(null, previousNetwork);
+            }
+        }
+
         [Test] public void CreationFailureShowsReasonInsteadOfClaimingSavedBoardIsDamaged()
         {
             var method = typeof(SceneBootstrapper).GetMethod("BoardOpenFailureMessage", BindingFlags.Static | BindingFlags.NonPublic);
@@ -128,6 +145,24 @@ namespace Sandplay.Tests
                 userType.SetValue(author, originalType);
                 UnityEngine.Object.DestroyImmediate(canvas);
             }
+        }
+
+        [TestCase(-1, 8f)]
+        [TestCase(1, 12f)]
+        public void RejoiningScheduledAttemptKeepsNewestSavedTable(int cloudMinutes, float expectedWidth)
+        {
+            const string name = "Test_651cc793-a825-4278-80b6-05cca4647ecd";
+            var now = DateTimeOffset.UtcNow;
+            var copy = manager.LoadSessionData("Test board");
+            copy.SessionName = name;
+            copy.CreatorUserId = author.UserId;
+            copy.SandboxWidth = 8;
+            copy.ModifiedAt = now.ToString("o");
+            manager.RestoreScheduledTest(name, JsonUtility.ToJson(copy));
+            copy.SandboxWidth = 12;
+            copy.ModifiedAt = now.AddMinutes(cloudMinutes).ToString("o");
+            manager.RestoreScheduledTest(name, JsonUtility.ToJson(copy), keepNewerAttempt: true);
+            Assert.AreEqual(expectedWidth, manager.LoadSessionData(name).SandboxWidth);
         }
 
         [Test] public void ScheduledReviewGetsItsOwnStableIdentityAndKeepsItWhenRefreshed()
@@ -222,7 +257,7 @@ namespace Sandplay.Tests
         [Test] public void CapacityValidationErrorIsNotReducedToHttp400()
         {
             var method = typeof(BackendClient).GetMethod("ExtractError", BindingFlags.Static | BindingFlags.NonPublic);
-            Assert.AreEqual("lease_id: Must be a valid UUID.", method.Invoke(null,
+            Assert.AreEqual("Lease id: Must be a valid UUID.", method.Invoke(null,
                 new object[] { "{\"lease_id\":[\"Must be a valid UUID.\"]}", 400L }));
             Assert.AreEqual("HTTP 502", method.Invoke(null, new object[] { "<html>Bad gateway</html>", 502L }));
         }
@@ -560,10 +595,18 @@ namespace Sandplay.Tests
                     Assert.AreNotEqual("templates.manage",button.name);
                 }
                 Assert.IsEmpty(card.GetComponentsInChildren<TMPro.TMP_Dropdown>());
-                var inputs=uiRoot.GetComponentsInChildren<TMPro.TMP_InputField>();Assert.AreEqual(4,inputs.Length);
-                inputs[0].text="Observed placement of three objects.";
+                var editor=card.GetComponentInChildren<Sandplay.UI.RichReportEditor>();
+                Assert.IsNotNull(editor);
+                var web=new GameObject("Test report web view");
+                web.transform.SetParent(editor.transform,false);
+                typeof(Sandplay.UI.RichReportEditor).GetField("web",Private).SetValue(editor,
+                    web.AddComponent<Gree.UnityWebView.WebViewObject>());
+                var receive=typeof(Sandplay.UI.RichReportEditor).GetMethod("Receive",Private);
+                receive.Invoke(editor,new object[]{"{\"type\":\"ready\"}"});
                 var save=Array.Find(uiRoot.GetComponentsInChildren<UnityEngine.UI.Button>(),b=>b.GetComponentInChildren<TMPro.TMP_Text>()?.text==Localization.Get("manual.save"));
                 save.onClick.Invoke();
+                receive.Invoke(editor,new object[]{"{\"type\":\"snapshot\",\"request\":\"save\",\"hasContent\":true,"+
+                    "\"html\":\"<p>Observed placement of three objects.</p>\",\"text\":\"Observed placement of three objects.\"}"});
                 var reports=manager.LoadSessionData("Test board").Reports;Assert.AreEqual(2,reports.Count);
                 Assert.AreEqual("manual",reports[1].Source);Assert.AreEqual(901,reports[1].AuthorUserId);
                 Assert.AreEqual("Observed placement of three objects.",reports[1].Sections.Observations);
@@ -1260,6 +1303,47 @@ namespace Sandplay.Tests
             manager.BeginAutoSave();
             Assert.IsTrue(manager.TrySaveCurrentBoard());
             CollectionAssert.AreEqual(heights, manager.LoadSessionData("Test board").DecodeHeightmap());
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void HostedMoveIsOnDiskBeforeTheNextAutosave(bool sentByGuest)
+        {
+            var previous = NetworkBootstrapper.Instance;
+            var network = root.AddComponent<NetworkBootstrapper>();
+            typeof(NetworkBootstrapper).GetProperty("Instance").SetValue(null, network);
+            try
+            {
+                var prefab = new GameObject("Template");
+                prefab.transform.SetParent(root.transform);
+                prefab.SetActive(false);
+                var placed = root.GetComponent<ObjectPlacer>().PlaceNetworkObject(
+                    new NetworkCatalogItem { id = "miniature", LoadedPrefab = prefab },
+                    Vector3.zero, Quaternion.identity, 1, true);
+                placed.transform.SetParent(root.transform);
+                network.RegisterNetworkObject(1, placed);
+                typeof(NetworkBootstrapper).GetField("_isOnline", Private).SetValue(network, true);
+                typeof(NetworkBootstrapper).GetField("_isHost", Private).SetValue(network, true);
+                var after = new Vector3(1, 0, 2);
+                if (sentByGuest)
+                {
+                    var move = NetSerializer.WriteMoveObject(1, after, Quaternion.identity, 1);
+                    typeof(NetworkBootstrapper).GetMethod("ApplyAndRebroadcastMove", Private)
+                        .Invoke(network, new object[] { move });
+                }
+                else
+                {
+                    placed.transform.position = after;
+                    network.SendMoveObject(1, after, Quaternion.identity, 1);
+                }
+                Assert.AreEqual(after, manager.LoadSessionData("Test board").PlacedObjects[0].Position);
+            }
+            finally
+            {
+                typeof(NetworkBootstrapper).GetField("_isOnline", Private).SetValue(network, false);
+                UnityEngine.Object.DestroyImmediate(network);
+                typeof(NetworkBootstrapper).GetProperty("Instance").SetValue(null, previous);
+            }
         }
 
         [Test]

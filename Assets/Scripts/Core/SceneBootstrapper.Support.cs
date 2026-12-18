@@ -74,23 +74,23 @@ namespace Sandplay.Core
             code.contentType = TMPro.TMP_InputField.ContentType.IntegerNumber;
             var status = ClientText(box, "", 13, .06f, .16f, .88f, .10f, HomeMuted);
             bool busy = false;
-            float resendAt = 0;
+            Sandplay.UI.CodeResendButton timer = null;
             BackendClient.EmailAuthData Data() => new BackendClient.EmailAuthData {
                 email = backend.UserEmail, code = code.text.Trim()
             };
 
-            ClientButton(box, F("Send verification code", "发送验证码"), .06f, .06f, .40f, .075f, () =>
+            var send = ClientButton(box, F("Send verification code", "发送验证码"), .06f, .06f, .40f, .075f, () =>
             {
                 if (busy) return;
-                if (Time.unscaledTime < resendAt) { status.text = F("Wait before requesting another code.", "请稍候再请求验证码。"); return; }
                 busy = true;
-                backend.EmailAuth("account-deletion/request", Data(), true, message =>
+                backend.EmailAuth("account-deletion/request", new BackendClient.EmailAuthData { email = backend.UserEmail }, true, message =>
                 {
                     if (!Current()) return;
-                    busy = false; resendAt = Time.unscaledTime + 60;
+                    busy = false; code.text = ""; timer.Sent();
                     status.text = F("Check your email for the verification code.", "请检查邮箱中的验证码。");
                 }, error => { if (Current()) { busy = false; status.text = error; } });
             });
+            timer = Sandplay.UI.CodeResendButton.Attach(send, $"{AccountRegion.Current}/{user}/delete", () => !busy);
             ClientButton(box, "dialog.cancel", .49f, .06f, .22f, .075f, CloseClientDialog);
             ClientButton(box, F("Delete permanently", "永久删除"), .74f, .06f, .20f, .075f, () =>
             {

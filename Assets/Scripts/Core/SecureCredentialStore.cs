@@ -152,6 +152,18 @@ namespace Sandplay.Core
         {
             private const int Success = 0;
             private const int ItemNotFound = -25300;
+            private static string MacService
+            {
+                get
+                {
+#if UNITY_EDITOR_OSX
+                    return Service + ".editor";
+#else
+                    return Application.identifier == "com.mahanshiran.sandtray.manualtest"
+                        ? Application.identifier + ".auth" : Service;
+#endif
+                }
+            }
 
             [DllImport("/System/Library/Frameworks/Security.framework/Security")]
             private static extern int SecKeychainFindGenericPassword(
@@ -181,7 +193,7 @@ namespace Sandplay.Core
             public static bool TryRead(string key, out string value)
             {
                 value = "";
-                byte[] service = Encoding.UTF8.GetBytes(Service);
+                byte[] service = Encoding.UTF8.GetBytes(MacService);
                 byte[] account = Encoding.UTF8.GetBytes(key);
                 int status = SecKeychainFindGenericPassword(IntPtr.Zero, (uint)service.Length, service,
                     (uint)account.Length, account, out uint length, out IntPtr data, out IntPtr item);
@@ -204,7 +216,7 @@ namespace Sandplay.Core
 
             public static bool TryWrite(string key, string value)
             {
-                byte[] service = Encoding.UTF8.GetBytes(Service);
+                byte[] service = Encoding.UTF8.GetBytes(MacService);
                 byte[] account = Encoding.UTF8.GetBytes(key);
                 byte[] secret = Encoding.UTF8.GetBytes(value);
                 int find = SecKeychainFindGenericPassword(IntPtr.Zero, (uint)service.Length, service,
@@ -229,7 +241,7 @@ namespace Sandplay.Core
 
             public static bool TryDelete(string key)
             {
-                byte[] service = Encoding.UTF8.GetBytes(Service);
+                byte[] service = Encoding.UTF8.GetBytes(MacService);
                 byte[] account = Encoding.UTF8.GetBytes(key);
                 int status = SecKeychainFindGenericPassword(IntPtr.Zero, (uint)service.Length, service,
                     (uint)account.Length, account, out _, out IntPtr data, out IntPtr item);

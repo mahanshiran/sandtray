@@ -1,0 +1,42 @@
+#import <os/log.h>
+#import <Foundation/Foundation.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <cstring>
+
+static NSURL *PhysicalQADirectory()
+{
+    NSURL *docs = [[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *directory = [docs URLByAppendingPathComponent:@"PhysicalQA" isDirectory:YES];
+    [[NSFileManager defaultManager] createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:nil];
+    return directory;
+}
+
+extern "C" void PhysicalQALog(const char *message)
+{
+    static os_log_t log = os_log_create("com.mahanshiran.sandtray.physicaltest", "Unity");
+    os_log_with_type(log, OS_LOG_TYPE_DEFAULT, "%{public}s", message);
+    // The live USB log connection can drop while iOS suspends the app.
+    // Retain the two lifecycle edges on the phone as an independent clock.
+    @autoreleasepool {
+        static int playerFD = []() -> int {
+            NSURL *directory = PhysicalQADirectory();
+            NSURL *active = [directory URLByAppendingPathComponent:@"player-current.log"];
+            NSURL *previous = [directory URLByAppendingPathComponent:@"player-previous.log"];
+            rename(active.fileSystemRepresentation, previous.fileSystemRepresentation);
+            return open(active.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0600);
+        }();
+        if (playerFD >= 0) {
+            @synchronized ([NSProcessInfo processInfo]) {
+                dprintf(playerFD, "%.6f\t%d\t%s\n", [NSDate date].timeIntervalSince1970, getpid(), message);
+            }
+        }
+        if (strcmp(message, "[PhysicalQA] paused=True") && strcmp(message, "[PhysicalQA] paused=False")) return;
+        NSURL *file = [PhysicalQADirectory() URLByAppendingPathComponent:@"lifecycle.tsv"];
+        int fd = open(file.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND, 0600);
+        if (fd < 0) return;
+        dprintf(fd, "%.6f\t%d\t%s\n", [NSDate date].timeIntervalSince1970, getpid(),
+                strcmp(message, "[PhysicalQA] paused=True") == 0 ? "pause" : "resume");
+        close(fd);
+    }
+}

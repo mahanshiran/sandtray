@@ -67,7 +67,6 @@ namespace Sandplay.Core
                 () => SetClientArchiveFilter(true), _includeArchivedClients);
             _clientList = ClientScroll(chrome, "ClientList", 0, 0, 1, 1);
             _clientList.GetComponent<VerticalLayoutGroup>().padding = new RectOffset(3, 10, 4, 8);
-            _clientList.parent.GetComponent<Image>().color = Color.clear;
             _clientDetail = ClientRect(page, "ClientDetail", 0, 0, 1, 1);
             StyleWorkspaceCard(_clientDetail.gameObject.AddComponent<Image>());
             var sync = BuildPersonalClientSyncControls(chrome, out var syncStatus, out var pullToSync);
@@ -275,9 +274,9 @@ namespace Sandplay.Core
         {
             string id = client?.Id ?? "";
             var tables = allTables.Where(t => (t.ClientId ?? "") == id).ToList();
-            var row = ClientRow(_clientList, "Client", 76 * WorkspaceTouchScale);
+            var row = ClientRow(_clientList, "Client", 76 * WorkspaceTouchScale(_clientList));
             bool selected = _selectedClientId == id;
-            StyleWorkspaceCard(row.GetComponent<Image>(), selected ? WorkspaceSelection : WorkspaceCard);
+            row.GetComponent<Image>().color = selected ? WorkspaceSelection : HomeCard;
             var button = row.gameObject.AddComponent<Button>();
             button.onClick.AddListener(() =>
             {
@@ -406,7 +405,6 @@ namespace Sandplay.Core
         private void AddClientTableRow(Transform content, SessionListEntry table)
         {
             var row = ClientRow(content, "Table", 82);
-            StyleWorkspaceCard(row.GetComponent<Image>());
             var preview = ClientRect(row, "Preview", .015f, .12f, .16f, .76f).gameObject.AddComponent<Image>();
             preview.sprite = ScreenshotManager.LoadThumbnail(table.SessionName);
             preview.preserveAspect = true;
@@ -676,8 +674,11 @@ namespace Sandplay.Core
             float formTop = headerTop + headerHeight + 8;
             var heading = box.GetComponentInChildren<TMP_Text>();
             heading.enableWordWrapping = false;
-            WorkspaceLayout.Top(heading.transform, .05f, 1, headerTop, headerHeight, insetRight: 64);
-            WorkspaceLayout.Top(box.Find("Close"), 1, 1, headerTop, headerHeight, -56, 12);
+            if (!PhoneFullPage)
+            {
+                WorkspaceLayout.Top(heading.transform, .05f, 1, headerTop, headerHeight, insetRight: 64);
+                WorkspaceLayout.Top(box.Find("Close"), 1, 1, headerTop, headerHeight, -56, 12);
+            }
 
             var content = ClientScroll(box, "ProfileForm", .05f, .14f, .90f, .86f);
             ((RectTransform)content.parent).offsetMax = new Vector2(0, -formTop);
@@ -1082,8 +1083,8 @@ namespace Sandplay.Core
             StyleWorkspaceAction(save, true);
             if (narrow)
             {
-                float touch = 48 * WorkspaceTouchScale;
-                _clientDialog.AddComponent<KeyboardAwareLayout>().Configure(null, (size, keyboard) =>
+                float touch = 48 * WorkspaceTouchScale(box);
+                box.gameObject.AddComponent<KeyboardAwareLayout>().Configure(null, (size, keyboard) =>
                 {
                     WorkspaceLayout.Body(content.parent, 0, 1, formTop, keyboard + touch + 36, 14, 14);
                     WorkspaceLayout.Bottom(cancel.transform, 0, .5f, 14 + keyboard, touch, 16, 5);
@@ -1190,19 +1191,32 @@ namespace Sandplay.Core
             CloseClientDialog();
             Canvas.ForceUpdateCanvases();
             _clientDialog = ClientRect(_safeArea.transform, "ClientDialog", 0, 0, 1, 1).gameObject;
-            _clientDialog.AddComponent<Sandplay.UI.KeyboardFocusScope>().Configure(true, CloseClientDialog);
-            _clientDialog.AddComponent<Image>().color = new Color(0, 0, 0, HomeIsLight ? .42f : .72f);
-            Sandplay.UI.DialogBackdrop.Apply(_clientDialog.GetComponent<Image>());
-            var card = ClientRect(_clientDialog.transform, "Card", .5f, .5f, 0, 0);
+            return WorkspaceDialogFrame(_clientDialog, title, width, height, fullPage, centerOnPhone, CloseClientDialog);
+        }
+
+        private Transform WorkspaceDialogFrame(GameObject overlay, string title, float width, float height,
+            bool fullPage, bool centerOnPhone, Action closeDialog)
+        {
+            bool phonePage = fullPage && !centerOnPhone && PhoneFullPage;
+            var focus = overlay.AddComponent<KeyboardFocusScope>();
+            focus.OpenedWithPointer = phonePage && Application.isMobilePlatform;
+            focus.Configure(true, closeDialog);
+            var background = overlay.AddComponent<Image>();
+            background.color = phonePage ? EntryBackground : new Color(0, 0, 0, HomeIsLight ? .42f : .72f);
+            if (!phonePage) Sandplay.UI.DialogBackdrop.Apply(background);
+            var card = ClientRect(overlay.transform, "Card", .5f, .5f, 0, 0);
             PlaceWorkspaceDialog(card, width, height, fullPage, centerOnPhone);
-            StyleWorkspaceCard(card.gameObject.AddComponent<Image>());
+            var surface = card.gameObject.AddComponent<Image>();
+            if (phonePage) surface.color = EntryBackground;
+            else StylePopupSurface(surface);
             var heading = ClientText(card, title, 25, .05f, .865f, .78f, .105f, EntryInk);
             heading.fontStyle = FontStyles.Bold;
             var close = CreateMenuButton(card, "Close", "×", Vector2.zero, Vector2.one, WorkspaceCard);
             WorkspaceLayout.Top(close.transform, 1, 1, 17, 44, -56, 12);
             close.GetComponentInChildren<TextMeshProUGUI>().color = EntryInk;
-            close.onClick.AddListener(CloseClientDialog);
-            if (CompactWorkspace)
+            close.onClick.AddListener(() => closeDialog());
+            if (phonePage) LayoutPhoneBack(close, heading);
+            else if (CompactWorkspace)
             {
                 heading.fontSizeMin = 16;
                 heading.fontSizeMax = 21;
@@ -1279,7 +1293,6 @@ namespace Sandplay.Core
                 primary ? HomePrimary : HomeChromeButton);
             ApplyHomeRoundedCorners(button.GetComponent<Image>(), 10f);
             var text = button.GetComponentInChildren<TextMeshProUGUI>();
-            text.color = primary ? Color.white : HomeText;
             text.fontSize = 13;
             text.enableAutoSizing = true;
             text.fontSizeMin = 10;
@@ -1312,42 +1325,15 @@ namespace Sandplay.Core
         private Button ClientAccountActionButton(Transform parent, string key, float x, float y, float w, float h, Action action)
         {
             var button = ClientButton(parent, key, x, y, w, h, action);
-            var image = button.GetComponent<Image>();
-            image.color = HomeIsLight ? new Color(.025f, .42f, .39f) : new Color(.035f, .43f, .41f);
-            var border = button.GetComponent<Outline>() ?? button.gameObject.AddComponent<Outline>();
-            border.effectColor = HomeIsLight ? new Color(.015f, .30f, .28f) : new Color(.14f, .67f, .62f);
-            border.effectDistance = new Vector2(1, -1);
-            var shadow = button.gameObject.AddComponent<Shadow>();
-            shadow.effectColor = new Color(0, 0, 0, .30f);
-            shadow.effectDistance = new Vector2(0, -3);
+            SandtrayActionButton.Style(button, HomeIsLight, true);
             var label = button.GetComponentInChildren<TextMeshProUGUI>();
-            label.color = Color.white;
-            label.fontStyle = FontStyles.Bold;
             label.fontSize = label.fontSizeMax = 14;
-            button.transition = Selectable.Transition.ColorTint;
-            button.targetGraphic = image;
-            var colors = button.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(1.2f, 1.2f, 1.2f);
-            colors.selectedColor = new Color(1.12f, 1.12f, 1.12f);
-            colors.pressedColor = new Color(.72f, .72f, .72f);
-            colors.disabledColor = new Color(.5f, .5f, .5f, .55f);
-            colors.fadeDuration = .10f;
-            button.colors = colors;
             return button;
         }
 
         private Button ClientEditorSecondaryButton(Transform parent, string key, float x, float y, float w, float h, Action action)
         {
-            var button = ClientButton(parent, key, x, y, w, h, action);
-            var image = button.GetComponent<Image>();
-            image.color = HomeIsLight ? new Color(.90f,.96f,.95f,1f) : HomeChromeButton;
-            var outline = button.GetComponent<Outline>() ?? button.gameObject.AddComponent<Outline>();
-            outline.effectColor = HomeIsLight ? new Color(.03f,.48f,.46f,.32f) : DarkActionStyle.Border;
-            outline.effectDistance = new Vector2(1f,-1f);
-            var text = button.GetComponentInChildren<TextMeshProUGUI>();
-            if (text != null) text.color = HomeIsLight ? HomePrimary : HomeText;
-            return button;
+            return ClientButton(parent, key, x, y, w, h, action);
         }
 
         private TMP_InputField ClientInput(Transform parent, string value, string placeholder,
@@ -1376,13 +1362,13 @@ namespace Sandplay.Core
         private Transform ClientScroll(Transform parent, string name, float x,float y,float w,float h)
         {
             var viewport = ClientRect(parent,name,x,y,w,h);
-            viewport.gameObject.AddComponent<Image>().color = HomeIsLight ? new Color(.965f,.972f,.97f,.95f) : new Color(.04f,.08f,.10f,.82f);
+            viewport.gameObject.AddComponent<Image>().color = HomeCard;
             ApplyHomeRoundedCorners(viewport.GetComponent<Image>(), 12f);
             viewport.gameObject.AddComponent<RectMask2D>();
             var content = ClientRect(viewport,"Content",0,1,1,0);
             content.pivot = new Vector2(.5f,1);
             var layout = content.gameObject.AddComponent<VerticalLayoutGroup>();
-            layout.spacing = 8;
+            layout.spacing = 0;
             layout.padding = new RectOffset(8,16,8,8);
             layout.childControlHeight = true;
             layout.childControlWidth = true;
@@ -1414,8 +1400,8 @@ namespace Sandplay.Core
         {
             var row = ClientRect(parent,name,0,0,1,0);
             row.gameObject.AddComponent<Image>().color = HomeCard;
-            ApplyHomeRoundedCorners(row.GetComponent<Image>(), 12f);
             row.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
+            AddListDivider(row);
             return row;
         }
 

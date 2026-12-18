@@ -217,15 +217,17 @@ namespace Sandplay.Core
             divider.gameObject.AddComponent<Image>().color = HomeCardBorder;
             _settingsRowsContent = ClientScroll(rect, "SettingsList", .035f,.035f,.93f,.79f);
             var listViewport = _settingsRowsContent.parent.GetComponent<Image>();
-            if (listViewport != null) listViewport.color = HomeIsLight
-                ? new Color(.955f,.968f,.965f,1f) : new Color(.035f,.075f,.09f,1f);
+            if (listViewport != null) listViewport.color = HomeCard;
             var listLayout = _settingsRowsContent.GetComponent<VerticalLayoutGroup>();
             if (listLayout != null)
             {
-                listLayout.spacing = 10;
                 listLayout.padding = new RectOffset(10, 18, 10, 10);
             }
             _colorRows.Clear();
+            var environment = SettingsRow(_settingsRowsContent, "settings.environment");
+            _environmentDropdown = SettingsDropdown(environment, "EnvironmentDropdown", EnvironmentNames(),
+                (int)_config.Environment, value => ChooseBoardEnvironment((BoardEnvironment)value));
+            RefreshEnvironmentSelector();
             // Sand Color
             CreateColorRow("Sand Color", Localization.Get("settings.sand_color"), (c) => { SetMaterialDisplayColor(_sandMaterial, c, "_Color0", "_Color", "_BaseColor"); NetworkBootstrapper.Instance?.SendColorSync("Sand Color", c); },
                 new Color[] {

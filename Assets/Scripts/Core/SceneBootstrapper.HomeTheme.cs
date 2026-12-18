@@ -59,7 +59,7 @@ namespace Sandplay.Core
             if (surface != null)
             {
                 surface.color = Color.clear;
-                if (surface.TryGetComponent<Outline>(out var outline) && outline.effectColor == DarkActionStyle.Border)
+                if (surface.TryGetComponent<Outline>(out var outline))
                     outline.enabled = false;
             }
             button.transition = Selectable.Transition.None;
@@ -70,7 +70,7 @@ namespace Sandplay.Core
                 label.fontStyle = selected ? FontStyles.Bold : FontStyles.Normal;
                 label.enableAutoSizing = true;
                 label.fontSizeMin = 10;
-                label.fontSizeMax = 16 * WorkspaceTouchScale;
+                label.fontSizeMax = 16 * WorkspaceTouchScale(button.transform);
                 label.enableWordWrapping = false;
                 label.overflowMode = TextOverflowModes.Ellipsis;
                 label.margin = new Vector4(vertical ? 10 : 4, 0, 4, 0);

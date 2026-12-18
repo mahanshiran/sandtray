@@ -1,0 +1,7 @@
+<linker>
+  <!-- CreatePrimitive builds these colliders natively for the ceiling cylinders and the client pointer. -->
+  <assembly fullname="UnityEngine.PhysicsModule">
+    <type fullname="UnityEngine.CapsuleCollider" preserve="all" />
+    <type fullname="UnityEngine.SphereCollider" preserve="all" />
+  </assembly>
+</linker>

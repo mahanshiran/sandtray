@@ -5,6 +5,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using Sandplay.Data;
+using Sandplay.Objects;
 using Sandplay.UI;
 
 namespace Sandplay.Core
@@ -59,6 +60,7 @@ namespace Sandplay.Core
             bool pending = item.status == "pending" && label == ScheduleState("pending");
             bool active = item.status == "accepted" || item.status == "in_progress";
             if (pending) status.text = F("Pending", "待确认");
+            LayoutAgendaStatus(status, ((RectTransform)pill.transform.parent).rect.width);
             pill.color = pending
                 ? (HomeIsLight ? new Color32(248, 229, 197, 255) : new Color32(83, 66, 38, 255))
                 : active ? WorkspaceSelection : HomeChromeButton;
@@ -190,6 +192,8 @@ namespace Sandplay.Core
             var name = ClientText(identity,therapist,14,.24f,.47f,.76f,.43f,Color.white);
             name.enableWordWrapping = false;
             name.overflowMode = TextOverflowModes.Ellipsis;
+            if (BackendClient.Instance.UserId == item.client_id)
+                BindScheduledProfile(avatar, name, item, item.client_id);
             ClientText(identity,F("Joined to watch","已加入观看"),11,.24f,.11f,.76f,.36f,new Color(.72f,.78f,.81f));
             MeetingDock.AddSeparator(row);
             CreateTestWatchMic(row, item.id);
@@ -231,7 +235,12 @@ namespace Sandplay.Core
                                 data.ClientId = data.OrganizationClientId = data.OrganizationId = null;
                                 data.CreatorUserId = 0;
                                 var frame = JsonUtility.ToJson(data);
-                                if (frame != previous || now - lastFrame >= 7)
+                                bool changed = frame != previous;
+                                // A client reopening this test must be able to restore every edit the therapist saw.
+                                bool publish = changed
+                                    ? manager.CurrentBoardName == board && manager.TrySaveCurrentBoard()
+                                    : now - lastFrame >= 7;
+                                if (publish)
                                 {
                                     uploadingFrame = true;
                                     BackendClient.Instance.Schedules(path, new TestLiveUpdate { snapshot = frame }, _ =>
@@ -278,6 +287,7 @@ namespace Sandplay.Core
             GameObject watchChrome = null;
             GameObject microphone = null;
             SessionData previous = null;
+            bool previewContinuous = false;
             string revision = null;
             bool Current() => user == backend.UserId && epoch == LocalAccountStorage.Epoch &&
                 (watchChrome != null ? watchChrome == _testReviewChrome : dialog != null && dialog == _clientDialog);
@@ -293,6 +303,7 @@ namespace Sandplay.Core
                 if (!Current()) yield break;
                 if (state != null && !state.live)
                 {
+                    previewContinuous = false;
                     if (state.ended || watchChrome == null)
                     {
                         if (microphone != null) microphone.SetActive(false);
@@ -303,6 +314,7 @@ namespace Sandplay.Core
                 }
                 else if (state == null)
                 {
+                    previewContinuous = false;
                     status.text = F("Reconnecting preview…","正在重新连接预览…");
                 }
                 else if (!string.IsNullOrEmpty(state.snapshot))
@@ -343,7 +355,13 @@ namespace Sandplay.Core
                         if (!manager.IsRestoringNetworkObjects)
                         {
                             manager.ApplyLiveTestFrame(data, previous);
+                            if (previewContinuous && previous != null)
+                            {
+                                var added = LatestPreviewPlacement(previous, data);
+                                if (added != null) ShowPlacementHighlight(added.Position, watchChrome);
+                            }
                             previous = data;
+                            previewContinuous = true;
                             revision = state.revision;
                         }
                         status.text = F("Watching live","正在实时观看");
@@ -362,6 +380,14 @@ namespace Sandplay.Core
                 }
                 yield return new WaitForSecondsRealtime(1.5f);
             }
+        }
+
+        internal static PlacedObjectData LatestPreviewPlacement(SessionData previous, SessionData current)
+        {
+            if (previous == null || current.PlacedObjects.Count == 0) return null;
+            var known = new HashSet<string>();
+            foreach (var piece in previous.PlacedObjects) known.Add(piece.InstanceId);
+            return current.PlacedObjects.FindLast(piece => !string.IsNullOrEmpty(piece.InstanceId) && !known.Contains(piece.InstanceId));
         }
 
         private void StopScheduledTestWatch()

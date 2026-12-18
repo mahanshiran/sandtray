@@ -60,17 +60,17 @@ namespace Sandplay.Core
         {
             if (person == null) return;
             if (person.id == BackendClient.Instance.UserId) { OpenOwnAvatarProfile(); return; }
-            var box = ClientDialog(F("Profile", "个人资料"), 420, 340);
-            var dialog = _clientDialog;
+            var box = OpenProfileDialog();
             var status = ClientText(box, F("Loading profile…", "正在加载资料…"), 18, .06f, .35f, .88f, .20f, HomeText);
             FriendsClient.Instance.Request<SessionProfile>("profile/" + person.code + "/", null, profile =>
             {
-                if (this == null || dialog == null || _clientDialog != dialog) return;
+                if (box == null || !box.gameObject.activeInHierarchy) return;
                 if (profile.user_id == 0) profile.user_id = person.id;
-                ShowUserProfile(profile);
+                status.gameObject.SetActive(false);
+                DrawUserProfile(box, profile, SessionClientPhoto(profile));
             }, error =>
             {
-                if (this != null && dialog != null && _clientDialog == dialog)
+                if (box != null && box.gameObject.activeInHierarchy)
                     status.text = F("Unable to load profile. Close and try again.", "无法加载资料，请关闭后重试。");
             });
         }
@@ -88,7 +88,6 @@ namespace Sandplay.Core
         {
             var row=ClientRow(list,"Friend "+person.code,64);
             row.GetComponent<Image>().color=HomeSidebarRow;
-            ApplyHomeRoundedCorners(row.GetComponent<Image>(),10f);
             var avatar=ClientRect(row,"Avatar",0,.5f,0,0);
             avatar.pivot=new Vector2(0,.5f);avatar.anchoredPosition=new Vector2(6,0);avatar.sizeDelta=new Vector2(34,34);
             var circle=avatar.gameObject.AddComponent<Image>();circle.sprite=Sandplay.UI.SessionAvatars.Circle();circle.color=new Color(.28f,.39f,.52f);
@@ -101,6 +100,7 @@ namespace Sandplay.Core
             name.rectTransform.offsetMin=new Vector2(46,0);name.rectTransform.offsetMax=new Vector2(more==null?-96:-140,0);
             name.enableWordWrapping=false;name.overflowMode=TextOverflowModes.Ellipsis;
             name.fontStyle=FontStyles.Bold;
+            BindProfileTap(name, () => OpenFriendProfile(person));
             var status=ClientText(row,FriendStatus(person.presence),10,0,.1f,1,.22f,person.presence=="online"?new Color(.35f,.9f,.65f):HomeSidebarMuted);
             status.rectTransform.offsetMin=new Vector2(46,0);status.rectTransform.offsetMax=new Vector2(more==null?-96:-140,0);
             if(compact)

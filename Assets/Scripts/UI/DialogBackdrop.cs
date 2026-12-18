@@ -11,6 +11,20 @@ namespace Sandplay.UI
         private readonly Vector3[] corners = new Vector3[4];
         private Material material;
 
+        internal static Color SurfaceColor(bool light) =>
+            light ? new Color32(240, 246, 245, 255) : new Color32(39, 59, 65, 255);
+
+        internal static void StyleSurface(Image image, bool light)
+        {
+            image.color = SurfaceColor(light);
+            var shadow = image.gameObject.AddComponent<Shadow>();
+            shadow.effectColor = new Color(.02f, .08f, .10f, light ? .16f : .38f);
+            shadow.effectDistance = new Vector2(0, -3);
+            var outline = image.GetComponent<Outline>() ?? image.gameObject.AddComponent<Outline>();
+            outline.effectColor = light ? new Color32(157, 178, 178, 255) : new Color32(92, 119, 123, 255);
+            outline.effectDistance = new Vector2(.8f, -.8f);
+        }
+
         public static void Apply(Image original)
         {
             if (original == null || original.GetComponent<DialogBackdrop>() != null) return;

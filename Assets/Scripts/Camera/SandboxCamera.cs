@@ -54,8 +54,18 @@ namespace Sandplay.Camera
             float ideal = GetIdealDistance();
             _targetDistance = ideal;
             _distance = ideal;
-            // Scale max zoom-out so user can see the full board
-            _config.CameraMaxDistance = Mathf.Max(20f, ideal * 1.8f);
+            RefreshEnvironmentZoomLimit();
+        }
+
+        public void RefreshEnvironmentZoomLimit()
+        {
+            if (_config == null) return;
+            float ideal = GetIdealDistance();
+            _config.CameraMaxDistance = GameConfig.IsIslandEnvironment(_config.Environment)
+                ? Mathf.Max(60f, ideal * 4.5f) : Mathf.Max(20f, ideal * 1.8f);
+            // Preserve an existing working view. If someone has zoomed far
+            // outside an island, smoothly return within an indoor room's range.
+            _targetDistance = Mathf.Min(_targetDistance, _config.CameraMaxDistance);
         }
 
         private void Start()
@@ -93,28 +103,36 @@ namespace Sandplay.Camera
             EndIntroInputBlock();
             StopAllCoroutines();
             var door = FindAnyObjectByType<RoomDoorIntro>();
-            if (door != null && door.Hinge != null)
+            if (_config.Environment == BoardEnvironment.TherapyRoom && door != null && door.Hinge != null)
                 StartCoroutine(DoorEnterIntroAnimation(door));
             else
                 StartCoroutine(IntroAnimation());
         }
 
-        /// <summary>
-        /// Put the camera outside the closed door before the loading veil lifts,
-        /// so the tray overview is never the first thing players see.
-        /// </summary>
-        public void SnapToDoorIntroStart()
+        /// <summary>Prepare the doorway or outdoor establishing view before the loading veil lifts.</summary>
+        public void SnapToIntroStart()
         {
             EndIntroInputBlock();
             StopAllCoroutines();
-            var door = FindAnyObjectByType<RoomDoorIntro>();
-            if (door == null || door.Hinge == null) return;
+            if (_config == null) return;
 
-            door.SnapClosed();
-            _isAnimatingIntro = true; // stop LateUpdate orbit from pulling back to the tray
+            if (_config.Environment == BoardEnvironment.TherapyRoom)
+            {
+                var door = FindAnyObjectByType<RoomDoorIntro>();
+                if (door == null || door.Hinge == null) return;
+
+                door.SnapClosed();
+                transform.position = door.OutsidePoint;
+                transform.rotation = Quaternion.LookRotation(Vector3.forward + Vector3.down * 0.04f, Vector3.up);
+            }
+            else
+            {
+                GetIntroStart(out _yaw, out _pitch, out _distance, out _panOffset);
+                ApplyTransform();
+            }
+
+            _isAnimatingIntro = true;
             BeginIntroInputBlock();
-            transform.position = door.OutsidePoint;
-            transform.rotation = Quaternion.LookRotation(Vector3.forward + Vector3.down * 0.04f, Vector3.up);
         }
 
         /// <summary>Animate from the current camera position back to the intro resting view.</summary>
@@ -224,6 +242,59 @@ namespace Sandplay.Camera
             transform.rotation = toRot;
         }
 
+        private float GetIntroEndDistance()
+        {
+            float multiplier = _config.Environment == BoardEnvironment.TherapyRoom
+                ? _config.CameraIntroDistanceMultiplier
+                : Mathf.Max(1.28f, _config.CameraIntroDistanceMultiplier);
+            return GetIdealDistance() * multiplier;
+        }
+
+        private void GetIntroStart(out float yaw, out float pitch, out float distance, out Vector3 pan)
+        {
+            float endDistance = GetIntroEndDistance();
+            yaw = _config.CameraIntroEndYaw + 60f;
+            pitch = 15f;
+            distance = endDistance * 3f;
+            pan = new Vector3(3f, 0f, 3f);
+
+            // Frame the scenery at a scale appropriate to its footprint.
+            // The floating island has a lower viewpoint to reveal its underside.
+            switch (_config.Environment)
+            {
+                case BoardEnvironment.QuietGarden:
+                    yaw = _config.CameraIntroEndYaw + 38f;
+                    pitch = 28f;
+                    distance = Mathf.Max(51f, endDistance * 3.25f);
+                    pan = Vector3.zero;
+                    break;
+                case BoardEnvironment.Desert:
+                    yaw = _config.CameraIntroEndYaw + 48f;
+                    pitch = 17f;
+                    distance = Mathf.Max(55f, endDistance * 3.5f);
+                    pan = Vector3.zero;
+                    break;
+                case BoardEnvironment.HawaiianIsland:
+                    yaw = _config.CameraIntroEndYaw + 35f;
+                    pitch = 39f;
+                    distance = Mathf.Max(65f, endDistance * 4.2f);
+                    pan = Vector3.down * 1.5f;
+                    break;
+                case BoardEnvironment.WinterForest:
+                    yaw = _config.CameraIntroEndYaw + 32f;
+                    pitch = 29f;
+                    distance = Mathf.Max(54f, endDistance * 3.5f);
+                    pan = Vector3.zero;
+                    break;
+                case BoardEnvironment.SkyIsland:
+                    yaw = _config.CameraIntroEndYaw + 40f;
+                    pitch = 13f;
+                    distance = Mathf.Max(64f, endDistance * 4.2f);
+                    pan = Vector3.down * Mathf.Max(3f, GetIdealDistance() * .28f);
+                    break;
+            }
+        }
+
         private IEnumerator IntroAnimation()
         {
             _isAnimatingIntro = true;
@@ -231,25 +302,33 @@ namespace Sandplay.Camera
 
             // Finish centered on the front edge with the entire board in view.
             float endYaw = _config.CameraIntroEndYaw;
-            float endPitch = _config.CameraIntroEndPitch;
-            float endDist = GetIdealDistance() * _config.CameraIntroDistanceMultiplier;
+            float endPitch = _config.Environment != BoardEnvironment.TherapyRoom
+                ? Mathf.Min(25f, _config.CameraIntroEndPitch) : _config.CameraIntroEndPitch;
+            float endDist = GetIntroEndDistance();
             Vector3 endPan = Vector3.zero;
 
-            // Start values: far away, high pitch, offset yaw
-            float startYaw = endYaw + 60f;
-            float startPitch = 15f;
-            float startDist = endDist * 3f;
-            Vector3 startPan = new Vector3(3f, 0f, 3f);
+            GetIntroStart(out float startYaw, out float startPitch, out float startDist, out Vector3 startPan);
+            bool outdoor = _config.Environment != BoardEnvironment.TherapyRoom;
+            float duration = Mathf.Max(.01f, _config.CameraIntroDuration);
+            if (outdoor)
+            {
+                // Give the wide view a moment on screen, then accelerate gently.
+                // It is the same pose already shown during the loading fade.
+                _yaw = startYaw;
+                _pitch = startPitch;
+                _distance = startDist;
+                _panOffset = startPan;
+                ApplyTransform();
+                yield return new WaitForSeconds(.2f);
+                duration = Mathf.Max(2.8f, duration);
+            }
 
-            float duration = Mathf.Max(0.01f, _config.CameraIntroDuration);
             float elapsed = 0f;
-
             while (elapsed < duration)
             {
                 elapsed += Time.deltaTime;
                 float t = Mathf.Clamp01(elapsed / duration);
-                // Smooth ease-out curve
-                float ease = 1f - Mathf.Pow(1f - t, 3f);
+                float ease = outdoor ? t * t * (3f - 2f * t) : 1f - Mathf.Pow(1f - t, 3f);
 
                 _yaw = Mathf.Lerp(startYaw, endYaw, ease);
                 _pitch = Mathf.Lerp(startPitch, endPitch, ease);
@@ -286,8 +365,9 @@ namespace Sandplay.Camera
             Vector3 startPan = _panOffset;
 
             float endYaw = _config.CameraIntroEndYaw;
-            float endPitch = _config.CameraIntroEndPitch;
-            float endDist = GetIdealDistance() * _config.CameraIntroDistanceMultiplier;
+            float endPitch = _config.Environment != BoardEnvironment.TherapyRoom
+                ? Mathf.Min(25f, _config.CameraIntroEndPitch) : _config.CameraIntroEndPitch;
+            float endDist = GetIntroEndDistance();
             Vector3 endPan = Vector3.zero;
 
             const float duration = 0.65f;

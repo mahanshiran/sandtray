@@ -74,10 +74,8 @@ namespace Sandplay.Core
             // practitioner-authored report workspace.
             var aiHistoryList = ClientScroll(analysisPanel.transform, "AIReflectionHistory", .01f, .02f, .19f, .90f);
             var aiHistoryRail = aiHistoryList.parent.gameObject;
-            aiHistoryRail.GetComponent<Image>().color = HomeIsLight
-                ? new Color(.94f, .955f, .95f, .98f) : new Color(.035f, .065f, .075f, .98f);
+            aiHistoryRail.GetComponent<Image>().color = HomeCard;
             var aiHistoryLayout = aiHistoryList.GetComponent<VerticalLayoutGroup>();
-            aiHistoryLayout.spacing = 6;
             aiHistoryLayout.padding = new RectOffset(6, 10, 8, 8);
             aiHistoryRail.SetActive(false);
 
@@ -90,19 +88,17 @@ namespace Sandplay.Core
             askContainerRT.offsetMin = Vector2.zero;
             askContainerRT.offsetMax = new Vector2(0, -40); // below title bar
 
-            bool reflectionZh = Localization.Current == Language.Chinese;
             var welcome = ClientText(askContainer.transform,
-                reflectionZh ? "换个角度，看看你的沙盘" : "A fresh look at your table", 26,
+                Sandplay.Core.Localization.Text("A fresh look at your table", "换个角度，看看你的沙盘"), 26,
                 .08f, .67f, .84f, .13f, HomeText);
             welcome.alignment = TextAlignmentOptions.Center;
             welcome.fontStyle = FontStyles.Bold;
             var intro = ClientText(askContainer.transform,
-                reflectionZh ? "获得一份关于沙盘物件、空间与布局的完整报告。"
-                    : "Get a complete report on the objects, spaces, and arrangement in your tray.",
+                Sandplay.Core.Localization.Text("Get a complete report on the objects, spaces, and arrangement in your tray.", "获得一份关于沙盘物件、空间与布局的完整报告。"),
                 16, .12f, .51f, .76f, .14f, HomeMuted);
             intro.alignment = TextAlignmentOptions.Center;
-            string[] previews = reflectionZh ? new[] { "观察", "探索可能", "反思与总结" }
-                : new[] { "Observations", "Possibilities", "Reflection & summary" };
+            string[] previews = { Localization.Text("Observations", "观察"),
+                Localization.Text("Possibilities", "探索可能"), Localization.Text("Reflection & summary", "反思与总结") };
             for (int i = 0; i < previews.Length; i++)
             {
                 var preview = ClientRect(askContainer.transform, "Preview" + i, .08f + i * .29f, .35f, .26f, .12f);
@@ -413,19 +409,15 @@ namespace Sandplay.Core
             sorted.Sort((a, b) => string.Compare(b.CreatedAt, a.CreatedAt, System.StringComparison.Ordinal));
 
             float entryH = 92f;
-            float entrySpacing = 6f;
-            float yPos = -entrySpacing;
+            float yPos = 0;
 
             foreach (var report in sorted)
             {
                 var row = new GameObject("ReportRow");
                 row.transform.SetParent(listContent.transform, false);
                 var rowImg = row.AddComponent<Image>();
-                rowImg.color = HomeIsLight ? new Color(.965f,.972f,.97f) : HomeChromeButton;
-                ApplyRoundedCorners(rowImg);
-                var rowOutline = row.AddComponent<Outline>();
-                rowOutline.effectColor = HomeCardBorder;
-                rowOutline.effectDistance = new Vector2(1,-1);
+                rowImg.color = HomeCard;
+                AddListDivider(row.transform);
                 var capturedReportForRow = report;
                 var rowBtn = row.AddComponent<Button>();
                 rowBtn.targetGraphic = rowImg;
@@ -545,10 +537,10 @@ namespace Sandplay.Core
                 pdfBtn.onClick.AddListener(() =>
                     ExportReportPdf(capturedReport, capturedSessionName, pdfBtn, pdfStatusTxt));
 
-                yPos -= (entryH + entrySpacing);
+                yPos -= entryH;
             }
 
-            contentRT.sizeDelta = new Vector2(0, Mathf.Abs(yPos) + entrySpacing);
+            contentRT.sizeDelta = new Vector2(0, Mathf.Abs(yPos));
         }
 
         private void ExportReportPdf(

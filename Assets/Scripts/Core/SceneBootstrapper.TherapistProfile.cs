@@ -162,7 +162,7 @@ namespace Sandplay.Core
                 if (saving || confirmation != null) return;
                 if (!dirty) { CloseClientDialog(); return; }
                 confirmation = ClientRect(box, "DiscardConfirmation", 0, 0, 1, 1).gameObject;
-                confirmation.AddComponent<Image>().color = HomeCard;
+                StylePopupSurface(confirmation.AddComponent<Image>());
                 formState.interactable = false; save.interactable = false;
                 var prompt = ClientText(confirmation.transform, Localization.Get("Discard unsaved changes?"), 20, .07f,.52f,.86f,.22f, HomeText);
                 prompt.enableWordWrapping = true;

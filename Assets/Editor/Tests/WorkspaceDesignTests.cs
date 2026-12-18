@@ -48,6 +48,47 @@ namespace Sandplay.Tests
         private object Call(string method, params object[] args) =>
             typeof(SceneBootstrapper).GetMethod(method, Private).Invoke(_scene, args);
 
+        [TestCase(0, 1280)]
+        [TestCase(1, 390)]
+        public void ClientDirectoryUsesOneThemedSurfaceWithInsetDividers(int theme, int width)
+        {
+            const string key = "sandplay_home_theme";
+            bool saved = PlayerPrefs.HasKey(key);
+            int previous = PlayerPrefs.GetInt(key);
+            try
+            {
+                PlayerPrefs.SetInt(key, theme);
+                Build(width, 800);
+                Call("BuildClientsPage");
+                var list = (Transform)typeof(SceneBootstrapper).GetField("_clientList", Private).GetValue(_scene);
+                var home = (Color)typeof(SceneBootstrapper).GetProperty("HomeCard", Private).GetValue(_scene);
+                var selection = (Color)typeof(SceneBootstrapper).GetProperty("WorkspaceSelection", Private).GetValue(_scene);
+                var tables = new System.Collections.Generic.List<SessionListEntry>();
+                typeof(SceneBootstrapper).GetField("_selectedClientId", Private).SetValue(_scene, "second");
+                Call("AddClientListRow", new ClientRecord { Id = "first", Name = "First" }, tables);
+                Call("AddClientListRow", new ClientRecord { Id = "second", Name = "Second" }, tables);
+                Assert.That(list.GetComponent<VerticalLayoutGroup>().spacing, Is.Zero);
+                Assert.That(list.parent.GetComponent<Image>().color, Is.EqualTo(home));
+                var first = list.GetChild(0);
+                var second = list.GetChild(1);
+                Assert.That(first.GetComponent<Image>().color, Is.EqualTo(home));
+                Assert.That(second.GetComponent<Image>().color, Is.EqualTo(selection));
+                Assert.That(first.GetComponent<Outline>(), Is.Null);
+                Assert.That(second.GetComponent<Outline>(), Is.Null);
+                Assert.That(first.Find("RowDivider"), Is.Null);
+                var divider = (RectTransform)second.Find("RowDivider");
+                Assert.That(divider.rect.height, Is.EqualTo(1));
+                Assert.That(divider.offsetMin.x, Is.GreaterThan(0));
+                Assert.That(divider.GetComponent<Image>().raycastTarget, Is.False);
+                Assert.That(second.GetComponentInChildren<Sandplay.UI.PortraitPhoto>(true), Is.Not.Null);
+                Assert.That(second.Find("Avatar/Square/PortraitRim").GetComponent<Image>().raycastTarget, Is.False);
+            }
+            finally
+            {
+                if (saved) PlayerPrefs.SetInt(key, previous); else PlayerPrefs.DeleteKey(key);
+            }
+        }
+
         [TestCase(0)]
         [TestCase(1)]
         public void SecondaryActionsAreDistinctFromPanelsAndDisabledButtons(int theme)
@@ -73,13 +114,9 @@ namespace Sandplay.Tests
                 Assert.That(send.interactable, Is.False);
                 Assert.That(pdf.interactable, Is.True);
 
-                if (theme == 0)
-                {
-                    Assert.That(secondary.image.color, Is.EqualTo(new Color(.965f, .973f, .971f, 1f)));
-                    Assert.That(workspace.image.color, Is.EqualTo((Color)new Color32(255, 252, 247, 255)));
-                    return;
-                }
-
+                Assert.That(secondary.image.color, Is.EqualTo(workspace.image.color));
+                Assert.That(secondary.image.color, Is.EqualTo(pdf.image.color));
+                Assert.That(send.image.color, Is.Not.EqualTo(pdf.image.color));
                 var panel = (Color)typeof(SceneBootstrapper).GetProperty("HomeCard", Private).GetValue(_scene);
                 foreach (var action in new[] { secondary, workspace, pdf })
                 {
@@ -89,6 +126,10 @@ namespace Sandplay.Tests
                 }
                 Assert.That(send.GetComponentInChildren<TMPro.TMP_Text>().color,
                     Is.Not.EqualTo(pdf.GetComponentInChildren<TMPro.TMP_Text>().color));
+                send.interactable = true;
+                Assert.That(send.image.color, Is.EqualTo(pdf.image.color));
+                Assert.That(send.GetComponentInChildren<TMPro.TMP_Text>().color,
+                    Is.EqualTo(pdf.GetComponentInChildren<TMPro.TMP_Text>().color));
             }
             finally
             {
@@ -228,7 +269,7 @@ namespace Sandplay.Tests
                 Call("ShowHomeSection", "home");
 
                 var workspace = _root.transform.Find("EntryWorkspace");
-                var card = workspace.Find("Therapist/RecentBoards/RecentBoardCards/RecentBoard_Preview board");
+                var card = workspace.GetComponent<ScrollRect>().content.Find("RecentBoards/RecentBoardCards/RecentBoard_Preview board");
                 Assert.That(card, Is.Not.Null);
                 var preview = (RectTransform)card.Find("Preview");
                 var thumbnail = preview.Find("Thumbnail").GetComponent<Image>();
@@ -249,6 +290,63 @@ namespace Sandplay.Tests
                 Assert.That(objects.anchoredPosition.x + objects.rect.width,
                     Is.EqualTo(recent.anchoredPosition.x + recent.rect.width).Within(.01f));
                 Assert.That(-replays.anchoredPosition.y + replays.rect.height, Is.LessThanOrEqualTo(body.rect.height));
+            }
+            finally { fixture.TearDown(); }
+        }
+
+        [TestCase(1280, 800, 6)]
+        [TestCase(390, 780, 3)]
+        public void NewBoardEnvironmentCardsShowThumbnailsAndFitTheDialog(int width, int height, int firstRowCount)
+        {
+            Build(width, height);
+            Call("ShowNewBoardDialog", "Preview", null, false, null, null, null, null);
+            var picker = (RectTransform)_root.transform.Find("NewBoardDialog/DialogBox/EnvironmentChoices");
+            Assert.That(picker, Is.Not.Null);
+            var layout = picker.GetComponent("WorkspaceLayout");
+            layout.GetType().GetMethod("Apply", Private).Invoke(layout, null);
+
+            int firstRow = 0;
+            Assert.That(picker.childCount, Is.EqualTo(6));
+            foreach (RectTransform card in picker)
+            {
+                if (Mathf.Approximately(card.anchoredPosition.y, 0)) firstRow++;
+                Assert.That(card.anchoredPosition.x, Is.GreaterThanOrEqualTo(-.01f));
+                Assert.That(card.anchoredPosition.x + card.rect.width, Is.LessThanOrEqualTo(picker.rect.width + .01f));
+                Assert.That(-card.anchoredPosition.y + card.rect.height, Is.LessThanOrEqualTo(picker.rect.height + .01f));
+                var thumbnail = card.Find("EnvironmentThumbnail").GetComponent<RawImage>();
+                Assert.That(thumbnail.texture, Is.Not.Null);
+                Assert.That(thumbnail.rectTransform.rect.height, Is.GreaterThan(24));
+                Assert.That(thumbnail.enabled, Is.True);
+            }
+            Assert.That(firstRow, Is.EqualTo(firstRowCount));
+        }
+
+        [TestCase(1280, 800, 4)]
+        [TestCase(390, 700, 2)]
+        public void RecentSandtraysFitTheAvailableColumns(int width, int height, int expected)
+        {
+            var fixture = new BoardAutoSaveTests();
+            fixture.SetUp();
+            try
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    string name = "Recent board " + i;
+                    SessionManager.Instance.PrepareBoard(name, null);
+                    SessionManager.Instance.SaveSession(name);
+                }
+                Build(width, height);
+                var scrim = new GameObject("BackgroundScrim", typeof(RectTransform), typeof(Image));
+                scrim.transform.SetParent(_root.transform, false);
+                Call("ShowHomeSection", "home");
+                var workspace = _root.transform.Find("EntryWorkspace");
+                var cards = (RectTransform)workspace.GetComponent<ScrollRect>().content.Find("RecentBoards/RecentBoardCards");
+                Assert.That(cards.childCount, Is.EqualTo(expected));
+                foreach (RectTransform card in cards)
+                {
+                    Assert.That(card.anchoredPosition.x + card.rect.width, Is.LessThanOrEqualTo(cards.rect.width + .01f));
+                    Assert.That(card.Find("Preview").GetComponent<RectTransform>().rect.width, Is.GreaterThan(0));
+                }
             }
             finally { fixture.TearDown(); }
         }
@@ -387,6 +485,59 @@ namespace Sandplay.Tests
             }
         }
 
+        [TestCase(0, "psychologist", true)]
+        [TestCase(1, "client", false)]
+        public void DesktopAccountMenuUsesTheTriggerAndTheSharedPopupSurface(int theme, string role, bool nearTop)
+        {
+            const string key = "sandplay_home_theme";
+            bool saved = PlayerPrefs.HasKey(key);
+            int previous = PlayerPrefs.GetInt(key);
+            try
+            {
+                PlayerPrefs.SetInt(key, theme);
+                typeof(BackendClient).GetProperty("UserType").SetValue(_backend, role);
+                Build(1000, 700);
+                var trigger = (RectTransform)Call("ClientRect", _root.transform, "AvatarTrigger", .78f,
+                    nearTop ? .85f : .09f, .04f, .055f);
+                Call("OpenAccountMenu", trigger);
+                var card = (RectTransform)_root.transform.Find("ProfilePopover/YourProfile");
+                var upper = trigger.TransformPoint(trigger.rect.max);
+                var lower = trigger.TransformPoint(trigger.rect.min);
+                var top = card.TransformPoint(card.rect.max);
+                var bottom = card.TransformPoint(card.rect.min);
+                Assert.That(top.x, Is.EqualTo(upper.x).Within(.1f));
+                if (nearTop) Assert.That(top.y, Is.EqualTo(lower.y - 10).Within(.1f));
+                else Assert.That(bottom.y, Is.EqualTo(upper.y + 10).Within(.1f));
+                var content = card.Find("Viewport/Content");
+                var photo = (RectTransform)content.Find("Avatar");
+                var edit = (RectTransform)content.Find("EditPersonalProfile");
+                var title = edit.GetComponentInChildren<TMPro.TMP_Text>().rectTransform;
+                Assert.That(title.TransformPoint(title.rect.min).x, Is.EqualTo(photo.TransformPoint(photo.rect.min).x).Within(.1f));
+                if (role == "psychologist")
+                {
+                    var next = (RectTransform)content.Find("EditTherapistProfile");
+                    Assert.That(edit.TransformPoint(edit.rect.min).y - next.TransformPoint(next.rect.max).y,
+                        Is.EqualTo(3).Within(.1f));
+                }
+                Assert.That(content.Find("EditTherapistProfile") != null, Is.EqualTo(role == "psychologist"));
+                Assert.That(content.Find("ProfileSignOut"), Is.Not.Null);
+
+                var dropdown = (TMPro.TMP_Dropdown)Call("SettingsDropdown", _root.transform, "Language",
+                    new[] { "English", "简体中文" }, 0, null, true);
+                var face = card.GetComponent<Image>().color;
+                var home = (Color)typeof(SceneBootstrapper).GetProperty("HomeCard", Private).GetValue(_scene);
+                Assert.That(face, Is.Not.EqualTo(home));
+                Assert.That(dropdown.template.GetComponent<Image>().color, Is.EqualTo(face));
+                Assert.That(dropdown.template.GetComponent<Outline>(), Is.Not.Null);
+                _root.transform.Find("ProfilePopover/Backdrop").GetComponent<Button>().onClick.Invoke();
+                Assert.That(_root.transform.Find("ProfilePopover"), Is.Null);
+            }
+            finally
+            {
+                if (saved) PlayerPrefs.SetInt(key, previous); else PlayerPrefs.DeleteKey(key);
+            }
+        }
+
         [TestCase("psychologist")]
         [TestCase("client")]
         public void PhoneProfileOpensAsAPageAndReturnsToItsOrigin(string role)
@@ -398,8 +549,8 @@ namespace Sandplay.Tests
             Call("BuildHomeSettingsPage");
             Call("ShowHomeSection", "settings");
             var back = _root.transform.Find("SecondaryPageHeader/BackToMainPage");
-            Assert.That(back.gameObject.activeInHierarchy, Is.False);
-            Assert.That(_root.transform.Find("BottomNavigation/Nav_home").gameObject.activeInHierarchy, Is.True);
+            Assert.That(back.gameObject.activeInHierarchy, Is.True);
+            Assert.That(_root.transform.Find("BottomNavigation/Nav_home")?.gameObject.activeInHierarchy ?? false, Is.False);
             Call("ShowAccountPopover");
             Assert.That(_root.transform.Find("ProfilePopover"), Is.Null);
             var content = _root.transform.Find("AccountProfilePage/ProfileContent/Content");
@@ -410,7 +561,7 @@ namespace Sandplay.Tests
             Assert.That(back.gameObject.activeInHierarchy, Is.True);
             back.GetComponent<Button>().onClick.Invoke();
             Assert.That(_root.transform.Find("SettingsPage").gameObject.activeInHierarchy, Is.True);
-            Assert.That(back.gameObject.activeInHierarchy, Is.False);
+            Assert.That(back.gameObject.activeInHierarchy, Is.True);
         }
 
         [TestCase(1280, 820, true)]
@@ -643,6 +794,139 @@ namespace Sandplay.Tests
             layout.GetType().GetMethod("SetHasPreview", Private).Invoke(layout, new object[] { false });
             Assert.That(page.Find("BoardPreview").gameObject.activeSelf, Is.False);
             Assert.That(((RectTransform)page.Find("MyBoardsListArea")).anchorMax.x, Is.EqualTo(1));
+        }
+
+        [TestCase(390, 780)]
+        [TestCase(1280, 820)]
+        public void FirstBoardPromptCentersThreeRowsAndFitsItsAction(int width, int height)
+        {
+            var fixture = new BoardAutoSaveTests();
+            fixture.SetUp();
+            var manager = SessionManager.Instance;
+            var singleton = typeof(SessionManager).GetProperty("Instance");
+            try
+            {
+                singleton.SetValue(null, null);
+                Build(width, height);
+                Call("BuildMyBoardsPage");
+                var page = _root.transform.Find("MyBoardsPage");
+                page.gameObject.SetActive(true);
+                Call("RefreshMyBoardsList");
+                var card = (RectTransform)page.Find("MyBoardsListArea");
+                var scroll = card.Find("RowsViewport").GetComponent<ScrollRect>();
+                var empty = (RectTransform)scroll.content.Find("EmptyBoardsState");
+                Assert.AreEqual(3, empty.childCount);
+                var icon = (RectTransform)empty.GetChild(0);
+                var title = (RectTransform)empty.GetChild(1);
+                var action = (RectTransform)empty.GetChild(2);
+                LayoutRebuilder.ForceRebuildLayoutImmediate(action);
+                float top = card.InverseTransformPoint(icon.TransformPoint(new Vector2(0, icon.rect.yMax))).y;
+                float bottom = card.InverseTransformPoint(action.TransformPoint(new Vector2(0, action.rect.yMin))).y;
+                Assert.AreEqual(card.rect.center.y, (top + bottom) / 2, .1f);
+                foreach (var row in new[] { icon, title, action })
+                    Assert.AreEqual(card.rect.center.x, card.InverseTransformPoint(row.TransformPoint(row.rect.center)).x, .1f);
+                Assert.That(action.rect.width, Is.GreaterThan(60).And.LessThan(card.rect.width * .65f));
+                Assert.AreEqual(Localization.Get("menu.empty_action"), action.GetComponentInChildren<TMPro.TMP_Text>().text);
+                Assert.IsFalse(card.Find("Footer").gameObject.activeSelf);
+
+                singleton.SetValue(null, manager);
+                Call("RefreshMyBoardsList");
+                Assert.IsTrue(card.Find("Footer").gameObject.activeSelf);
+                Assert.AreEqual(1f, scroll.content.pivot.y);
+                Assert.IsNotNull(scroll.content.Find("BoardTableRow_Test board"));
+            }
+            finally
+            {
+                singleton.SetValue(null, manager);
+                fixture.TearDown();
+            }
+        }
+
+        [TestCase(1280, 820, "psychologist")]
+        [TestCase(390, 780, "psychologist")]
+        [TestCase(390, 780, "client")]
+        public void ParticipantProfileUsesAccountRoleAndClosesBackToAppointment(int width, int height, string role)
+        {
+            Build(width, height);
+            var appointment = (Transform)Call("ClientDialog", "Appointment", 620f, 640f);
+            var profile = (Transform)Call("OpenProfileDialog", (Func<bool>)null);
+            var account = new SessionProfile {
+                name = "Test participant", user_type = role, therapist = new TherapistProfileData {
+                    display_name = "Test therapist", professional_title = "Counsellor", specialties = new[] { "Family therapy" }
+                }
+            };
+            Call("DrawUserProfile", profile, account, (default(byte[]), true), null);
+            var labels = Array.ConvertAll(profile.GetComponentsInChildren<TMPro.TMP_Text>(), text => text.text);
+            Assert.That(labels, Does.Contain(role == "psychologist" ? "Test therapist" : "Test participant"));
+            Assert.That(Array.IndexOf(labels, "Family therapy") >= 0, Is.EqualTo(role == "psychologist"));
+            Assert.That(Array.IndexOf(labels, "Counsellor") >= 0, Is.EqualTo(role == "psychologist"));
+            Assert.That(profile.parent.parent, Is.EqualTo(appointment.parent));
+            profile.Find("Close").GetComponent<Button>().onClick.Invoke();
+            Assert.That(profile == null, Is.True);
+            Assert.That(appointment.gameObject.activeInHierarchy, Is.True);
+        }
+
+        [TestCase(390, 104)]
+        [TestCase(850, 81)]
+        public void AgendaActionsKeepCompactSurfacesAndFullTapHeight(int width, int expectedRowHeight)
+        {
+            Build(width, 820);
+            var item = new ScheduledSession { id = Guid.NewGuid().ToString(), therapist_id = 4, client_id = 8,
+                client_name = "Sample client", status = "in_progress", kind = "online" };
+            Call("BuildAgendaRow", _root.transform, item, item.therapist_id, Array.Empty<ClientRecord>(), 0d);
+            var row = (RectTransform)_root.transform.Find("Session");
+            row.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, expectedRowHeight);
+            var layout = row.GetComponent("WorkspaceLayout");
+            layout.GetType().GetMethod("Apply", Private).Invoke(layout, null);
+            Assert.AreEqual(expectedRowHeight, row.GetComponent<LayoutElement>().preferredHeight);
+            var badge = (RectTransform)row.Find("AgendaStatus");
+            var label = badge.GetComponentInChildren<TMPro.TMP_Text>();
+            Assert.AreEqual(12, label.fontSizeMax);
+            Assert.AreEqual(19, badge.rect.height);
+            Assert.That(badge.rect.width, Is.EqualTo(Mathf.Ceil(label.preferredWidth) + 14).Within(1));
+            var actions = row.GetComponentsInChildren<Sandplay.UI.SandtrayActionButton>(true);
+            Assert.AreEqual(3, actions.Length);
+            foreach (var action in actions)
+            {
+                var rect = action.image.rectTransform;
+                Assert.AreEqual(30, rect.rect.height);
+                Assert.AreEqual(13, action.GetComponentInChildren<TMPro.TMP_Text>(true).fontSizeMax);
+                foreach (var offset in new[] { -21.5f, 21.5f })
+                {
+                    var point = rect.TransformPoint(rect.rect.center + Vector2.up * offset);
+                    Assert.IsTrue(RectTransformUtility.RectangleContainsScreenPoint(rect, point, null, action.image.raycastPadding));
+                    Assert.IsTrue(RectTransformUtility.RectangleContainsScreenPoint(row, point));
+                }
+            }
+        }
+
+        [TestCase(1280, "Ongoing", 4)]
+        [TestCase(390, "进行中", 105)]
+        public void OngoingBadgeFollowsTheRenderedTabLabel(int width, string caption, int count)
+        {
+            Build(width, 800);
+            _root.AddComponent<Canvas>();
+            Call("BuildSchedulesPage");
+            _root.transform.Find("SchedulesPage").gameObject.SetActive(true);
+            var button = (Button)typeof(SceneBootstrapper).GetField("_scheduleOngoingTab", Private).GetValue(_scene);
+            var label = button.GetComponentInChildren<TMPro.TMP_Text>();
+            var badge = (RectTransform)label.transform.Find("OngoingCountBadge");
+            var serverCount = typeof(SceneBootstrapper).GetField("_scheduleServerOngoingCount", Private);
+            serverCount.SetValue(_scene, count);
+            Call("UpdateScheduleBadges", new object[] { null });
+            label.text = caption;
+            label.ForceMeshUpdate();
+            Assert.That(badge.gameObject.activeSelf, Is.True);
+            Assert.That(badge.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo(count > 99 ? "99+" : count.ToString()));
+            var last = label.textInfo.characterInfo[label.textInfo.characterCount - 1];
+            Assert.That(badge.anchoredPosition.x, Is.EqualTo(last.topRight.x + 2).Within(.1f));
+            Assert.That(badge.anchoredPosition.y, Is.GreaterThan(last.baseLine));
+            Assert.That(badge.anchoredPosition.x + badge.rect.width, Is.LessThanOrEqualTo(
+                label.rectTransform.rect.xMax + badge.rect.width + 2));
+            serverCount.SetValue(_scene, 0);
+            Call("UpdateScheduleBadges", new object[] { null });
+            Assert.That(badge.gameObject.activeSelf, Is.False);
+            Assert.That(label.rectTransform.offsetMax.x, Is.Zero);
         }
 
         [TestCase(1280, 820, true)]

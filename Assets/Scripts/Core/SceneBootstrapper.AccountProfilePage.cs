@@ -15,6 +15,7 @@ namespace Sandplay.Core
             IsCompactEntryLayout(((RectTransform)_mainMenuPanel.transform).rect.size, Application.isMobilePlatform);
 
         private void ReturnFromHomeSubpage() => ShowHomeSection(
+            IsPhoneHomeLayout() && _phonePageHistory.Count > 0 ? _phonePageHistory.Peek() :
             _activeHomeNav == "profile" ? _profileReturnSection : _primaryHomeSection);
 
         private void BuildAccountProfilePage()
@@ -24,7 +25,6 @@ namespace Sandplay.Core
             rect.offsetMin = new Vector2(12, 12);
             rect.offsetMax = new Vector2(-12, -68);
             _accountProfileContent = ClientScroll(page.transform, "ProfileContent", 0, 0, 1, 1);
-            _accountProfileContent.parent.GetComponent<Image>().color = Color.clear;
             _accountProfileContent.GetComponent<VerticalLayoutGroup>().padding = new RectOffset(0, 4, 2, 8);
             _homePages["profile"] = page;
         }
@@ -36,7 +36,6 @@ namespace Sandplay.Core
             ClearClientChildren(_accountProfileContent);
 
             var identity = ClientRow(_accountProfileContent, "AccountIdentity", 116);
-            StyleWorkspaceCard(identity.GetComponent<Image>());
             var avatar = ClientRect(identity, "Avatar", 0, 0, 0, 0);
             WorkspaceLayout.Top(avatar, 0, 0, 22, 72, 16, -88);
             AddWorkspaceAvatar(avatar, new FriendPerson { id = account.UserId, name = account.UserName, avatar_url = account.UserAvatarUrl });
@@ -74,7 +73,6 @@ namespace Sandplay.Core
         {
             var row = ClientRow(_accountProfileContent, name, subtitle == null ? 57 : 72);
             var surface = row.GetComponent<Image>();
-            StyleWorkspaceCard(surface);
             var button = row.gameObject.AddComponent<Button>();
             button.targetGraphic = surface;
             button.onClick.AddListener(() => action());

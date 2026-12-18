@@ -16,25 +16,29 @@ namespace Sandplay.Core
         private float RenderClientHeader(ClientRecord client, float inset)
         {
             bool compact = _compactClientPage;
-            const float actionTop = 12, actionHeight = 40, gap = 6;
+            const float actionTop = 16, actionHeight = 30, gap = 12;
             float right = inset;
-            void PlaceAction(Transform control, float width)
+            void PlaceAction(Button button, float width)
             {
-                WorkspaceLayout.Top(control, 1, 1, actionTop, actionHeight, -right - width, right);
+                float horizontalPadding = Mathf.Min(0, (width - 44) / 2);
+                button.image.raycastPadding = new Vector4(horizontalPadding, -7, horizontalPadding, -7);
+                WorkspaceLayout.Top(button.transform, 1, 1, actionTop, actionHeight, -right - width, right);
                 right += width + gap;
             }
             if (CanShowChats && _chatsPage != null && HasLinkedChatAccount(client))
             {
                 var chat = BuildClientChatShortcut(_clientDetail, "MessageClient", () => OpenLinkedClientChat(client), client: client);
-                PlaceAction(chat.transform, 40);
+                PlaceAction(chat, 32);
             }
             var more = ClientButton(_clientDetail, "", 0, 0, 0, 0, () => ShowClientActions(client));
             StyleWorkspaceAction(more);
             AddHomeIconGraphic(more.transform, "more", new Vector2(.24f, .24f), new Vector2(.76f, .76f), EntryInk);
-            PlaceAction(more.transform, 40);
+            PlaceAction(more, 32);
             var edit = ClientButton(_clientDetail, "clients.edit", 0, 0, 0, 0, () => ShowClientEditor(client));
             StyleWorkspaceAction(edit);
-            PlaceAction(edit.transform, 76);
+            var editLabel = edit.GetComponentInChildren<TMP_Text>();
+            editLabel.fontSize = editLabel.fontSizeMax = 11;
+            PlaceAction(edit, Mathf.Max(44, Mathf.Ceil(editLabel.GetPreferredValues(editLabel.text).x) + 12));
 
             TMP_Text HeaderText(Transform parent, string id, string value, int size, Color color, bool wraps = false)
             {
@@ -50,9 +54,10 @@ namespace Sandplay.Core
                     _clientProfileOpen = false;
                     UpdateClientDirectoryVisibility();
                 });
-                StyleWorkspaceAction(back);
-                WorkspaceLayout.Top(back.transform, 0, 0, actionTop, actionHeight, inset, -inset - 40);
-                var pageTitle = HeaderText(_clientDetail, "ClientPageTitle", Localization.Get("clients.title"), 19, EntryInk);
+                RecordSearchGlyph.StyleBackButton(back, EntryInk);
+                back.targetGraphic.color = Color.clear;
+                WorkspaceLayout.Top(back.transform, 0, 0, 4, 44, 0, -44);
+                var pageTitle = HeaderText(_clientDetail, "ClientPageTitle", Localization.Get("entry.profile"), 19, EntryInk);
                 pageTitle.fontStyle = FontStyles.Bold;
                 WorkspaceLayout.Top(pageTitle.transform, 0, 1, actionTop, actionHeight, inset + 46, right);
             }
@@ -82,11 +87,15 @@ namespace Sandplay.Core
                 var row = ClientRect(_clientDetail, "LinkedAccount", 0, 0, 1, 1);
                 WorkspaceLayout.Top(row, 0, 1, top, 30, left, TextRight());
                 var label = HeaderText(row, "LinkedAccountLabel", Localization.Get("clients.linked_account", accountName), 13, HomeMuted);
-                label.rectTransform.offsetMax = new Vector2(-52f, 0);
+                label.rectTransform.offsetMax = new Vector2(-48f, 0);
                 var copy = ClientButton(row, F("Copy", "复制"), 1, 0, 0, 1, () => GUIUtility.systemCopyBuffer = accountName);
                 copy.name = "CopyLinkedAccount";
-                ((RectTransform)copy.transform).offsetMin = new Vector2(-48, 0);
                 StyleWorkspaceAction(copy);
+                WorkspaceLayout.Top(copy.transform, 1, 1, 4, 22, -40, 0);
+                var copyLabel = copy.GetComponentInChildren<TMP_Text>();
+                copyLabel.fontSize = copyLabel.fontSizeMax = 10;
+                copyLabel.fontStyle = FontStyles.Normal;
+                copy.image.raycastPadding = new Vector4(-2, -11, -2, -11);
                 top += 30;
             }
 
@@ -217,14 +226,25 @@ namespace Sandplay.Core
             var background = ClientRect(square, "Background", 0, 0, 1, 1).gameObject.AddComponent<Image>();
             background.color = HomeAvatarBackground;
             if (circular) background.sprite = SessionAvatars.Circle();
-            else ApplyHomeRoundedCorners(background, 10f);
-            background.gameObject.AddComponent<Mask>().showMaskGraphic = true;
-            var raw = ClientRect(background.transform, "Photo", 0, 0, 1, 1).gameObject.AddComponent<RawImage>();
+            else
+            {
+                ApplyHomeRoundedCorners(background, 10f);
+                background.gameObject.AddComponent<Mask>().showMaskGraphic = true;
+            }
+            var photo = ClientRect(background.transform, "Photo", 0, 0, 1, 1);
+            RawImage raw = circular ? photo.gameObject.AddComponent<PortraitPhoto>() : photo.gameObject.AddComponent<RawImage>();
+            if (circular) SessionAvatars.AddPortraitRim(square);
             raw.raycastTarget = false;
             var owner = raw.gameObject.AddComponent<ClientAvatarTexture>();
             bool loaded = false;
             try { loaded = owner.Set(raw, bytes); } catch (Exception) { }
             raw.enabled = loaded;
+            if (loaded && circular)
+            {
+                float aspect = (float)raw.texture.width / raw.texture.height;
+                raw.uvRect = aspect > 1 ? new Rect((1 - 1 / aspect) / 2, 0, 1 / aspect, 1)
+                    : new Rect(0, (1 - aspect) / 2, 1, aspect);
+            }
             if (!loaded)
             {
                 string initials = "?";
@@ -289,7 +309,7 @@ namespace Sandplay.Core
             Sandplay.UI.DialogBackdrop.Apply(overlay.gameObject.GetComponent<Image>());
             var card = ClientRect(overlay, "Calendar", .5f, .5f, 0, 0);
             PlaceWorkspaceDialog(card, 480, 550);
-            StyleWorkspaceCard(card.gameObject.AddComponent<Image>());
+            StylePopupSurface(card.gameObject.AddComponent<Image>());
             void Close()
             {
                 overlay.gameObject.SetActive(false);

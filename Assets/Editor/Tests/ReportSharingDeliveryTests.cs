@@ -164,23 +164,52 @@ namespace Sandplay.Tests
             }
         }
 
-        [TestCase("live_report", 1000)]
-        [TestCase("test", 390)]
-        public void CompletedSessionRowsUseTheSameActionsAsBoardReports(string kind, int width)
+        [TestCase("live_report", "done", 1000, false)]
+        [TestCase("test", "done", 390, true)]
+        [TestCase("live_report", "pending", 320, true)]
+        [TestCase("test", "pending", 1000, false)]
+        public void SessionReportRowsFitTheAvailableActions(string kind, string state, int width, bool stacked)
         {
             var canvas = new GameObject("CompletedReportActions", typeof(RectTransform), typeof(Canvas));
             canvas.transform.SetParent(root.transform, false);
             canvas.GetComponent<RectTransform>().sizeDelta = new Vector2(width, 780);
             var scene = canvas.AddComponent<SceneBootstrapper>();
+            typeof(SceneBootstrapper).GetField("_mainMenuPanel", Flags).SetValue(scene, canvas);
             typeof(SceneBootstrapper).GetField("_therapistReportList", Flags).SetValue(scene, canvas.transform);
             typeof(SceneBootstrapper).GetMethod("AddScheduledReportWorkRow", Flags).Invoke(scene, new object[]
             {
-                new ScheduledSession { kind = kind, report_state = "done", id = Guid.NewGuid().ToString(), client_name = "Client" },
+                new ScheduledSession { kind = kind, report_state = state, id = Guid.NewGuid().ToString(), client_name = "Client" },
             });
-            var actions = canvas.transform.Find("ReportWork").GetComponentsInChildren<Button>();
-            CollectionAssert.AreEqual(new[] { Localization.Get("report.view"), FriendsClient.Text("Write report", "撰写报告"),
-                    Localization.Get("reports.delete") }, actions.Select(button => button.GetComponentInChildren<TMP_Text>().text));
+            var row = (RectTransform)canvas.transform.Find("ReportWork");
+            row.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 82);
+            var layout = row.GetComponent("WorkspaceLayout");
+            layout.GetType().GetMethod("Apply", Flags).Invoke(layout, null);
+            var actions = row.GetComponentsInChildren<Button>();
+            string write = FriendsClient.Text("Write report", "撰写报告");
+            string delete = Localization.Get("reports.delete");
+            if (state == "done")
+                CollectionAssert.AreEqual(new[] { Localization.Get("report.view"), write, delete },
+                    actions.Select(button => button.GetComponentInChildren<TMP_Text>().text));
+            else
+                CollectionAssert.AreEquivalent(kind == "live_report" ? new[] { delete, write } : new[] { write },
+                    actions.Select(button => button.GetComponentInChildren<TMP_Text>().text));
             Assert.That(actions.All(button => button.interactable), Is.True);
+            float previousRight = -width;
+            foreach (var action in actions.OrderBy(button => ((RectTransform)button.transform).offsetMin.x))
+            {
+                var rect = (RectTransform)action.transform;
+                var label = action.GetComponentInChildren<TMP_Text>();
+                label.ForceMeshUpdate();
+                float expectedHeight = width <= 390 ? 24 : 30;
+                Assert.That(rect.rect.height, Is.EqualTo(expectedHeight));
+                Assert.That(rect.rect.width, Is.InRange(44f, 125f));
+                Assert.That(rect.offsetMin.x, Is.GreaterThan(previousRight));
+                Assert.That(rect.offsetMax.y, Is.EqualTo((stacked ? -91f : -41f) + expectedHeight * .5f));
+                Assert.That(label.isTextTruncated, Is.False);
+                Assert.That(rect.rect.height - action.image.raycastPadding.y - action.image.raycastPadding.w,
+                    Is.GreaterThanOrEqualTo(44));
+                previousRight = rect.offsetMax.x;
+            }
         }
 
         [Test]

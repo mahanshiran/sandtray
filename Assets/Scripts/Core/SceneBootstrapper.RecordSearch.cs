@@ -26,21 +26,24 @@ namespace Sandplay.Core
             var card = (RectTransform)box;
             ApplyHomeRoundedCorners(card.GetComponent<Image>(), 20f);
             bool compact = card.rect.width < 700;
-            foreach (var text in box.GetComponentsInChildren<TMP_Text>()) text.gameObject.SetActive(false);
-            var close = box.Find("Close");
-            if (close != null) {
-                close.GetComponent<Image>().color = Color.clear;
-                var rt = (RectTransform)close; rt.anchorMin = rt.anchorMax = new Vector2(1,1);
-                rt.pivot = Vector2.one; rt.anchoredPosition = new Vector2(-20,-20); rt.sizeDelta = new Vector2(44,44);
-                SearchIcon(close, Sandplay.UI.RecordSearchGlyph.Kind.Close, HomeMuted);
+            if (!PhoneFullPage)
+            {
+                foreach (var text in box.GetComponentsInChildren<TMP_Text>()) text.gameObject.SetActive(false);
+                var close = box.Find("Close");
+                if (close != null) {
+                    close.GetComponent<Image>().color = Color.clear;
+                    var rt = (RectTransform)close; rt.anchorMin = rt.anchorMax = new Vector2(1,1);
+                    rt.pivot = Vector2.one; rt.anchoredPosition = new Vector2(-20,-20); rt.sizeDelta = new Vector2(44,44);
+                    SearchIcon(close, Sandplay.UI.RecordSearchGlyph.Kind.Close, HomeMuted);
+                }
+                var badge = ClientRect(box, "SearchBadge", .026f,.875f,.062f,.09f);
+                badge.gameObject.AddComponent<Image>().color = HomeIsLight ? new Color(.93f,.97f,.97f) : HomeChromeButton;
+                ApplyHomeRoundedCorners(badge.GetComponent<Image>(), 10);
+                SearchIcon(badge, Sandplay.UI.RecordSearchGlyph.Kind.DocumentSearch, HomeTeal);
+                var heading = ClientText(box, Localization.Get("search.title"), 28, .108f,.912f,.73f,.055f,HomeText);
+                heading.fontStyle = FontStyles.Bold;
+                ClientText(box,F("Find boards, clients and your reports.","查找沙盘、来访者和你的报告。"),17,.108f,.866f,.73f,.045f,HomeMuted);
             }
-            var badge = ClientRect(box, "SearchBadge", .026f,.875f,.062f,.09f);
-            badge.gameObject.AddComponent<Image>().color = HomeIsLight ? new Color(.93f,.97f,.97f) : HomeChromeButton;
-            ApplyHomeRoundedCorners(badge.GetComponent<Image>(), 10);
-            SearchIcon(badge, Sandplay.UI.RecordSearchGlyph.Kind.DocumentSearch, HomeTeal);
-            var heading = ClientText(box, Localization.Get("search.title"), 28, .108f,.912f,.73f,.055f,HomeText);
-            heading.fontStyle = FontStyles.Bold;
-            ClientText(box,F("Find boards, clients and your reports.","查找沙盘、来访者和你的报告。"),17,.108f,.866f,.73f,.045f,HomeMuted);
             var dialog = _clientDialog;
             bool Current() => dialog != null && _clientDialog == dialog && backend == BackendClient.Instance &&
                 backend.UserId == account && backend.AccessToken == token && backend.UserType == role && manager == SessionManager.Instance;
@@ -90,7 +93,6 @@ namespace Sandplay.Core
             var divider = ClientRect(box,"SearchDivider",.026f,resultTop,.948f,0);
             divider.sizeDelta = new Vector2(0,1); divider.gameObject.AddComponent<Image>().color = HomeCardBorder;
             results = ClientScroll(box, "SearchResults", .026f, .20f, .948f, resultTop-.22f);
-            results.parent.GetComponent<Image>().color = Color.clear;
             empty = ClientRect(box,"EmptySearch",.026f,.21f,.948f,resultTop-.24f);
             var emptyBadge = ClientRect(empty,"EmptyIcon",.5f,.72f,0,0);
             emptyBadge.sizeDelta = new Vector2(112,112);
@@ -208,8 +210,6 @@ namespace Sandplay.Core
                 {
                     bool reportRow = entry.Kind == RecordKind.Report;
                     var row = ClientRow(results, "SearchResult", compact ? 152 : reportRow ? 144 : 116);
-                    SearchControl(row.GetComponent<Image>());
-                    ApplyHomeRoundedCorners(row.GetComponent<Image>(), 12);
                     var badge = ClientRect(row,"RecordIcon",0,.5f,0,0);
                     badge.pivot=new Vector2(0,.5f); badge.anchoredPosition=new Vector2(20,compact ? 22 : 0); badge.sizeDelta=new Vector2(58,58);
                     badge.gameObject.AddComponent<Image>().color=HomeIsLight ? new Color(.93f,.97f,.97f) : HomeChromeButton;
@@ -284,7 +284,7 @@ namespace Sandplay.Core
                         position.y=Mathf.Clamp(position.y,card.rect.yMin+80,card.rect.yMax-12);
                         var menu=ClientRect(overlay,"ActionsCard",.5f,.5f,0,0);
                         menu.pivot=new Vector2(1,1);menu.anchoredPosition=position;menu.sizeDelta=new Vector2(menuWidth,66);
-                        menu.gameObject.AddComponent<Image>();SearchControl(menu.GetComponent<Image>());ApplyHomeRoundedCorners(menu.GetComponent<Image>(),12);
+                        StylePopupSurface(menu.gameObject.AddComponent<Image>());
                         var archive=ClientButton(menu,entry.Archived?"search.restore_action":"search.archive_action",.025f,.08f,.95f,.84f,()=>
                         { RemoveReportOverlay(overlay.gameObject);ChangeArchive(entry); });
                         archive.GetComponent<Image>().color=Color.clear;
@@ -299,7 +299,7 @@ namespace Sandplay.Core
             {
                 if (!Current() || box.Find("SearchFilters") != null) return;
                 var panel = ClientRect(box, "SearchFilters", 0, 0, 1, 1);
-                panel.gameObject.AddComponent<Image>().color = HomeCard;
+                StylePopupSurface(panel.gameObject.AddComponent<Image>());
                 ClientText(panel, Localization.Get("search.filters"), 22, .04f, .88f, .92f, .09f, HomeText);
                 var fields = ClientScroll(panel, "FilterFields", .025f, .20f, .95f, .65f);
                 var message = ClientText(panel, Localization.Get("search.date_hint"), 12, .04f, .115f, .92f, .075f, HomeMuted);

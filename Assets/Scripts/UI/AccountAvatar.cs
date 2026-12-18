@@ -60,7 +60,8 @@ namespace Sandplay.UI
             Stretch(label.GetComponent<RectTransform>());
             var image = new GameObject("ProfilePhoto", typeof(RectTransform));
             image.transform.SetParent(transform, false);
-            photo = image.AddComponent<RawImage>();
+            photo = image.AddComponent<PortraitPhoto>();
+            SessionAvatars.AddPortraitRim(transform);
             photo.raycastTarget = false;
             Stretch(image.GetComponent<RectTransform>());
             photo.enabled = false;

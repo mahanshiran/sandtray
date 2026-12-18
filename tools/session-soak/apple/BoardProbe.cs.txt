@@ -1,0 +1,262 @@
+#if SANDTRAY_PHYSICAL_QA
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections;
+using UnityEngine;
+using TMPro;
+using UnityEngine.UI;
+using Sandplay.Data;
+using Sandplay.Objects;
+
+namespace Sandplay.Core
+{
+    // Compiled only into the separate QA application. Commands enter through its local data container.
+    public partial class SceneBootstrapper
+    {
+        [Serializable] private class QARequest
+        {
+            public string id, action, login, password, value;
+            public float x;
+        }
+
+        private string qaLastId = "", qaOutcome = "";
+        private bool qaLoadingModel;
+
+#if UNITY_IOS && !UNITY_EDITOR
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        private static extern void PhysicalQALog(string message);
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void CapturePhoneUnityLog()
+        {
+            Application.logMessageReceivedThreaded += (message, stack, type) =>
+                PhysicalQALog(type == LogType.Exception ? message + "\n" + stack : message);
+        }
+#endif
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void StartPairProbe()
+        {
+            var root = new GameObject("Physical QA observer");
+            DontDestroyOnLoad(root);
+            root.AddComponent<PhysicalQAClock>();
+        }
+
+        internal void QATick()
+        {
+            string dir = Path.Combine(Application.persistentDataPath, "PhysicalQA");
+            Directory.CreateDirectory(dir);
+            string cmd = Path.Combine(dir, "input.json");
+            if (File.Exists(cmd))
+            {
+                QARequest request = JsonUtility.FromJson<QARequest>(File.ReadAllText(cmd));
+                File.Delete(cmd);
+                if (request != null && request.id != qaLastId)
+                {
+                    qaLastId = request.id;
+                    qaOutcome = "accepted";
+                    try { QAAct(request); }
+                    catch (Exception ex) { qaOutcome = ex.Message; }
+                }
+            }
+            var net = NetworkBootstrapper.Instance;
+            var placer = FindObjectOfType<ObjectPlacer>();
+            var board = placer?.PlacedObjects.Where(p => p != null).Select(p => new {
+                item = p.NetworkItem?.id ?? p.ObjectData?.name, x=p.transform.position.x, y=p.transform.position.y,
+                z=p.transform.position.z, netId=p.NetworkId
+            }).ToArray();
+            var state = new {
+                utc = DateTime.UtcNow, focused = Application.isFocused, generation = PhysicalQAClock.Generation, hostedId = (_hostingRecovery ?? _guestRecovery)?.Id, qaLastId, qaOutcome, signedIn = BackendClient.Instance?.IsLoggedIn,
+                account = BackendClient.Instance?.UserName, room = net?.RoomCode, host = net?.IsHost,
+                online=net?.IsOnline, peers=net?.ConnectedClients, role=GameManager.Instance?.NetworkRole.ToString(),
+                ready=SessionManager.Instance?.BoardReady, boardName=SessionManager.Instance?.CurrentBoardName,
+                editor=net?.SessionEditorName, board, userId=BackendClient.Instance?.UserId,
+                runningTest=_runningTestId, schedules=_scheduleRowActions.Keys.ToArray(),
+                watching=_testReviewChrome!=null, reportEditor=FindObjectOfType<Sandplay.UI.RichReportEditor>()?.Ready==true,
+                reportRows=_therapistReportList?.GetComponentsInChildren<TMP_Text>(false).Select(t=>t.text).ToArray(),
+                showingDone=_reportWorkDone,
+                formButtons=_clientDialog?.GetComponentsInChildren<Button>(false).Select(b=>b.name).ToArray(),
+                formFields=_clientDialog?.GetComponentsInChildren<TMP_InputField>(false).Select(f=>f.name).ToArray()
+            };
+            var path = Path.Combine(dir, "state.json");
+            File.WriteAllText(path + ".tmp", Newtonsoft.Json.JsonConvert.SerializeObject(state));
+            if (File.Exists(path)) File.Replace(path + ".tmp",path,null);
+            else File.Move(path + ".tmp",path);
+        }
+
+        private void QAAct(QARequest q)
+        {
+            var net = NetworkBootstrapper.Instance;
+            switch (q.action)
+            {
+                case "newProfile":
+                    ShowClientEditor(null);
+                    break;
+                case "newAccount":
+                    GameObject.Find("ClientUsername").GetComponent<TMP_InputField>().text=q.login;
+                    GameObject.Find("ClientPassword").GetComponent<TMP_InputField>().text=q.password;
+                    QAFormButton(F("Create account","创建账号"));
+                    break;
+                case "finishProfile":
+                    var fields=_clientDialog.GetComponentsInChildren<TMP_InputField>(false);
+                    fields.Single(f=>f.name=="clients.name").text=q.value;
+                    fields.Single(f=>f.name=="clients.email_required").text=q.login;
+                    _clientDialog.GetComponentsInChildren<Toggle>(false).Single(t=>t.name=="ClientSelfToggle").isOn=true;
+                    QAFormButton("clients.save");
+                    break;
+                case "setupLibrary":
+                    QAFormButton(F("Start an empty private library","新建空白私有资料库"));
+                    break;
+                case "newSchedule":
+                    ShowTestScheduleDialog();
+                    break;
+                case "scheduleProfiles":
+                    foreach (string contact in q.value.Split(','))
+                    {
+                        var row=_clientDialog.GetComponentsInChildren<TMP_Text>(false).Single(t=>t.text==contact).transform.parent;
+                        var choose=row.GetComponentInChildren<Button>();
+                        if(!choose.interactable) throw new Exception("Profile unavailable for scheduling");
+                        choose.onClick.Invoke();
+                    }
+                    var decrease=_clientDialog.GetComponentsInChildren<Button>(false).Single(b=>b.name=="−");
+                    for(int i=0;i<24;i++) decrease.onClick.Invoke();
+                    QAFormButton(ScheduleSandtraySessionsLabel);
+                    break;
+                case "logout":
+                    BackendClient.Instance.SignOut();
+                    break;
+                case "schedules":
+                    ShowSchedules();
+                    SetScheduleFilter((int)q.x);
+                    break;
+                case "prepare":
+                    if (!_scheduleRowActions.TryGetValue(q.value,out var listed) ||
+                        listed.Session.client_id!=BackendClient.Instance.UserId) throw new Exception("Assignment is not in this client's schedule");
+                    ShowTestWaitingRoom(listed.Session);
+                    break;
+                case "watch":
+                    OpenScheduleWatch(q.value);
+                    break;
+                case "submit":
+                    if (_runningTestId!=q.value) throw new Exception("Incorrect running assignment");
+                    if (_scheduledTestSubmit!=null && _scheduledTestSubmit.isActiveAndEnabled && _scheduledTestSubmit.interactable)
+                        _scheduledTestSubmit.onClick.Invoke();
+                    else
+                    {
+                        ReturnToMenu();
+                        var confirm=_clientDialog.GetComponentsInChildren<Button>(false).Single(b=>
+                            b.GetComponentInChildren<TMP_Text>()?.text==F("Submit and exit","提交并退出"));
+                        confirm.onClick.Invoke();
+                    }
+                    break;
+                case "openReport":
+                    var reportRow=_therapistReportList.Cast<Transform>().Single(row=>row.name=="ReportWork" &&
+                        row.GetComponentsInChildren<TMP_Text>(false).Any(label=>label.text==q.value));
+                    reportRow.GetComponentsInChildren<Button>(false).Single(button=>button.interactable &&
+                        button.GetComponentInChildren<TMP_Text>()?.text==F("Write report","撰写报告")).onClick.Invoke();
+                    break;
+                case "reportList":
+                    ShowHomeSection("reports");
+                    (q.x>0?_reportDoneTab:_reportPendingTab).onClick.Invoke();
+                    break;
+                case "writeReport":
+                    var editor=FindObjectOfType<Sandplay.UI.RichReportEditor>();
+                    if(editor==null || !editor.Ready) throw new Exception("Report editor not ready");
+                    var web=editor.GetComponentInChildren<Gree.UnityWebView.WebViewObject>(true);
+                    string note=Newtonsoft.Json.JsonConvert.SerializeObject(q.value);
+                    web.EvaluateJS("(()=>{const editor=document.querySelector('.ProseMirror[contenteditable=true]');" +
+                        "editor.focus();const range=document.createRange();range.selectNodeContents(editor.querySelector('p'));" +
+                        "range.collapse(false);const selection=window.getSelection();selection.removeAllRanges();" +
+                        "selection.addRange(range);document.execCommand('insertText',false,"+note+");})();");
+                    break;
+                case "saveReport":
+                    var save=_clientDialog.GetComponentsInChildren<Button>(false).Single(b=>b.name=="manual.save");
+                    if(!save.interactable) throw new Exception("Report save unavailable");
+                    save.onClick.Invoke();
+                    break;
+                case "login":
+                    BackendClient.Instance.Login(q.login,q.password,_ => { qaOutcome="signed in"; ShowMainMenu(); }, e => qaOutcome=e);
+                    break;
+                case "host":
+                    if (!BackendClient.Instance.IsTherapistAccount) throw new Exception("Therapist login required");
+                    _pendingHostMode=HostMode.Cloud; _hostTherapistMode=false;
+                    EnterSandbox(q.value, true);
+                    break;
+                case "rehost":
+                    var recovery = SavedRecovery(true, immediateOnly: true);
+                    if (recovery == null || recovery.BoardName != q.value)
+                        throw new Exception("No recovery entry for the test board");
+                    ResumeHost(recovery);
+                    break;
+                case "join":
+                    ShowJoinPanel();
+                    var field=GameObject.Find("RoomCodeInput")?.GetComponent<TMP_InputField>();
+                    var join=GameObject.Find("Btn_CloudJoin")?.GetComponent<Button>();
+                    if (field==null || join==null) throw new Exception("Join panel unavailable");
+                    field.text=q.value;
+                    if (!join.interactable) throw new Exception("Join button disabled");
+                    join.onClick.Invoke();
+                    break;
+                case "grant":
+                    if (!net.IsHost || net.SessionParticipants.Count!=1) throw new Exception("Expected host and one peer");
+                    net.SetSessionEditor(q.value=="client" ? net.SessionParticipants[0].Token : null);
+                    break;
+                case "place":
+                    if (!GameManager.Instance.IsPatient || qaLoadingModel) throw new Exception("Editor unavailable");
+                    StartCoroutine(QAPlace(q.x));
+                    break;
+                case "move":
+                    if (!GameManager.Instance.IsPatient) throw new Exception("Editing permission unavailable");
+                    var p=FindObjectOfType<ObjectPlacer>().PlacedObjects.Single();
+                    var before=p.transform.position;
+                    var after=new Vector3(q.x,before.y,before.z);
+                    UndoManager.Instance.Execute(new MoveObjectCommand(p,before,p.transform.rotation,after,p.transform.rotation));
+                    EventBus.Publish(new ObjectTransformedEvent {PlacedObject=p});
+                    break;
+            }
+        }
+
+        private void QAFormButton(string name)
+        {
+            var button=_clientDialog.GetComponentsInChildren<Button>(false).Single(b=>b.name==name);
+            if(!button.interactable) throw new Exception("Form action unavailable");
+            button.onClick.Invoke();
+        }
+
+        private IEnumerator QAPlace(float x)
+        {
+            qaLoadingModel=true;
+            var placer=FindObjectOfType<ObjectPlacer>();
+            var item=NetworkCatalogRegistry.Snapshot().FirstOrDefault(i => BundledCatalog.Contains(i));
+            if (placer!=null && item!=null)
+            {
+                yield return NetworkCatalogRegistry.EnsureLoaded(this,item);
+                if (item.LoadedPrefab!=null && GameManager.Instance.IsPatient)
+                {
+                    var cmd=new PlaceNetworkObjectCommand(placer,item,new Vector3(x,0f,0f),Quaternion.identity,1f);
+                    UndoManager.Instance.Execute(cmd);
+                    qaOutcome=cmd.PlacedObject!=null ? "placed" : "placement failed";
+                }
+                else qaOutcome="Model or editor unavailable";
+            }
+            else qaOutcome="Board or bundled catalog unavailable";
+            qaLoadingModel=false;
+        }
+    }
+
+    internal sealed class PhysicalQAClock : MonoBehaviour
+    {
+        internal static readonly string Generation = Guid.NewGuid().ToString("N");
+        private float next;
+        private void OnApplicationPause(bool paused) => Debug.Log("[PhysicalQA] paused=" + paused);
+        private void OnApplicationFocus(bool focused) => Debug.Log("[PhysicalQA] focused=" + focused);
+        private void Start() => Debug.Log("[PhysicalQA] data=" + Application.persistentDataPath);
+        private void Update()
+        {
+            if (Time.realtimeSinceStartup<next) return;
+            next=Time.realtimeSinceStartup+1;
+            FindObjectOfType<SceneBootstrapper>()?.QATick();
+        }
+    }
+}
+#endif

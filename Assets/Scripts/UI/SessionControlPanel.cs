@@ -9,6 +9,7 @@ namespace Sandplay.UI
     public sealed class SessionControlPanel : MonoBehaviour
     {
         public System.Action<SessionProfile> OpenProfile;
+        public System.Action OpenEnvironment;
         public const float ToolbarWidth = 206f;
         private GameObject panel;
         private TMP_FontAsset font;
@@ -140,6 +141,7 @@ namespace Sandplay.UI
             // Fit the actual controls instead of leaving a large empty sheet.
             if (expanded && net.IsHost)
                 layout.height = Mathf.Min(layout.height, 72 + (stacked ? 108 : 56)
+                    + (OpenEnvironment != null ? 52 : 0)
                     + Mathf.Max(56, net.SessionParticipants.Count * (stacked ? 160 : 108)));
             rt.anchoredPosition = new Vector2(layout.xMax - available.x, layout.y);
             rt.sizeDelta = layout.size;
@@ -198,7 +200,7 @@ namespace Sandplay.UI
             cr.anchorMin = new Vector2(0, 1); cr.anchorMax = Vector2.one; cr.pivot = new Vector2(.5f, 1);
             float innerWidth = width - 24;
             float half = (innerWidth - 8) / 2;
-            float controlsHeight = stacked ? 116 : 64;
+            float controlsHeight = (stacked ? 116 : 64) + (OpenEnvironment != null ? 52 : 0);
             float rowHeight = stacked ? 160 : 108;
             cr.sizeDelta = new Vector2(0, controlsHeight + Mathf.Max(56, net.SessionParticipants.Count * rowHeight));
             // All management actions scroll, so short landscape screens retain access.
@@ -208,6 +210,17 @@ namespace Sandplay.UI
             var takeControl = AddStyledButton(content.transform, Localization.Get("session.take_control"), stacked ? 4 : half + 12,
                 stacked ? 56 : 4, stacked ? innerWidth : half, () => net.SetSessionEditor(null), ButtonTone.Primary);
             takeControl.name = "session.take_control"; AddButtonGlyph(takeControl, MeetingHudGlyph.Kind.Edit);
+            if (OpenEnvironment != null)
+            {
+                var environment = AddStyledButton(content.transform, Localization.Get("settings.environment"),
+                    4, stacked ? 108 : 56, innerWidth, () =>
+                    {
+                        expanded = false;
+                        previous = null;
+                        OpenEnvironment?.Invoke();
+                    }, ButtonTone.Neutral);
+                environment.name = "session.environment";
+            }
             AddDivider(content.transform, controlsHeight - 5, innerWidth);
             var scroll = viewport.GetComponent<ScrollRect>(); scroll.viewport = vr; scroll.content = cr; scroll.horizontal = false;
             participantScroll = scroll;
@@ -261,20 +274,12 @@ namespace Sandplay.UI
             image.color = tone switch {
                 ButtonTone.Primary => new Color(.08f, .48f, .52f),
                 ButtonTone.Danger => new Color(.42f, .09f, .11f, .72f),
-                ButtonTone.Quiet => new Color(1f, 1f, 1f, .055f),
-                _ => new Color(1f, 1f, 1f, .10f)
+                ButtonTone.Quiet => new Color32(38, 61, 66, 255),
+                _ => SandtrayActionButton.Fill(false)
             };
             go.GetComponent<Image>().sprite = Rounded();
             go.GetComponent<Image>().type = Image.Type.Sliced;
-            var colors = go.GetComponent<Button>().colors;
-            colors.highlightedColor = tone == ButtonTone.Danger ? new Color(.58f, .14f, .16f, .86f)
-                : tone == ButtonTone.Primary ? new Color(.10f, .56f, .58f, .96f)
-                : new Color(1f, 1f, 1f, .16f);
-            colors.pressedColor = tone == ButtonTone.Primary ? new Color(.04f, .35f, .39f)
-                : tone == ButtonTone.Danger ? new Color(.34f, .06f, .08f, .9f)
-                : new Color(1f, 1f, 1f, .07f);
-            colors.disabledColor = image.color;
-            go.GetComponent<Button>().colors = colors;
+            SandtrayActionButton.ApplyTint(go.GetComponent<Button>());
             if (action != null) go.GetComponent<Button>().onClick.AddListener(action);
             else go.GetComponent<Button>().interactable = false;
             var label = new GameObject("Label", typeof(RectTransform)); label.transform.SetParent(go.transform, false);

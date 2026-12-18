@@ -3,6 +3,10 @@
 #import <CloudPushSDK/CloudPushSDK.h>
 #import "UnityAppController.h"
 
+void SandtrayWeChatRegister(void);
+BOOL SandtrayWeChatHandleURL(NSURL *url);
+BOOL SandtrayWeChatHandleActivity(NSUserActivity *activity);
+
 static NSString *spState=@"not_enabled", *spTap=@"", *spForeground=@"", *spToken=@"";
 static BOOL spStarting=NO,spWanted=NO;
 static NSUInteger spEpoch=0;
@@ -19,10 +23,19 @@ static void SPApplyChatBadge() {
 @implementation SandtrayPushController
 - (BOOL)application:(UIApplication*)app didFinishLaunchingWithOptions:(NSDictionary*)options {
     BOOL result=[super application:app didFinishLaunchingWithOptions:options];
+    SandtrayWeChatRegister();
     [UNUserNotificationCenter currentNotificationCenter].delegate=self;
     NSDictionary *notice=options[UIApplicationLaunchOptionsRemoteNotificationKey];
     if(notice)spTap=[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:notice options:0 error:nil] encoding:NSUTF8StringEncoding];
     return result;
+}
+- (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary<NSString *, id> *)options {
+    return SandtrayWeChatHandleURL(url) || [super application:app openURL:url options:options];
+}
+- (BOOL)application:(UIApplication *)app continueUserActivity:(NSUserActivity *)activity
+  restorationHandler:(void (^)(NSArray<id<UIUserActivityRestoring>> *))restorationHandler {
+    return SandtrayWeChatHandleActivity(activity) ||
+        [super application:app continueUserActivity:activity restorationHandler:restorationHandler];
 }
 - (void)application:(UIApplication*)app didRegisterForRemoteNotificationsWithDeviceToken:(NSData*)token {
     // Unity omits this optional callback when UNITY_USES_REMOTE_NOTIFICATIONS is off.

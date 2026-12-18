@@ -144,7 +144,7 @@ namespace Sandplay.Core
             delivery.profile_optional = true;
 
             var overlay = ClientRect(host, "ReportRecipientReview", 0, 0, 1, 1);
-            overlay.gameObject.AddComponent<Image>().color = HomeCard;
+            StylePopupSurface(overlay.gameObject.AddComponent<Image>());
             var reviewTitle = title == null ? null : ClientText(overlay, title, 20, .035f, .90f, .93f, .08f, HomeText);
             var preview = ClientRect(overlay, "ReportToSend", .035f, .045f, .441f, .84f);
             var sidebar = ClientRect(overlay, "Recipients", .501f, .045f, .464f, .84f);

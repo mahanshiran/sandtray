@@ -100,8 +100,7 @@ namespace Sandplay.Data
             if (!CanSaveActiveBoard) return false;
             try
             {
-                var snapshot = CaptureSession(CurrentBoardName);
-                if (snapshot == null) throw new InvalidOperationException("Board is not ready.");
+                var snapshot = CaptureValidatedSession(CurrentBoardName);
                 string content = SceneSignature(snapshot);
                 if (content == _lastSavedContent)
                 {
@@ -110,8 +109,7 @@ namespace Sandplay.Data
                     PublishSaveStatus("save.saved");
                     return true;
                 }
-                SaveSession(CurrentBoardName);
-                _lastSavedContent = content;
+                SaveSnapshot(snapshot, content);
                 PublishSaveStatus("save.saved");
                 return true;
             }
@@ -130,7 +128,7 @@ namespace Sandplay.Data
             return Hash128.Compute(JsonUtility.ToJson(new SessionData
             {
                 SessionName = data.SessionName, SandboxWidth = data.SandboxWidth,
-                SandboxDepth = data.SandboxDepth, CircularTray = data.CircularTray, HeightmapResolution = data.HeightmapResolution,
+                SandboxDepth = data.SandboxDepth, CircularTray = data.CircularTray, Environment = data.Environment, HeightmapResolution = data.HeightmapResolution,
                 HeightmapBase64 = data.HeightmapBase64, SplatmapBase64 = data.SplatmapBase64,
                 PlacedObjects = data.PlacedObjects
             })).ToString();

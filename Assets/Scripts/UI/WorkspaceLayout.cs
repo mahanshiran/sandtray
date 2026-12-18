@@ -56,6 +56,7 @@ namespace Sandplay.UI
             card.pivot = new Vector2(.5f, 0);
             card.offsetMin = Vector2.zero;
             card.offsetMax = new Vector2(0, height);
+            BottomSafeAreaFill.Attach(card);
         }
 
         internal static void Bottom(Transform control, float left, float right, float bottom, float height,

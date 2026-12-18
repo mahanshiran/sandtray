@@ -17,11 +17,13 @@ namespace Sandplay.UI
             NativeFilePicker.PickFile(Load,new[]{NativeFilePicker.ConvertExtensionToFileType("pdf"),NativeFilePicker.ConvertExtensionToFileType("png"),NativeFilePicker.ConvertExtensionToFileType("jpg")});
 #elif UNITY_WEBGL
             busy=false;failure?.Invoke("Certificate uploads are available in the mobile and desktop apps.");
+#elif UNITY_STANDALONE_OSX
+            StartCoroutine(MacFilePicker.Pick("Certificate", "pdf,png,jpg,jpeg", Load));
 #else
             StartCoroutine(Desktop());
 #endif
         }
-#if !UNITY_EDITOR && !UNITY_ANDROID && !UNITY_IOS && !UNITY_WEBGL
+#if !UNITY_EDITOR && !UNITY_ANDROID && !UNITY_IOS && !UNITY_WEBGL && !UNITY_STANDALONE_OSX
         IEnumerator Desktop()
         {
             if(SimpleFileBrowser.FileBrowser.IsOpen){busy=false;yield break;}

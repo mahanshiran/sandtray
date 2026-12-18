@@ -19,7 +19,7 @@ namespace Sandplay.Core
             box.anchorMin=box.anchorMax=new Vector2(.5f,.5f);
             box.sizeDelta=new Vector2(Mathf.Min(620,available.x-24),Mathf.Min(560,available.y-24));
             box.anchoredPosition=Vector2.zero;
-            box.gameObject.AddComponent<Image>().color=new Color(.09f,.14f,.21f);
+            StylePopupSurface(box.gameObject.AddComponent<Image>());
             ClientText(box,F("Report message","举报消息"),21,.04f,.86f,.92f,.11f,HomeText);
             var notice=ClientText(box,F("Choose a reason. Only this message and your report are sent for review.","请选择原因。仅将此消息和你的举报提交审核。"),13,.04f,.70f,.92f,.14f,HomeMuted);
             notice.enableWordWrapping=true;

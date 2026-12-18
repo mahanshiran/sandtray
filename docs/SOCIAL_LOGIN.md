@@ -122,7 +122,19 @@ never merge accounts manually without verifying ownership of both identities.
   Returns pending, failed + error code, expired, or complete + access/refresh/user.
   Complete credentials are consumed once. If the final response is lost, retry sign-in.
 
-Attempts expire in five minutes; starts remove records expired for over an hour.
+Google and Apple attempts expire in five minutes. Starts remove records expired for over an hour.
+
+## WeChat sign-in for Mainland China
+
+The app offers native WeChat sign-in on an iPhone when WeChat is installed and the Hangzhou API advertises `wechat_ios`. Configure the mobile app's public AppID and server AppSecret as `WECHAT_IOS_APP_ID` and `WECHAT_IOS_APP_SECRET` in the Hangzhou environment. The app uses the iOS bundle ID `com.mahanshiran.sandtray` and Universal Link `https://sandtray-api.mahanshiran.com/wechat/ios/`. Register that link and bundle ID under the approved WeChat **Mobile Application → iOS App**, and confirm the app has WeChat Login permissions. The HTTPS association file is served at `/.well-known/apple-app-site-association`. The iOS build adds the associated-domain entitlement and installs the WeChat SDK. Network exchange and profile import remain on the Hangzhou server. First-time users verify their email inside Sandtray.
+
+### Browser QR setup
+
+WeChat uses the Open Platform website-app QR flow in the system browser. The Hangzhou API advertises it only when both `WECHAT_OAUTH_CLIENT_ID` (AppID) and `WECHAT_OAUTH_CLIENT_SECRET` (AppSecret) are configured in its server environment. Apply the backend migrations before enabling the provider. The sign-in attempt allows ten minutes for the scan and first-time email verification.
+
+Use an approved website application in WeChat Open Platform with `sandtray-api.mahanshiran.com` as the authorized callback domain. The application uses `https://sandtray-api.mahanshiran.com/api/auth/social/wechat/callback/` as the return URL.
+
+First-time users verify an unused email address to create a Mainland China account. Returning users sign in by scanning the QR code. Sandtray imports the nickname and avatar that WeChat shares, refreshes the WeChat avatar at sign-in, and preserves a custom Sandtray name or photo. The client uses Tencent's [WeChat app artwork](https://apps.apple.com/us/app/wechat/id414478124).
 Verification uses fixed provider token/JWKS endpoints, RS256 signatures, issuer,
 audience, expiry, subject and nonce; Google also uses PKCE. New accounts require a
 verified email. Existing identity logins work when Apple omits email on later logins.

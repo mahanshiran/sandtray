@@ -169,7 +169,7 @@ namespace Sandplay.Core
             var scrollGo = new GameObject("Scroll", typeof(RectTransform));
             scrollGo.transform.SetParent(_replaysPanel.transform, false);
             var scrollImg = scrollGo.AddComponent<Image>();
-            scrollImg.color = new Color(0.08f, 0.10f, 0.13f, 0.85f);
+            scrollImg.color = HomeCard;
             ApplyRoundedCorners(scrollImg);
             var scrollRT = scrollGo.GetComponent<RectTransform>();
             scrollRT.anchorMin = new Vector2(0.1f, 0.08f);
@@ -188,7 +188,7 @@ namespace Sandplay.Core
             contentRT.pivot = new Vector2(0.5f, 1f);
             var vlg = contentGo.AddComponent<VerticalLayoutGroup>();
             vlg.padding = new RectOffset(10, 10, 10, 10);
-            vlg.spacing = 8;
+            vlg.spacing = 0;
             vlg.childForceExpandWidth = true;
             vlg.childForceExpandHeight = false;
             vlg.childControlWidth = true;
@@ -312,10 +312,8 @@ namespace Sandplay.Core
             var row = new GameObject("Row_" + Path.GetFileNameWithoutExtension(path), typeof(RectTransform));
             row.transform.SetParent(parent, false);
             var rowImg = row.AddComponent<Image>();
-            rowImg.color = canPlay
-                ? new Color(0.14f, 0.17f, 0.22f, 0.9f)
-                : new Color(0.11f, 0.12f, 0.15f, 0.82f);
-            ApplyRoundedCorners(rowImg);
+            rowImg.color = HomeCard;
+            if (parent.GetComponent<VerticalLayoutGroup>() != null) AddListDivider(row.transform);
             var rowLE = row.AddComponent<LayoutElement>();
             rowLE.minHeight = 86;
 
@@ -346,7 +344,7 @@ namespace Sandplay.Core
             nameTxt.fontSize = 15;
             nameTxt.fontStyle = FontStyles.Bold;
             nameTxt.alignment = TextAlignmentOptions.MidlineLeft;
-            nameTxt.color = Color.white;
+            nameTxt.color = HomeText;
             var nameRT = nameGo.GetComponent<RectTransform>();
             nameRT.anchorMin = new Vector2(0f, 0.52f);
             nameRT.anchorMax = new Vector2(0.52f, 0.95f);
@@ -368,7 +366,7 @@ namespace Sandplay.Core
             subTxt.font = GetUIFont();
             subTxt.fontSize = 11;
             subTxt.alignment = TextAlignmentOptions.TopLeft;
-            subTxt.color = new Color(0.65f, 0.70f, 0.78f, 0.9f);
+            subTxt.color = HomeMuted;
             var subRT = subGo.GetComponent<RectTransform>();
             subRT.anchorMin = new Vector2(0f, 0.05f);
             subRT.anchorMax = new Vector2(0.52f, 0.50f);
@@ -422,7 +420,6 @@ namespace Sandplay.Core
             else
                 Place(card,index*.253f,0,.241f,1);
             card.GetComponent<Image>().color=HomeCard;
-            var outline=card.gameObject.AddComponent<Outline>();outline.effectColor=latest?HomePrimary:HomeCardBorder;outline.effectDistance=new Vector2(1,-1);
             SessionPlayer.TryPeek(path,out var meta);
             string board=string.IsNullOrEmpty(meta.BoardName)?Path.GetFileNameWithoutExtension(path):meta.BoardName;
             var thumb=(RectTransform)card.Find("Thumb");Place(thumb,.05f,.34f,.90f,.62f);
@@ -431,7 +428,7 @@ namespace Sandplay.Core
             var title=card.Find("Name").GetComponent<TextMeshProUGUI>();title.text=board;title.color=HomeText;title.fontSize=14;title.enableWordWrapping=false;title.overflowMode=TextOverflowModes.Ellipsis;
             Place(title.rectTransform,.05f,.22f,.73f,.10f);
             var sub=card.Find("Sub").GetComponent<TextMeshProUGUI>();sub.color=HomeMuted;sub.fontSize=10;
-            try{var file=new FileInfo(path);sub.text=file.LastWriteTime.ToString("g",Localization.Culture)+"\n"+F($"{meta.EventCount} events",$"{meta.EventCount} 个事件")+$" · {file.Length/1024} KB";}catch{sub.text="";}
+            try{var file=new FileInfo(path);sub.text=file.LastWriteTime.ToString("g",Localization.Culture)+"\n"+Localization.Text("{0} events","{0} 个事件",meta.EventCount)+$" · {file.Length/1024} KB";}catch{sub.text="";}
             Place(sub.rectTransform,.05f,.115f,.90f,.09f);
             // Replay headers store the saved board name; resolve its current client assignment.
             // Do not infer clients from display names or partial filename matches.
@@ -457,12 +454,10 @@ namespace Sandplay.Core
                 var menu=ClientRect(overlay,"Actions",.5f,.5f,0,0);menu.pivot=new Vector2(1,1);menu.sizeDelta=new Vector2(160,94);
                 var corners=new Vector3[4];((RectTransform)more.transform).GetWorldCorners(corners);var point=overlay.InverseTransformPoint(corners[3]);
                 menu.anchoredPosition=new Vector2(Mathf.Clamp(point.x,overlay.rect.xMin+168,overlay.rect.xMax-8),Mathf.Clamp(point.y-4,overlay.rect.yMin+102,overlay.rect.yMax-8));
-                var bg=menu.gameObject.AddComponent<Image>();bg.color=HomeCard;ApplyHomeRoundedCorners(bg,8);
-                var edge=menu.gameObject.AddComponent<Outline>();edge.effectColor=HomeCardBorder;edge.effectDistance=new Vector2(1,-1);
-                var shadow=menu.gameObject.AddComponent<Shadow>();shadow.effectColor=new Color(0,0,0,.15f);shadow.effectDistance=new Vector2(0,-3);
+                StylePopupSurface(menu.gameObject.AddComponent<Image>());
                 var ex=ClientButton(menu,F("Export","导出"),.05f,.52f,.9f,.42f,()=>{CloseBoardOverflowMenu();export.onClick.Invoke();});
                 var del=ClientButton(menu,Localization.Get("replays.delete"),.05f,.04f,.9f,.42f,()=>{CloseBoardOverflowMenu();delete.onClick.Invoke();});
-                foreach(var btn in new[]{ex,del}){btn.GetComponent<Image>().color=HomeCard;var label=btn.GetComponentInChildren<TextMeshProUGUI>();label.alignment=TextAlignmentOptions.Left;label.rectTransform.offsetMin=new Vector2(34,0);}
+                foreach(var btn in new[]{ex,del}){btn.GetComponent<Image>().color=PopupSurface;var label=btn.GetComponentInChildren<TextMeshProUGUI>();label.alignment=TextAlignmentOptions.Left;label.rectTransform.offsetMin=new Vector2(34,0);}
                 del.GetComponentInChildren<TextMeshProUGUI>().color=new Color(.8f,.13f,.15f);
                 var glyph=ClientRect(del.transform,"Trash",.05f,.23f,.16f,.54f).gameObject.AddComponent<BoardMenuIcon>();glyph.Kind="Delete";glyph.color=new Color(.8f,.13f,.15f);glyph.raycastTarget=false;
                 var arrow=ClientText(ex.transform,"↓",20,.05f,0,.16f,1,HomeText);arrow.alignment=TextAlignmentOptions.Center;
@@ -545,11 +540,7 @@ namespace Sandplay.Core
             var box = new GameObject("Box", typeof(RectTransform));
             box.transform.SetParent(overlay.transform, false);
             var boxImg = box.AddComponent<Image>();
-            boxImg.color = HomeCard;
-            ApplyHomeRoundedCorners(boxImg, 14f);
-            var outline = box.AddComponent<Outline>();
-            outline.effectColor = HomeCardBorder;
-            outline.effectDistance = new Vector2(1,-1);
+            StylePopupSurface(boxImg);
             var boxRT = box.GetComponent<RectTransform>();
             boxRT.anchorMin = new Vector2(0.5f, 0.5f);
             boxRT.anchorMax = new Vector2(0.5f, 0.5f);
@@ -1657,7 +1648,7 @@ namespace Sandplay.Core
             var content = ClientScroll(_replayReportPanel.transform, "Timeline notes", .04f, .12f, .92f, .675f);
             if (content.TryGetComponent(out VerticalLayoutGroup notesLayout))
             {
-                notesLayout.spacing = 5;
+                notesLayout.spacing = 0;
                 notesLayout.padding = new RectOffset(5, 11, 5, 5);
             }
             var notes = _replayReview?.Notes != null
@@ -1696,8 +1687,8 @@ namespace Sandplay.Core
             var row = new GameObject("ReplayNote_" + note.Id, typeof(RectTransform));
             row.transform.SetParent(parent, false);
             var rowImage = row.AddComponent<Image>();
-            rowImage.color = HomeIsLight ? new Color(.985f, .988f, .986f) : new Color(.055f, .105f, .12f);
-            ApplyHomeRoundedCorners(rowImage, 8f);
+            rowImage.color = HomeCard;
+            AddListDivider(row.transform);
             var rowButton = row.AddComponent<Button>();
             rowButton.targetGraphic = rowImage;
             rowButton.transition = Selectable.Transition.None;
@@ -1770,11 +1761,7 @@ namespace Sandplay.Core
             var card = ClientRect(_replayNoteDialog.transform, "Card", .5f, .5f, 0, 0);
             card.sizeDelta = new Vector2(540, 500);
             var cardImage = card.gameObject.AddComponent<Image>();
-            cardImage.color = HomeCard;
-            ApplyHomeRoundedCorners(cardImage, 14f);
-            var edge = card.gameObject.AddComponent<Outline>();
-            edge.effectColor = HomeCardBorder;
-            edge.effectDistance = new Vector2(1, -1);
+            StylePopupSurface(cardImage);
             ClientText(card, existing == null ? F("Add timeline note", "添加时间轴注释") : F("Edit timeline note", "编辑时间轴注释"),
                 21, .06f, .87f, .73f, .09f, HomeText).fontStyle = FontStyles.Bold;
             ClientButton(card, "×", .84f, .88f, .10f, .075f, CloseReplayNoteDialog);

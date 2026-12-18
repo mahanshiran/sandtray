@@ -10,6 +10,10 @@ const labels = {
   de: ['Bericht bearbeiten', 'Ausschneiden', 'Kopieren', 'Einfügen', 'Bild löschen', 'Alles auswählen', 'Die Zwischenablage ist nicht verfügbar. Verwenden Sie die Tastenkombination.'],
   ja: ['レポートを編集', '切り取り', 'コピー', '貼り付け', '画像を削除', 'すべて選択', 'クリップボードにアクセスできません。キーボードショートカットを使用してください。'],
   cs: ['Upravit zprávu', 'Vyjmout', 'Kopírovat', 'Vložit', 'Odstranit obrázek', 'Vybrat vše', 'Schránka není dostupná. Použijte klávesovou zkratku.'],
+  'zh-Hant': ['編輯報告', '剪下', '複製', '貼上', '刪除圖片', '全選', '無法存取剪貼簿，請使用剪貼簿快捷鍵。'],
+  it: ['Modifica rapporto', 'Taglia', 'Copia', 'Incolla', 'Elimina immagine', 'Seleziona tutto', 'Gli appunti non sono disponibili. Usa la scorciatoia da tastiera.'],
+  ru: ['Редактировать отчёт', 'Вырезать', 'Копировать', 'Вставить', 'Удалить изображение', 'Выбрать всё', 'Буфер обмена недоступен. Используйте сочетание клавиш.'],
+  ko: ['보고서 편집', '잘라내기', '복사', '붙여넣기', '이미지 삭제', '모두 선택', '클립보드에 접근할 수 없습니다. 단축키를 사용하세요.'],
 };
 
 export function reportContextMenu(getEditor, send, insertImage, notice) {
@@ -39,7 +43,7 @@ export function reportContextMenu(getEditor, send, insertImage, notice) {
   function configure(language, useNativeClipboard) {
     close();
     nativeClipboard = useNativeClipboard;
-    strings = labels[language?.split('-')[0]] ?? labels.en;
+    strings = labels[language] ?? labels[language?.split('-')[0]] ?? labels.en;
     menu.setAttribute('aria-label', strings[0]);
     buttons.forEach((button, index) => button.textContent = strings[index + 1]);
   }

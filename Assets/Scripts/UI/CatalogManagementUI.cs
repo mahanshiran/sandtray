@@ -702,19 +702,17 @@ namespace Sandplay.UI
 
         private Button Button(Transform parent, string name, string title, Color background, Color foreground, Action onClick)
         {
-            bool secondary = !Light && (ColorsMatch(background, Raised) ||
+            bool secondary = (ColorsMatch(background, Raised) ||
                 (!string.IsNullOrEmpty(title) && ColorsMatch(background, Surface)));
             var rt = Rect(parent, name, Vector2.zero, Vector2.one);
-            var image = Background(rt, secondary ? DarkActionStyle.Fill : background); _round?.Invoke(image);
-            var button = rt.gameObject.AddComponent<Button>(); button.targetGraphic = image;
-            var colors = button.colors; colors.highlightedColor = new Color(1.12f, 1.12f, 1.12f);
-            colors.pressedColor = new Color(0.82f, 0.82f, 0.82f); button.colors = colors;
-            if (!Light) DarkActionStyle.ApplyTint(button);
-            if (secondary) DarkActionStyle.ApplyBorder(image);
+            var image = Background(rt, background); _round?.Invoke(image);
+            var button = rt.gameObject.AddComponent<SandtrayActionButton>(); button.targetGraphic = image;
+            SandtrayActionButton.ApplyTint(button);
             button.onClick.AddListener(() => onClick());
             var label = Label(rt, "Label", title, 14, secondary ? Ink : foreground);
             label.rectTransform.offsetMin = new Vector2(8, 0); label.rectTransform.offsetMax = new Vector2(-8, 0);
             label.alignment = TextAlignmentOptions.Center;
+            if (secondary) SandtrayActionButton.Style(button, Light, false);
             return button;
         }
 

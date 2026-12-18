@@ -16,7 +16,7 @@ namespace Sandplay.Core
                     {
                         if (string.IsNullOrWhiteSpace(row) || row.StartsWith("#")) continue;
                         var cells = row.TrimEnd('\r').Split('|');
-                        if (cells.Length == 8) _therapistTranslations[cells[0]] = cells;
+                        if (cells.Length == SupportedLanguages.Length) _therapistTranslations[cells[0]] = cells;
                     }
             }
             value = null;

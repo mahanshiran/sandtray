@@ -12,7 +12,7 @@ namespace Sandplay.Core
                 _reportTranslations=new Dictionary<string,string[]>();
                 var asset=Resources.Load<TextAsset>("Localization/ReportWorkspace");
                 if(asset!=null)foreach(var row in asset.text.Split('\n'))
-                {var columns=row.TrimEnd('\r').Split('|');if(columns.Length==9)_reportTranslations[columns[0]]=columns;}
+                {var columns=row.TrimEnd('\r').Split('|');if(columns.Length==SupportedLanguages.Length+1)_reportTranslations[columns[0]]=columns;}
             }
             value=null;if(!_reportTranslations.TryGetValue(key,out var text))return false;
             value=text[(int)_current+1];return true;

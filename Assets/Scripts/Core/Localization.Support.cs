@@ -17,7 +17,7 @@ namespace Sandplay.Core
                     foreach (var row in asset.text.Split('\n'))
                     {
                         var columns = row.TrimEnd('\r').Split('|');
-                        if (columns.Length == 9) _supportTranslations[columns[0]] = columns;
+                        if (columns.Length == SupportedLanguages.Length + 1) _supportTranslations[columns[0]] = columns;
                     }
             }
             value = null;

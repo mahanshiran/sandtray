@@ -33,7 +33,7 @@ namespace Sandplay.Core
             if (!current() || parent.Find("ReportTemplates") != null) return;
             var store = CurrentReportTemplates();
             var overlay = ClientRect(parent, "ReportTemplates", 0, 0, 1, 1);
-            overlay.gameObject.AddComponent<Image>().color = HomeCard;
+            StylePopupSurface(overlay.gameObject.AddComponent<Image>());
             var title = ClientText(overlay, Localization.Get("templates.title"), 22, .04f, .89f, .76f, .08f, HomeText);
             var list = ClientScroll(overlay, "TemplateList", .025f, .20f, .95f, .66f);
             var status = ClientText(overlay, "", 13, .04f, .115f, .92f, .075f, HomeMuted);
@@ -52,7 +52,7 @@ namespace Sandplay.Core
                 if (!Active() || confirmation != null) return;
                 var panel = ClientRect(overlay, "Confirm", 0, 0, 1, 1);
                 confirmation = panel.gameObject;
-                panel.gameObject.AddComponent<Image>().color = HomeCard;
+                StylePopupSurface(panel.gameObject.AddComponent<Image>());
                 ClientText(panel, Localization.Get(key), 19, .06f, .51f, .88f, .24f, HomeText);
                 var actions = ClientScroll(panel, "Actions", .05f, .10f, .90f, .38f);
                 var cancel = ClientRow(actions, "Cancel", 60);

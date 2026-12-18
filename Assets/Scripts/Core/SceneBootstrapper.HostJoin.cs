@@ -163,17 +163,19 @@ namespace Sandplay.Core
 
         private void EnterSandbox(string boardName, bool isNew, float width = 10f, float depth = 10f,
             string clientId = null, string organizationId = null, string organizationClientId = null,
-            SessionInviteTarget inviteTarget = null, bool circularTray = false)
+            SessionInviteTarget inviteTarget = null, bool circularTray = false,
+            BoardEnvironment environment = BoardEnvironment.TherapyRoom)
         {
             if (isNew) { WithLocalBoardCreation(() => EnterAuthorizedSandbox(boardName, true, width, depth,
-                clientId, organizationId, organizationClientId, inviteTarget, circularTray)); return; }
+                clientId, organizationId, organizationClientId, inviteTarget, circularTray, environment: environment)); return; }
             EnterAuthorizedSandbox(boardName, false, width, depth, clientId, organizationId, organizationClientId,
-                inviteTarget, circularTray);
+                inviteTarget, circularTray, environment: environment);
         }
 
         private void EnterAuthorizedSandbox(string boardName, bool isNew, float width, float depth,
             string clientId, string organizationId, string organizationClientId, SessionInviteTarget inviteTarget,
-            bool circularTray = false, Action openBoardReport = null, Action exitBoardReview = null, SessionData reviewSnapshot = null)
+            bool circularTray = false, Action openBoardReport = null, Action exitBoardReview = null, SessionData reviewSnapshot = null,
+            BoardEnvironment environment = BoardEnvironment.TherapyRoom)
         {
             if (LocalAccountStorage.RequiresRestart) { LocalAccountStorage.ShowRestartShield(); return; }
             EndTestTableReview();
@@ -183,7 +185,7 @@ namespace Sandplay.Core
                 boardName = SessionManager.Instance.GetAvailableSessionName(boardName);
             _enterSandboxRoutine = StartCoroutine(EnterSandboxRoutine(boardName, isNew, width, depth,
                 clientId, organizationId, organizationClientId, inviteTarget, circularTray,
-                openBoardReport: openBoardReport, exitBoardReview: exitBoardReview, reviewSnapshot: reviewSnapshot));
+                openBoardReport: openBoardReport, exitBoardReview: exitBoardReview, reviewSnapshot: reviewSnapshot, environment: environment));
         }
 
         private void StartGuestDemo()
@@ -219,7 +221,7 @@ namespace Sandplay.Core
         private IEnumerator EnterSandboxRoutine(string boardName, bool isNew, float width, float depth,
             string clientId, string organizationId, string organizationClientId, SessionInviteTarget inviteTarget,
             bool circularTray = false, bool demo = false, Action openBoardReport = null, Action exitBoardReview = null,
-            SessionData reviewSnapshot = null)
+            SessionData reviewSnapshot = null, BoardEnvironment environment = BoardEnvironment.TherapyRoom)
         {
             // Game pattern: veil first so players never see a half-built board hitch.
             ShowBoardLoadingOverlay(boardName, isNew);
@@ -268,7 +270,7 @@ namespace Sandplay.Core
                         _floorMaterial = frame.FloorMaterial;
                     }
                     FindAnyObjectByType<Sandplay.Camera.SandboxCamera>()?.FitToBoard();
-                    BuildTherapyRoom();
+                    ApplyEnvironmentState(environment);
                     SandMesh.Instance?.GenerateRandomTerrain();
                     Sandplay.Sand.SandMaterialController.Instance?.ClearSplatmap();
                     FindAnyObjectByType<ObjectPlacer>()?.ClearAll();
@@ -279,9 +281,6 @@ namespace Sandplay.Core
                 {
                     if (reviewSnapshot != null) SessionManager.Instance?.ApplyLiveReview(reviewSnapshot);
                     else SessionManager.Instance?.LoadSession(boardName);
-                    // Saved boards can have different dimensions from the menu's
-                    // default tray. Keep the room and its light ranges in sync.
-                    BuildTherapyRoom();
                 }
             }
             catch (System.Exception ex)
@@ -380,10 +379,10 @@ namespace Sandplay.Core
             else if(!string.IsNullOrEmpty(reviewId))BeginTestTableReview(boardName,reviewId);
             ShowContextInviteCard(inviteTarget);
 
-            // Hold the door-outside view under the veil so the tray overview never flashes first.
+            // Hold the doorway or outdoor establishing view under the loading veil.
             CloseCatalogPanel();
             var cam = FindAnyObjectByType<Sandplay.Camera.SandboxCamera>();
-            cam?.SnapToDoorIntroStart();
+            cam?.SnapToIntroStart();
             yield return null;
 
             yield return FadeBoardLoadingOverlay(0f, 0.35f);
@@ -1074,7 +1073,7 @@ namespace Sandplay.Core
 
             RectTransform Card(string name,float x,float w)
             {
-                var card=ClientRect(root,name,x,.035f,w,.895f);
+                var card=ClientRect(root,name,x,.08f,w,.85f);
                 var image=card.gameObject.AddComponent<Image>();image.color=HomeCard;
                 ApplyHomeRoundedCorners(image,12f);
                 var border=card.gameObject.AddComponent<Outline>();border.effectColor=HomeCardBorder;border.effectDistance=new Vector2(1,-1);
@@ -1089,7 +1088,7 @@ namespace Sandplay.Core
                 if (!RequireMultiplayerAccount(ShowHostPanel)) return;
                 Destroy(_networkPanel);_networkPanel=null;_pendingHostMode=HostMode.None;
                 ShowNewBoardDialog("",hostOnline:true);
-            });
+            },true);
             var search=ClientInput(chooser,"",Localization.Get("menu.search_boards"),.04f,.775f,.65f,.08f,100);
             var list=ClientScroll(chooser,"Boards",.02f,.025f,.96f,.72f);
             list.parent.GetComponent<Image>().color=HomeCard;
@@ -1104,6 +1103,7 @@ namespace Sandplay.Core
             var separator=ClientRect(setup,"Separator",.06f,.61f,.88f,.002f);separator.gameObject.AddComponent<Image>().color=HomeCardBorder;
             ClientText(setup,F("Editing mode", "编辑模式"),14,.06f,.535f,.88f,.055f,HomeText);
             var mode=ClientButton(setup,Localization.Get(_hostTherapistMode?"host.client_edits":"host.i_edit"),.06f,.425f,.88f,.095f,()=>{});
+            AddSwitchIndicator(mode);
             var modeDescription=ClientText(setup,Localization.Get(_hostTherapistMode?"host.client_edits_desc":"host.therapist_mode_desc"),12,.06f,.305f,.88f,.10f,HomeMuted);
             mode.onClick.AddListener(()=>
             {
@@ -1119,7 +1119,8 @@ namespace Sandplay.Core
                 Destroy(_networkPanel);_networkPanel=null;
                 EnterSandbox(selected,isNew:false);
             },true);
-            ClientText(setup,F("Create the room, then share its code.", "创建房间后，分享房间码。"),11,.06f,.04f,.88f,.055f,HomeMuted).alignment=TextAlignmentOptions.Center;
+            var startHint=ClientText(setup,"",11,.06f,.04f,.88f,.055f,HomeMuted);
+            startHint.alignment=TextAlignmentOptions.Center;
             void Render()
             {
                 ClearClientChildren(list);
@@ -1127,6 +1128,8 @@ namespace Sandplay.Core
                 preview.sprite=selected==null?null:ScreenshotManager.LoadThumbnail(selected);
                 preview.color=preview.sprite==null?HomeTeal:Color.white;
                 start.interactable=selected!=null;
+                startHint.text=selected==null ? F("Choose or create a board to start.", "选择或新建沙盘以开始会话。")
+                    : F("Create the room, then share its code.", "创建房间后，分享房间码。");
                 int count=0;
                 if(sessions!=null)foreach(var entry in sessions)
                 {
@@ -1134,8 +1137,7 @@ namespace Sandplay.Core
                     count++;
                     string board=entry.SessionName;
                     var row=ClientRow(list,"Board "+board,64);
-                    var image=row.GetComponent<Image>();image.color=board==selected?HomeTeal:HomeCard;ApplyHomeRoundedCorners(image,8f);
-                    var border=row.gameObject.AddComponent<Outline>();border.effectColor=board==selected?HomePrimary:HomeCardBorder;border.effectDistance=new Vector2(1,-1);
+                    var image=row.GetComponent<Image>();image.color=board==selected?WorkspaceSelection:HomeCard;
                     var thumb=ClientRect(row,"Thumbnail",0,.08f,0,.84f);
                     thumb.pivot=new Vector2(0,.5f);thumb.anchoredPosition=new Vector2(6,0);thumb.sizeDelta=new Vector2(58,0);
                     var photo=thumb.gameObject.AddComponent<Image>();photo.sprite=ScreenshotManager.LoadThumbnail(board);photo.preserveAspect=true;photo.color=photo.sprite==null?HomeTeal:Color.white;
@@ -1151,6 +1153,7 @@ namespace Sandplay.Core
                 if(count==0)ClientText(ClientRow(list,"Empty",70),F("No boards found. Create a new board or change your search.", "未找到沙盘，请新建沙盘或修改搜索。"),13,.04f,0,.92f,1,HomeMuted);
             }
             var sort=ClientButton(chooser,Localization.Get("menu.sort_updated"),.71f,.775f,.25f,.08f,()=>{});
+            AddSwitchIndicator(sort);
             sort.onClick.AddListener(()=>
             {
                 sortByName=!sortByName;
@@ -1161,6 +1164,19 @@ namespace Sandplay.Core
             var join=ClientButton(root,F("Have a room code? Join a session", "已有房间码？加入会话"),.25f,.01f,.50f,.06f,ShowJoinPanel);
             join.GetComponent<Image>().color=Color.clear;join.GetComponentInChildren<TextMeshProUGUI>().color=HomePrimary;
             if(!embedded)ClientButton(root,Localization.Get("dialog.cancel"),.02f,.01f,.18f,.06f,()=>{Destroy(_networkPanel);_networkPanel=null;});
+        }
+
+        private void AddSwitchIndicator(Button button)
+        {
+            var label = button.GetComponentInChildren<TextMeshProUGUI>();
+            label.rectTransform.offsetMax -= new Vector2(18, 0);
+            var rect = ClientRect(button.transform, "SwitchIndicator", 1, .5f, 0, 0);
+            rect.anchoredPosition = new Vector2(-13, 0);
+            rect.sizeDelta = new Vector2(15, 15);
+            var glyph = rect.gameObject.AddComponent<RecordSearchGlyph>();
+            glyph.Icon = RecordSearchGlyph.Kind.Switch;
+            glyph.color = SandtrayActionButton.Ink(HomeIsLight);
+            glyph.raycastTarget = false;
         }
 
         private static void SetScanButtonIcon(Button button)
@@ -1229,7 +1245,7 @@ namespace Sandplay.Core
             var backdrop = overlay.gameObject.AddComponent<Image>();
             backdrop.color = new Color(0, 0, 0, HomeIsLight ? .42f : .64f);
             var card = ClientRect(overlay, "Card", 0, 0, 1, 1);
-            StyleWorkspaceCard(card.gameObject.AddComponent<Image>());
+            StylePopupSurface(card.gameObject.AddComponent<Image>());
 
             var title = ClientText(card, F("Enter room code", "输入房间码"), 21, 0, 0, 1, 0, EntryInk);
             title.fontStyle = FontStyles.Bold;
@@ -1275,7 +1291,7 @@ namespace Sandplay.Core
             scanLabel.rectTransform.offsetMin += new Vector2(26, 0);
             var scanIcon = (RectTransform)scan.transform.Find("ScanIcon");
             scanIcon.anchorMin = scanIcon.anchorMax = new Vector2(.5f, .5f);
-            scanIcon.anchoredPosition = new Vector2(Localization.Current == Language.Chinese ? -62 : -68, 0);
+            scanIcon.anchoredPosition = new Vector2(Localization.UsesChinese ? -62 : -68, 0);
             scanIcon.localScale = Vector3.one * .68f;
             foreach (var stroke in scanIcon.GetComponentsInChildren<Image>()) stroke.color = EntryInk;
             var progress = AddHomeIconGraphic(join.transform, "refresh", Vector2.zero, Vector2.one, Color.white);
@@ -1348,6 +1364,7 @@ namespace Sandplay.Core
                 error = "";
                 roomInput.DeactivateInputField();
                 Refresh();
+                CancelGuestRecovery();
                 attempt = network;
                 network.RequestedRole = PlayerRole.Observer;
                 connected = () =>
@@ -1495,10 +1512,7 @@ namespace Sandplay.Core
                 var card=ClientRect(backdrop,"ReconnectCard",.5f,.5f,0,0);
                 card.pivot=new Vector2(.5f,.5f);
                 card.sizeDelta=new Vector2(Mathf.Min(380f,Mathf.Max(240f,_safeArea.GetComponent<RectTransform>().rect.width-32f)),218f);
-                var surface=card.gameObject.AddComponent<Image>();surface.color=HomeCard;
-                ApplyHomeRoundedCorners(surface,14);
-                var outline=card.gameObject.AddComponent<Outline>();
-                outline.effectColor=HomeCardBorder;outline.effectDistance=new Vector2(1,-1);
+                StylePopupSurface(card.gameObject.AddComponent<Image>());
 
                 var iconRect=ClientRect(card,"ReconnectIndicator",.07f,.69f,0,0);
                 iconRect.sizeDelta=new Vector2(28,28);

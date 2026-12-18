@@ -62,7 +62,6 @@ namespace Sandplay.Core
             _chatList.parent.GetComponent<Image>().color = Color.clear;
             var listLayout = _chatList.GetComponent<VerticalLayoutGroup>();
             listLayout.padding = new RectOffset(8, 10, 6, 4);
-            listLayout.spacing = 3;
             _chatEmpty = ClientRect(_chatThread, "NoConversationSelected", 0, 0, 1, 1);
             var empty = ClientText(_chatEmpty, F("Select a conversation", "选择一个聊天"), 18, .05f, .40f, .90f, .20f, EntryMuted);
             empty.alignment = TextAlignmentOptions.Center;
@@ -95,6 +94,8 @@ namespace Sandplay.Core
             if (_chatInbox == null || _chatsPage == null) return;
             bool therapist = BackendClient.Instance.IsTherapistAccount;
             _chatBackToClients.gameObject.SetActive(therapist);
+            _chatHeading.fontSize = _chatsCompact ? 20 : 23;
+            if (_chatsCompact) _chatBackToClients.GetComponent<Image>().color = Color.clear;
             WorkspaceLayout.Top(_chatHeading.transform, 0, 1, 5, 48, therapist ? 64 : 14, 14);
             _chatInbox.gameObject.SetActive(!_chatsCompact || !_workspaceChatOpen);
             _chatThread.gameObject.SetActive(!_chatsCompact || _workspaceChatOpen);
@@ -105,7 +106,7 @@ namespace Sandplay.Core
             if (_entryAdjustedPage == _chatsPage.transform && _entryCompact)
             {
                 var rect = (RectTransform)_chatsPage.transform;
-                rect.offsetMin = new Vector2(rect.offsetMin.x, showNav ? 16 + EntryTabHeight * _entryUnit : 0);
+                LayoutPhonePage(rect, false, showNav);
             }
         }
 
@@ -283,7 +284,6 @@ namespace Sandplay.Core
                 var row = ClientRow(_chatList, "Chat_" + person.code, 72);
                 var surface = row.GetComponent<Image>();
                 surface.color = _selectedChat == person.code ? EntrySelected : Color.clear;
-                ApplyHomeRoundedCorners(surface, 9);
                 var open = row.gameObject.AddComponent<Button>();
                 open.targetGraphic = surface;
                 open.onClick.AddListener(() => OpenWorkspaceConversation(person));

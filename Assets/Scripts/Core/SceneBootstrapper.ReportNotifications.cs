@@ -79,18 +79,37 @@ namespace Sandplay.Core
             else _refreshReceivedReports?.Invoke();
         }
 
+        private Button BuildReportPageHeader(Transform page, string refreshName, Action onRefresh)
+        {
+            var title = AddHomePageTitle(page, F("Reports", "报告"), Vector2.zero, Vector2.one);
+            WorkspaceLayout.Top(title.transform, 0, .47f, 0, 48);
+            title.enableAutoSizing = true;
+            title.fontSizeMin = 18;
+            title.fontSizeMax = IsPhoneHomeLayout() ? 20 : 32;
+            title.enableWordWrapping = false;
+            var refresh = ClientButton(page, F("Refresh", "刷新"), 0, 0, 0, 0, onRefresh);
+            refresh.name = refreshName;
+            StyleWorkspaceAction(refresh);
+            WorkspaceLayout.Top(refresh.transform, 1, 1, 1, 46, -112);
+            return refresh;
+        }
+
         private void BuildReportsPage()
         {
             var page=CreateHomePrimaryPage("ReportsPage");
+            var bounds = (RectTransform)page.transform;
+            bounds.offsetMin = new Vector2(20, 10);
+            bounds.offsetMax = new Vector2(-20, -16);
             _homePages["reports"]=page;
             BuildTherapistReportsPage(page.transform);
             var box=ClientRect(page.transform,"ReceivedReportsPage",0,0,1,1);
             _receivedReportsPage=box.gameObject;
-            AddHomePageTitle(box,F("Reports","报告"),new Vector2(.01f,.895f),new Vector2(.65f,.985f));
             var service=ReportDeliveryClient.Instance;
-            var status=ClientText(box,"",14,.02f,.815f,.96f,.065f,HomeMuted);
+            var status=ClientText(box,"",14,0,0,1,0,HomeMuted);
+            WorkspaceLayout.Top(status.transform, 0, 1, 54, 28);
             status.richText=false;
-            var list=ClientScroll(box,"ReceivedReports",.01f,.12f,.98f,.68f);
+            var list=ClientScroll(box,"ReceivedReports",0,0,1,1);
+            WorkspaceLayout.Body(list.parent, 0, 1, 90);
             var previews = new Dictionary<string, Sprite>();
             void ClearPreviews()
             {
@@ -103,6 +122,14 @@ namespace Sandplay.Core
             bool loading=false;
             Button previous=null,next=null;
             MobileListGestures gestures = null;
+            bool morePages = false;
+            void FitPager(bool mobile)
+            {
+                bool paging = !mobile && (offset > 0 || morePages);
+                previous.gameObject.SetActive(paging);
+                next.gameObject.SetActive(paging);
+                ((RectTransform)list.parent).offsetMin = new Vector2(0, paging ? 46 : 0);
+            }
             var visibleIds = new HashSet<string>();
             bool Visible()=>box!=null && box.gameObject.activeInHierarchy && BackendClient.Instance.IsLoggedIn;
             void Load(bool append = false, bool refreshPreviews = false)
@@ -141,6 +168,8 @@ namespace Sandplay.Core
                         if (refreshPreviews) ClearPreviews();
                         list.parent.GetComponent<ScrollRect>().verticalNormalizedPosition = 1;
                     }
+                    morePages = page.more;
+                    FitPager(mobile);
                     previous.interactable=requestedOffset>0;next.interactable=page.more;
                     status.text=F("Reports shared with you by your therapist","治疗师与您共享的报告");
                     var items=page.items??Array.Empty<ReportNoticeInfo>();
@@ -186,12 +215,14 @@ namespace Sandplay.Core
                         StartCoroutine(LoadVisibleReportThumbnails(unfilled, (RectTransform)list.parent, previews,
                             () => Visible() && SameAccount() && generation == rowGeneration));
                     }
-                },error=>{if(!Current())return;loading=false;status.text=error;previous.interactable=offset>0;});
+                },error=>{if(!Current())return;loading=false;status.text=error;previous.interactable=offset>0;FitPager(mobile);});
             }
-            previous=ClientButton(box,F("Previous","上一页"),.73f,.04f,.12f,.055f,()=>{offset=Math.Max(0,offset-50);Load();});
-            next=ClientButton(box,F("Next","下一页"),.87f,.04f,.12f,.055f,()=>{offset+=50;Load();});
+            previous=ClientButton(box,F("Previous","上一页"),0,0,0,0,()=>{offset=Math.Max(0,offset-50);Load();});
+            next=ClientButton(box,F("Next","下一页"),0,0,0,0,()=>{offset+=50;Load();});
             previous.name = "ReceivedReportsPrevious";
             next.name = "ReceivedReportsNext";
+            WorkspaceLayout.Bottom(previous.transform, 1, 1, 0, 38, -184, 92);
+            WorkspaceLayout.Bottom(next.transform, 1, 1, 0, 38, -84);
             void Refresh()
             {
                 if(loading)return;
@@ -199,14 +230,11 @@ namespace Sandplay.Core
                 Load(refreshPreviews: true);
                 service.Refresh();
             }
-            var refresh=ClientButton(box,F("Refresh","刷新"),.87f,.905f,.12f,.07f,Refresh);
-            refresh.name = "ReceivedReportsRefresh";
+            var refresh = BuildReportPageHeader(box, "ReceivedReportsRefresh", Refresh);
             gestures = UseMobileList(list, Refresh, () => Load(true), mobile =>
             {
-                previous.gameObject.SetActive(!mobile);
-                next.gameObject.SetActive(!mobile);
+                FitPager(mobile);
                 refresh.gameObject.SetActive(!mobile);
-                ((RectTransform)list.parent).anchorMin = new Vector2(.01f, mobile ? .025f : .12f);
                 if (gestures == null) return;
                 loading = false;
                 Load();

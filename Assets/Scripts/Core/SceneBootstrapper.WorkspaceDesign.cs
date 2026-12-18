@@ -7,7 +7,7 @@ namespace Sandplay.Core
 {
     public partial class SceneBootstrapper
     {
-        private Color WorkspaceCard => HomeIsLight ? new Color32(255, 252, 247, 255) : HomeCard;
+        private Color WorkspaceCard => HomeCard;
         private Color WorkspaceBorder => HomeIsLight ? new Color32(222, 216, 204, 255) : HomeCardBorder;
         private Color WorkspaceSelection => HomeIsLight ? new Color32(221, 232, 216, 255) : EntrySelected;
         private Color WorkspaceAccent => HomeIsLight ? new Color32(0, 95, 86, 255) : HomePrimary;
@@ -16,16 +16,38 @@ namespace Sandplay.Core
         private bool CompactWorkspace => _safeArea != null &&
             WorkspaceLayout.Compact(((RectTransform)_safeArea.transform).rect.size);
 
-        private float WorkspaceTouchScale => CompactWorkspace
-            ? WorkspaceLayout.PhoneUnit(((RectTransform)_safeArea.transform).rect.size) : 1;
+        private float WorkspaceTouchScale(Transform control)
+        {
+            // Phone pages already use logical points. Sheets still use the parent canvas units.
+            if (IsPhoneHomeLayout() && (control.IsChildOf(_mainMenuPanel.transform) ||
+                _clientDialog != null && control.IsChildOf(_clientDialog.transform) &&
+                _clientDialog.GetComponent<DialogBackdrop>() == null)) return 1;
+            return CompactWorkspace ? WorkspaceLayout.PhoneUnit(((RectTransform)_safeArea.transform).rect.size) : 1;
+        }
 
         private void StyleWorkspaceCard(Image image, Color? color = null)
         {
             image.color = color ?? WorkspaceCard;
             ApplyHomeRoundedCorners(image, 12f);
-            var outline = image.GetComponent<Outline>() ?? image.gameObject.AddComponent<Outline>();
-            outline.effectColor = WorkspaceBorder;
-            outline.effectDistance = new Vector2(1, -1);
+        }
+
+        private Color PopupSurface => DialogBackdrop.SurfaceColor(HomeIsLight);
+
+        private void StylePopupSurface(Image image)
+        {
+            ApplyHomeRoundedCorners(image, 12);
+            DialogBackdrop.StyleSurface(image, HomeIsLight);
+        }
+
+        private void AddListDivider(Transform row)
+        {
+            if (row.GetSiblingIndex() == 0) return;
+            var divider = ClientRect(row, "RowDivider", 0, 1, 1, 0);
+            WorkspaceLayout.Top(divider, 0, 1, 0, 1, 12, 12);
+            divider.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            var line = divider.gameObject.AddComponent<Image>();
+            line.color = HomeIsLight ? new Color32(222, 226, 226, 255) : new Color32(54, 73, 79, 255);
+            line.raycastTarget = false;
         }
 
         private void StyleWorkspaceAction(Button button, bool primary = false)
@@ -33,7 +55,7 @@ namespace Sandplay.Core
             var label = button.GetComponentInChildren<TMP_Text>();
             label.fontStyle = primary ? FontStyles.Bold : FontStyles.Normal;
             label.enableAutoSizing = true;
-            label.fontSizeMax = 17 * WorkspaceTouchScale;
+            label.fontSizeMax = 17 * WorkspaceTouchScale(button.transform);
             label.fontSizeMin = 10;
             label.color = primary ? Color.white : EntryInk;
             label.enableWordWrapping = false;
@@ -41,19 +63,8 @@ namespace Sandplay.Core
             label.raycastTarget = false;
             label.rectTransform.offsetMin += new Vector2(4, 0);
             label.rectTransform.offsetMax -= new Vector2(4, 0);
-            var colors = button.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(.95f, .95f, .95f, 1);
-            colors.selectedColor = new Color(.94f, .97f, .94f, 1);
-            colors.pressedColor = new Color(.84f, .87f, .84f, 1);
-            button.colors = colors;
-            var surface = button.GetComponent<Image>();
-            StyleWorkspaceCard(surface, primary ? WorkspaceAccent : HomeIsLight ? WorkspaceCard : HomeChromeButton);
-            if (!HomeIsLight)
-            {
-                DarkActionStyle.ApplyTint(button);
-                if (!primary) DarkActionStyle.ApplyBorder(surface);
-            }
+            ApplyHomeRoundedCorners(button.image, 10f);
+            SandtrayActionButton.Style(button, HomeIsLight, primary);
         }
 
         private void StyleWorkspaceTextField(TMP_InputField input)
@@ -89,8 +100,20 @@ namespace Sandplay.Core
             label.fontStyle = FontStyles.Bold;
             var size = button.gameObject.AddComponent<LayoutElement>();
             size.minWidth = 44;
-            size.preferredWidth = Mathf.Max(52, label.GetPreferredValues(text).x + 24);
             size.preferredHeight = 32;
+            if (parent.TryGetComponent<HorizontalLayoutGroup>(out _))
+            {
+                // Pages are built while hidden. Let the row measure the rendered label when it opens.
+                size.flexibleWidth = size.flexibleHeight = 0;
+                var content = button.gameObject.AddComponent<HorizontalLayoutGroup>();
+                content.padding = new RectOffset(4, 4, 0, 0);
+                content.childControlWidth = content.childControlHeight = true;
+                content.childForceExpandWidth = content.childForceExpandHeight = true;
+            }
+            else
+            {
+                size.preferredWidth = Mathf.Max(52, label.GetPreferredValues(text).x + 24);
+            }
             StyleWorkspaceFilterChip(button, selected);
             button.onClick.AddListener(() => onClick());
             return button;
@@ -146,10 +169,38 @@ namespace Sandplay.Core
             return button;
         }
 
+        private bool PhoneFullPage => _safeArea != null &&
+            IsCompactEntryLayout(((RectTransform)_safeArea.transform).rect.size, Application.isMobilePlatform);
+
+        private void LayoutPhoneBack(Button back, TMP_Text title)
+        {
+            RecordSearchGlyph.StyleBackButton(back, EntryInk);
+            back.targetGraphic.color = Color.clear;
+            WorkspaceLayout.Top(back.transform, 0, 0, 4, 44, 4, -48);
+            WorkspaceLayout.Top(title.transform, 0, 1, 0, 52, 56, 16);
+            title.alignment = TextAlignmentOptions.MidlineLeft;
+            title.enableWordWrapping = false;
+            title.enableAutoSizing = true;
+            title.fontSizeMin = 15;
+            title.fontSizeMax = 20;
+        }
+
         private void PlaceWorkspaceDialog(RectTransform card, float width, float height, bool fullPage = false,
             bool centerOnPhone = false)
         {
             var available = ((RectTransform)card.parent).rect.size;
+            if (fullPage && !centerOnPhone && IsCompactEntryLayout(available, Application.isMobilePlatform))
+            {
+                WorkspaceLayout.Track(card.parent, size =>
+                {
+                    float scale = Mathf.Min(size.x / 390, size.y / 420);
+                    card.anchorMin = card.anchorMax = card.pivot = Vector2.up;
+                    card.localScale = Vector3.one * scale;
+                    card.sizeDelta = size / scale;
+                    card.anchoredPosition = Vector2.zero;
+                });
+                return;
+            }
             if (!WorkspaceLayout.Compact(available) || centerOnPhone)
             {
                 card.anchorMin = card.anchorMax = new Vector2(.5f, .5f);

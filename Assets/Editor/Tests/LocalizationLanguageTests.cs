@@ -48,10 +48,10 @@ namespace Sandplay.Tests
         }
 
         [Test]
-        public void AllFiveLanguages_CoverEveryEnglishKeyAndPreserveFormats()
+        public void AllLanguages_CoverEveryEnglishKeyAndPreserveFormats()
         {
             var english=(Dictionary<string,string>)typeof(Localization).GetField("_en",Static).GetValue(null);
-            foreach(var language in Localization.SupportedLanguages.Skip(2))
+            foreach(var language in Localization.SupportedLanguages)
             {
                 var table=(Dictionary<string,string>)typeof(Localization).GetMethod("Table",Static).Invoke(null,new object[]{language});
                 foreach(var pair in english)
@@ -69,6 +69,7 @@ namespace Sandplay.Tests
             {
                 "Observed events", "观察记录", "Hechos observados", "Eventos observados",
                 "Faits observés", "Beobachtungen", "観察した出来事", "Pozorované události",
+                "觀察記錄", "Eventi osservati", "Наблюдаемые события", "관찰된 사건",
             };
             foreach (var language in Localization.SupportedLanguages)
             {
@@ -117,6 +118,10 @@ namespace Sandplay.Tests
         {
             Assert.AreEqual(Language.PortugueseBrazil,Localization.FromSystemLanguage(SystemLanguage.Portuguese));
             Assert.AreEqual(Language.Japanese,Localization.FromSystemLanguage(SystemLanguage.Japanese));
+            Assert.AreEqual(Language.TraditionalChinese,Localization.FromSystemLanguage(SystemLanguage.ChineseTraditional));
+            Assert.AreEqual(Language.Italian,Localization.FromSystemLanguage(SystemLanguage.Italian));
+            Assert.AreEqual(Language.Russian,Localization.FromSystemLanguage(SystemLanguage.Russian));
+            Assert.AreEqual(Language.Korean,Localization.FromSystemLanguage(SystemLanguage.Korean));
             Assert.AreEqual(Language.English,Localization.FromSystemLanguage(SystemLanguage.Unknown));
             Localization.SetLanguage(Language.PortugueseBrazil);
             Assert.AreEqual("pt-BR",Localization.Culture.Name);
@@ -202,6 +207,39 @@ namespace Sandplay.Tests
             var table=(Dictionary<string,string>)typeof(Localization).GetMethod("Table",Static).Invoke(null,new object[]{Language.Japanese});
             foreach(var character in string.Concat(table.Values).Distinct().Where(c=>c>=0x3000&&!char.IsSurrogate(c)))
                 Assert.IsTrue(source.HasCharacter(character),"Missing Japanese glyph "+character);
+        }
+
+        [TestCase(Language.TraditionalChinese, "zh-Hant", "繁體中文", "靜謐花園", "重新傳送")]
+        [TestCase(Language.Italian, "it", "Italiano", "Giardino tranquillo", "Invia di nuovo il codice")]
+        [TestCase(Language.Russian, "ru", "Русский", "Тихий сад", "Отправить код повторно")]
+        [TestCase(Language.Korean, "ko", "한국어", "고요한 정원", "코드 다시 보내기")]
+        public void NewLanguageLocalizesLegacyLabelsAndEnvironmentChoices(Language language,
+            string code, string nativeName, string garden, string resend)
+        {
+            Localization.SetLanguage(language);
+            Assert.AreEqual(code, Localization.LanguageCode);
+            Assert.AreEqual(nativeName, Localization.NativeLanguageNames[(int)language]);
+            Assert.AreEqual(garden, Localization.Get("environment.garden"));
+            Assert.AreEqual(resend, FriendsClient.Text("Resend code", "重新发送"));
+            var font = (TMPro.TMP_FontAsset)typeof(SceneBootstrapper).GetMethod("GetUIFont", Static).Invoke(null, null);
+            foreach (var character in nativeName + garden + resend)
+                Assert.IsTrue(font.HasCharacter(character, true, true), $"{language}: missing glyph {character}");
+        }
+
+        [Test]
+        public void CatalogNamesAreAvailableInEveryLanguage()
+        {
+            var items = Sandplay.Objects.SmartLinearCatalog.WithDefaults(Sandplay.Objects.BundledCatalog.Items);
+            foreach (var language in Localization.SupportedLanguages)
+            {
+                Localization.SetLanguage(language);
+                foreach (var item in items)
+                {
+                    var name = Localization.CatalogObjectName(item.id, item.display_name);
+                    Assert.IsNotEmpty(name, $"{language}: {item.display_name}");
+                    Assert.IsTrue(SceneBootstrapper.CatalogMatchesSearch(item, name), $"{language}: {item.display_name}");
+                }
+            }
         }
     }
 }

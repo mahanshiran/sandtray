@@ -78,7 +78,9 @@ namespace Sandplay.Data
                     var path=DraftPath(board,reportId)+suffix;
                     if(!File.Exists(path))continue;
                     var record=JsonUtility.FromJson<DraftRecord>(File.ReadAllText(path));
-                    if(record?.BaseFingerprint==expectedFingerprint&&record?.Report!=null)return record.Report;
+                    // JsonUtility writes a missing string as empty for an unsaved report.
+                    if (record?.Report != null && (record.BaseFingerprint ?? "") == (expectedFingerprint ?? ""))
+                        return record.Report;
                 }
                 catch(IOException){}
                 catch(ArgumentException){}

@@ -139,6 +139,40 @@ namespace Sandplay.Tests
             AssertOnFloor();
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SwitchingEnvironmentPreservesWalkerHeightAboveFloorOrTray(bool circular)
+        {
+            Build(circular, .5f);
+            float outdoorY = SandboxFrame.FloorYForEnvironment(BoardEnvironment.QuietGarden);
+            var floor = _root.transform.Find("TherapyRoom/Floor");
+            var frame = _sand.GetComponent<SandboxFrame>();
+
+            void ChangeEnvironment(BoardEnvironment environment, float previousY, float newY)
+            {
+                _config.Environment = environment;
+                frame.RefreshLegHeight();
+                floor.position = new Vector3(0, newY - .075f, 0);
+                Physics.SyncTransforms();
+                _walk.RefreshEnvironmentFloor(previousY, newY);
+            }
+
+            PlaceFeet(new Vector3(7, SandboxFrame.RoomFloorY, 0));
+            ChangeEnvironment(BoardEnvironment.QuietGarden, SandboxFrame.RoomFloorY, outdoorY);
+            Assert.That(Position.y, Is.EqualTo(outdoorY + EyeHeight).Within(.001f));
+            Assert.That(_bodyObject.transform.position.y, Is.EqualTo(outdoorY).Within(.001f));
+            Assert.AreEqual(7f, Position.x);
+            ChangeEnvironment(BoardEnvironment.TherapyRoom, outdoorY, SandboxFrame.RoomFloorY);
+            Assert.That(Position.y, Is.EqualTo(SandboxFrame.RoomFloorY + EyeHeight).Within(.001f));
+
+            PlaceFeet(new Vector3(0, .5f, 0));
+            Vector3 onTray = Position;
+            ChangeEnvironment(BoardEnvironment.QuietGarden, SandboxFrame.RoomFloorY, outdoorY);
+            Assert.AreEqual(onTray, Position);
+            ChangeEnvironment(BoardEnvironment.TherapyRoom, outdoorY, SandboxFrame.RoomFloorY);
+            Assert.AreEqual(onTray, Position);
+        }
+
         [TearDown]
         public void Cleanup()
         {

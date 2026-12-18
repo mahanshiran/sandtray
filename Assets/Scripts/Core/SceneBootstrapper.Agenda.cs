@@ -52,10 +52,34 @@ namespace Sandplay.Core
             return (icon, type);
         }
 
+        private const int AgendaActionHeight = 30;
+
+        private const int WideAgendaRowWidth = 545;
+
+        private static void LayoutAgendaStatus(TMP_Text status, float rowWidth)
+        {
+            if (rowWidth <= 0) return;
+            bool wide = rowWidth >= WideAgendaRowWidth;
+            var pill = (RectTransform)status.transform.parent;
+            float available = wide ? rowWidth - 62 - 270 : rowWidth * .43f - 12;
+            float width = Mathf.Clamp(Mathf.Ceil(status.preferredWidth) + 14, 0, Mathf.Max(0, available));
+            if (wide) WorkspaceLayout.Top(pill, 0, 0, 49, 19, 62, -62 - width);
+            else WorkspaceLayout.Top(pill, 1, 1, 39, 19, -10 - width, 10);
+        }
+
+        private void StyleAgendaAction(Button button, bool primary = false)
+        {
+            StyleWorkspaceAction(button, primary);
+            var label = button.GetComponentInChildren<TMP_Text>();
+            label.fontSize = label.fontSizeMax = 13;
+            // Keep the touch target 44 units tall around the compact surface.
+            float padding = (AgendaActionHeight - 44) / 2f;
+            button.image.raycastPadding = new Vector4(0, padding, 0, padding);
+        }
+
         private void BuildAgendaRow(Transform list, ScheduledSession item, int viewerId, ClientRecord[] records, double elapsed)
         {
-            var row = ClientRow(list, "Session", 112);
-            StyleWorkspaceCard(row.GetComponent<Image>());
+            var row = ClientRow(list, "Session", 104);
             var open = row.gameObject.AddComponent<Button>();
             open.targetGraphic = row.GetComponent<Image>();
             open.onClick.AddListener(() => ShowScheduleDetail(item.id));
@@ -65,6 +89,8 @@ namespace Sandplay.Core
             string participant = item.therapist_id == viewerId ? item.client_name : item.therapist_name;
             var heading = ClientText(row, participant, 19, 0, 0, 0, 0, EntryInk);
             heading.fontStyle = FontStyles.Bold;
+            heading.color = WorkspaceAccent;
+            BindScheduledProfile(avatar, heading, item, viewerId);
             heading.enableWordWrapping = false;
             WorkspaceLayout.Top(heading.transform, 0, 1, 7, 28, 62, 85);
             string startTime = DateTimeOffset.TryParse(item.starts_at, out var start)
@@ -76,16 +102,16 @@ namespace Sandplay.Core
             var type = AddScheduleType(row, item.kind == "test");
             var statusPill = ClientRect(row, "AgendaStatus", 0, 0, 0, 0);
             var pill = statusPill.gameObject.AddComponent<Image>();
-            ApplyHomeRoundedCorners(pill, 9);
+            ApplyHomeRoundedCorners(pill, 7);
             pill.raycastTarget = false;
-            var status = ClientText(statusPill, "", 14, .06f, 0, .88f, 1, EntryInk);
+            var status = ClientText(statusPill, "", 12, 0, 0, 1, 1, EntryInk);
+            status.rectTransform.offsetMin = new Vector2(7, 0);
+            status.rectTransform.offsetMax = new Vector2(-7, 0);
             status.enableWordWrapping = false;
             status.alignment = TextAlignmentOptions.Center;
-            WorkspaceLayout.Top(statusPill, .61f, 1, 34, 25, 3, 10);
 
             var view = ClientButton(row, F("View", "查看"), 0, 0, 0, 0, () => ShowScheduleDetail(item.id));
-            StyleWorkspaceAction(view);
-            WorkspaceLayout.Top(view.transform, 1, 1, 62, 44, -75, 9);
+            StyleAgendaAction(view);
             var action = ClientButton(row, F("Watch", "实时观看"), 0, 0, 0, 0, () =>
             {
                 var backend = BackendClient.Instance;
@@ -100,8 +126,7 @@ namespace Sandplay.Core
                     CanWatchSchedule(current.Session, backend.UserId))
                     OpenScheduleWatch(item.id);
             }, true);
-            StyleWorkspaceAction(action, true);
-            WorkspaceLayout.Top(action.transform, 1, 1, 62, 44, -177, 83);
+            StyleAgendaAction(action, true);
             Button end = null;
             if (CanEndScheduledSession(item, viewerId))
             {
@@ -111,32 +136,30 @@ namespace Sandplay.Core
                         ConfirmScheduledSessionEnd(current.Session);
                 });
                 end.name = "EndScheduledSession";
-                StyleWorkspaceAction(end);
+                StyleAgendaAction(end);
                 end.GetComponentInChildren<TMP_Text>().color = WorkspaceDanger;
-                WorkspaceLayout.Top(end.transform, 1, 1, 62, 44, -270, 185);
             }
             WorkspaceLayout.Track(row, size =>
             {
-                bool wide = size.x >= 545;
-                row.GetComponent<LayoutElement>().preferredHeight = wide ? 89 : 112;
-                int actionY = wide ? 38 : 62;
+                bool wide = size.x >= WideAgendaRowWidth;
+                LayoutAgendaStatus(status, size.x);
+                row.GetComponent<LayoutElement>().preferredHeight = wide ? 81 : 104;
+                int actionY = wide ? 44 : 67;
                 if (wide)
                 {
                     WorkspaceLayout.Top(heading.transform, 0, .52f, 7, 30, 62, 4);
                     WorkspaceLayout.Top(type.Icon, .54f, .54f, 14, 16, 0, -16);
                     WorkspaceLayout.Top(type.Label.transform, .54f, .79f, 8, 28, 22, 0);
-                    WorkspaceLayout.Top(statusPill, 0, .44f, 41, 28, 62, 20);
                 }
                 else
                 {
                     WorkspaceLayout.Top(heading.transform, 0, 1, 7, 28, 62, 85);
                     WorkspaceLayout.Top(type.Icon, 0, 0, 40, 16, 61, -77);
                     WorkspaceLayout.Top(type.Label.transform, 0, .57f, 37, 24, 82, 3);
-                    WorkspaceLayout.Top(statusPill, .61f, 1, 34, 25, 3, 10);
                 }
-                WorkspaceLayout.Top(view.transform, 1, 1, actionY, 44, -75, 9);
-                WorkspaceLayout.Top(action.transform, 1, 1, actionY, 44, -177, 83);
-                if (end != null) WorkspaceLayout.Top(end.transform, 1, 1, actionY, 44, -270, 185);
+                WorkspaceLayout.Top(view.transform, 1, 1, actionY, AgendaActionHeight, -75, 9);
+                WorkspaceLayout.Top(action.transform, 1, 1, actionY, AgendaActionHeight, -177, 83);
+                if (end != null) WorkspaceLayout.Top(end.transform, 1, 1, actionY, AgendaActionHeight, -270, 185);
             });
             _scheduleRowActions[item.id] = (action, status, item);
             UpdateScheduleRowAction(action, status, item, BackendClient.Instance, DateTimeOffset.Now,
@@ -177,7 +200,7 @@ namespace Sandplay.Core
                 ConfigureWorkspaceFilterChip(button);
                 StyleWorkspaceFilterChip(button, date == selected);
                 var dayLabel = button.GetComponentInChildren<TMP_Text>();
-                dayLabel.fontSizeMax = 16 * WorkspaceTouchScale;
+                dayLabel.fontSizeMax = 16 * WorkspaceTouchScale(button.transform);
                 dayLabel.margin = new Vector4(2, 0, 2, 0);
                 button.onClick.AddListener(() => SelectAgendaDate(date));
                 if (_agendaCounts.TryGetValue(date, out int count) && count > 0) AddScheduleDot(button);

@@ -53,7 +53,7 @@ namespace Sandplay.Core
             viewport.offsetMin=new Vector2(0,48);
             viewport.offsetMax=new Vector2(0,-54);
             var layout=list.GetComponent<VerticalLayoutGroup>();
-            layout.padding=new RectOffset(5,7,7,7);layout.spacing=8;
+            layout.padding=new RectOffset(5,7,7,7);
             var headerRule=ClientRect(box,"HeaderDivider",.05f,1,.90f,0);
             headerRule.anchoredPosition=new Vector2(0,-50);headerRule.sizeDelta=new Vector2(0,1);
             headerRule.gameObject.AddComponent<Image>().color=HomeSidebarBorder;
@@ -282,7 +282,7 @@ namespace Sandplay.Core
                         CreateFriendRow(list,person,false,FindAvatarClient(avatarRecords, person.id),()=>
                         {
                             if(box.Find("Friend menu")!=null)return;
-                            var menu=ClientRect(box,"Friend menu",.42f,.38f,.54f,.22f);menu.gameObject.AddComponent<Image>().color=new Color(.08f,.12f,.18f);
+                            var menu=ClientRect(box,"Friend menu",.42f,.38f,.54f,.22f);StylePopupSurface(menu.gameObject.AddComponent<Image>());
                             ClientButton(menu,F("Remove","移除"),.03f,.53f,.94f,.4f,()=>{Destroy(menu.gameObject);ConfirmFriendAction(person,"remove",()=>Action(person,"remove"));});
                             ClientButton(menu,F("Block","屏蔽"),.03f,.06f,.94f,.4f,()=>{Destroy(menu.gameObject);ConfirmFriendAction(person,"block",()=>Action(person,"block"));});
                         });continue;

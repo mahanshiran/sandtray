@@ -29,13 +29,24 @@ namespace Sandplay.UI
             if (size.x <= 0 || size.y <= 0) return;
 
             float inset = 0;
-            var focus = _input ?? EventSystem.current?.currentSelectedGameObject?.GetComponent<TMP_InputField>();
+            var focus = _input;
+            if (focus == null && EventSystem.current != null)
+            {
+                var selected = EventSystem.current.currentSelectedGameObject;
+                if (selected != null) focus = selected.GetComponent<TMP_InputField>();
+            }
             if (focus != null && focus.transform.IsChildOf(transform) && focus.isFocused && TouchScreenKeyboard.visible)
             {
                 var canvas = GetComponentInParent<Canvas>()?.rootCanvas;
                 var camera = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay
                     ? canvas.worldCamera : null;
-                float keyboardTop = TouchScreenKeyboard.area.yMax;
+                var keyboard = TouchScreenKeyboard.area;
+#if UNITY_IOS && !UNITY_EDITOR
+                // UIKit reports the keyboard frame from the top of the screen.
+                float keyboardTop = keyboard.height > 0 ? Screen.height - keyboard.yMin : 0;
+#else
+                float keyboardTop = keyboard.yMax;
+#endif
                 if (RectTransformUtility.ScreenPointToLocalPointInRectangle(rect,
                         new Vector2(Screen.width * .5f, keyboardTop), camera, out var point))
                     inset = Mathf.Clamp(point.y - rect.rect.yMin, 0, size.y);

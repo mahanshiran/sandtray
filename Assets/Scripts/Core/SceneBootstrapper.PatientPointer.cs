@@ -1,4 +1,3 @@
-using System;
 using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
@@ -7,23 +6,7 @@ using Sandplay.Objects;
 
 namespace Sandplay.Core
 {
-    // ─────────────────────────────────────────────────────────────────────────
-    // Partial: "Patient is acting" indicator for Therapist mode.
-    //
-    // When the therapist (host) — or any non-patient peer, including the
-    // patient itself for self-feedback — receives a PointerHover event, we show:
-    //   • a small unlit sphere at the patient's last cursor world position,
-    //     colored by what the patient is doing (cyan = sculpt, amber = paint,
-    //     magenta = place); object placements briefly enlarge the dot as a pulse
-    //   • a top-center badge whose text matches the kind ("Patient is sculpting…",
-    //     "…painting…", "…placing an object")
-    //
-    // The dot fades to invisible after ~1.5 s without further updates and hard-
-    // hides at ~2.5 s, so the screen stays calm when the patient is idle.
-    //
-    // Hooked into the bootstrap flow via EnsurePatientPointerOverlay(), which
-    // is called from CreateUI just after the Agora panel is built.
-    // ─────────────────────────────────────────────────────────────────────────
+    // Remote activity indicators for a shared tray.
     public partial class SceneBootstrapper
     {
         private GameObject _patientPointerDot;         // 3D quad/sphere in world
@@ -33,21 +16,16 @@ namespace Sandplay.Core
         private string _patientActingBadgeLocKey = "therapist.patient_acting";
 
         private float _lastPatientPointerAt = -999f;
-        private float _placePulseUntil = -999f;
-        private PatientPointerKind _lastPatientPointerKind = PatientPointerKind.Sculpt;
         private bool _patientPointerOverlayWired;
 
         private const float PatientPointerFadeAfterSec = 1.5f;
         private const float PatientPointerHardHideSec = 2.5f;
-        private const float PlacePulseDurationSec = 0.45f;
         private static readonly Vector3 PointerDotBaseScale = new Vector3(0.06f, 0.06f, 0.06f);
-        private const float PlacePulseMaxScaleMult = 2.6f;
 
         // Color palette per kind. Picked for high contrast against beige sand
         // *and* dark walls; matches the badge background so the eye links them.
         private static readonly Color SculptColor = new Color(0.30f, 0.85f, 1.00f, 1f); // cyan
         private static readonly Color PaintColor = new Color(1.00f, 0.78f, 0.30f, 1f); // amber
-        private static readonly Color PlaceColor = new Color(1.00f, 0.40f, 0.85f, 1f); // magenta
         private static readonly Color IdleColor = new Color(0.70f, 0.70f, 0.74f, 1f); // gray
 
         private void EnsurePatientPointerOverlay()
@@ -117,10 +95,6 @@ namespace Sandplay.Core
             {
                 NetworkBootstrapper.Instance.OnPatientPointerHover += HandlePatientPointerHover;
             }
-            // Patient-side: emit a Place pulse whenever the patient drops an
-            // object into the scene. The send is gated to actual patient peers
-            // by SendClientPointerHover/CanSendClientAction, so this is safe to
-            // subscribe unconditionally on every peer.
             EventBus.Subscribe<ObjectPlacedEvent>(OnPatientObjectPlaced);
 
             // ── Drive fade-out via a coroutine (no Update hook needed) ────
@@ -129,20 +103,25 @@ namespace Sandplay.Core
 
         private void OnPatientObjectPlaced(ObjectPlacedEvent evt)
         {
-            // Only the patient broadcasts. Other peers receive via the relay.
-            if (GameManager.Instance == null || !GameManager.Instance.IsPatient) return;
-            if (NetworkBootstrapper.Instance == null) return;
-            if (evt.PlacedObject == null) return;
-            NetworkBootstrapper.Instance.SendClientPointerHover(
-                evt.PlacedObject.transform.position, PatientPointerKind.Place);
+            if (!evt.PlacementFeedback || evt.PlacedObject == null || ObjectSyncManager.SuppressNetworkSync ||
+                GameManager.Instance == null || !GameManager.Instance.IsPatient) return;
+            NetworkBootstrapper.Instance?.SendPlacementPointer(evt.PlacedObject.transform.position);
         }
 
         private void HandlePatientPointerHover(Vector3 worldPos, PatientPointerKind kind)
         {
-            _lastPatientPointerAt = Time.unscaledTime;
-            _lastPatientPointerKind = kind;
             if (kind == PatientPointerKind.Place)
-                _placePulseUntil = Time.unscaledTime + PlacePulseDurationSec;
+            {
+                if (_patientActingBadge != null) _patientActingBadge.SetActive(false);
+                if (_patientPointerDot != null) _patientPointerDot.SetActive(false);
+                var network = NetworkBootstrapper.Instance;
+                string editor = network != null && !network.SessionWaitingForEditor &&
+                    (network.IsHost ? network.ConnectedClients > 1 : network.LiveProfiles.Length > 2)
+                    ? network.SessionEditorName : null;
+                ShowPlacementHighlight(worldPos, _sandboxUI, editor);
+                return;
+            }
+            _lastPatientPointerAt = Time.unscaledTime;
 
             if (_patientPointerDot != null)
             {
@@ -160,13 +139,62 @@ namespace Sandplay.Core
                 _patientActingBadge.SetActive(true);
         }
 
+        private void ShowPlacementHighlight(Vector3 position, GameObject view, string editor = null)
+        {
+            if (view == null || !view.activeInHierarchy) return;
+            var camera = UnityEngine.Camera.main;
+            if (camera == null) return;
+            StartCoroutine(PlacementHighlight(position, (RectTransform)view.transform, camera, editor));
+        }
+
+        private IEnumerator PlacementHighlight(Vector3 position, RectTransform parent, UnityEngine.Camera camera, string editor)
+        {
+            var marker = ClientRect(parent, "PlacementHighlight", .5f, .5f, 0, 0);
+            var dot = marker.gameObject.AddComponent<Image>();
+            dot.sprite = Sandplay.UI.SessionAvatars.Circle();
+            dot.color = new Color(.16f, .76f, .68f, .50f);
+            dot.raycastTarget = false;
+            var group = marker.gameObject.AddComponent<CanvasGroup>();
+            group.blocksRaycasts = false;
+            group.interactable = false;
+
+            if (!string.IsNullOrWhiteSpace(editor))
+            {
+                var label = ClientRect(marker, "PlacedBy", .5f, 1, 0, 0);
+                label.pivot = new Vector2(.5f, 0);
+                var background = label.gameObject.AddComponent<Image>();
+                background.color = new Color(.08f, .20f, .20f, .94f);
+                background.raycastTarget = false;
+                ApplyRoundedCorners(background);
+                var text = ClientText(label, Localization.Get("session.placed_by", editor), 13, 0, 0, 1, 1, Color.white);
+                text.enableWordWrapping = false;
+                text.alignment = TextAlignmentOptions.Center;
+                label.sizeDelta = new Vector2(Mathf.Min(180, text.preferredWidth + 16), 24);
+            }
+
+            float start = Time.unscaledTime;
+            float duration = string.IsNullOrWhiteSpace(editor) ? .8f : 1.4f;
+            while (marker != null && parent.gameObject.activeInHierarchy && camera != null)
+            {
+                float progress = (Time.unscaledTime - start) / duration;
+                if (progress >= 1) break;
+                Vector3 screen = camera.WorldToScreenPoint(position);
+                if (screen.z <= 0) break;
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(parent, screen, null, out var local);
+                marker.localPosition = local;
+                marker.sizeDelta = Vector2.one * Mathf.Lerp(18, 38, progress);
+                group.alpha = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.4f, 1, progress));
+                yield return null;
+            }
+            if (marker != null) Destroy(marker.gameObject);
+        }
+
         private void UpdateBadgeForKind(PatientPointerKind kind)
         {
             if (_patientActingBadgeTxt == null) return;
             string key = kind switch
             {
                 PatientPointerKind.Paint => "therapist.patient_painting",
-                PatientPointerKind.Place => "therapist.patient_placing",
                 _ => "therapist.patient_acting", // sculpt / idle fallback
             };
             _patientActingBadgeLocKey = key;
@@ -182,34 +210,19 @@ namespace Sandplay.Core
         {
             PatientPointerKind.Sculpt => SculptColor,
             PatientPointerKind.Paint => PaintColor,
-            PatientPointerKind.Place => PlaceColor,
             _ => IdleColor,
         };
 
         private IEnumerator PatientPointerFadeLoop()
         {
-            // Tighter tick than fade window so the place-pulse animation reads
-            // smoothly. 30 Hz is plenty for a single sphere transform.
             var wait = new WaitForSecondsRealtime(1f / 30f);
             while (true)
             {
                 yield return wait;
                 if (_patientPointerDot == null) continue;
 
-                // ── Place pulse: scale up & relax back. Independent of fade. ──
-                float now = Time.unscaledTime;
-                float pulseT = (_placePulseUntil - now) / PlacePulseDurationSec;
-                float scaleMult = 1f;
-                if (pulseT > 0f)
-                {
-                    // Ease-out: peak at start of window, decay to 1 at end.
-                    float k = Mathf.Clamp01(pulseT);
-                    scaleMult = 1f + (PlacePulseMaxScaleMult - 1f) * k * k;
-                }
-                _patientPointerDot.transform.localScale = PointerDotBaseScale * scaleMult;
-
                 if (_lastPatientPointerAt < 0f) continue;
-                float since = now - _lastPatientPointerAt;
+                float since = Time.unscaledTime - _lastPatientPointerAt;
                 if (since > PatientPointerHardHideSec)
                 {
                     if (_patientPointerDot.activeSelf) _patientPointerDot.SetActive(false);

@@ -399,6 +399,56 @@ namespace Sandplay.Tests
             }
         }
 
+        [TestCase(true, true, "session-a", false, false, true, true)]
+        [TestCase(true, false, "session-a", false, false, true, false)]
+        [TestCase(false, true, "session-a", false, false, false, true)]
+        [TestCase(false, false, "session-a", false, false, false, false)]
+        [TestCase(true, true, "session-b", false, false, false, false)]
+        [TestCase(true, true, "session-a", true, false, false, false)]
+        [TestCase(true, true, "session-a", false, true, false, false)]
+        public void RelayRecoveryScopesPublishingChoicesToCurrentCall(bool mic, bool camera, string nextSession,
+            bool leave, bool otherAccount, bool expectMic, bool expectCamera)
+        {
+            var oldManager = AgoraManager.Instance;
+            var oldNetwork = NetworkBootstrapper.Instance;
+            var go = new GameObject("Interrupted live call");
+            try
+            {
+                var manager = go.AddComponent<AgoraManager>();
+                var network = go.AddComponent<NetworkBootstrapper>();
+                var scene = go.AddComponent<SceneBootstrapper>();
+                typeof(AgoraManager).GetProperty("Instance").SetValue(null, manager);
+                typeof(NetworkBootstrapper).GetProperty("Instance").SetValue(null, network);
+                FieldInfo Field(string name) => typeof(SceneBootstrapper).GetField(name, PrivateInstance);
+                void Invoke(string name) => typeof(SceneBootstrapper).GetMethod(name, PrivateInstance).Invoke(scene, null);
+                void Network(string name, object value) => typeof(NetworkBootstrapper).GetField(name, PrivateInstance).SetValue(network, value);
+                Field("_agoraLiveChannel").SetValue(scene, "ROOM01");
+                Field("_agoraSessionId").SetValue(scene, "session-a");
+                Field("_agoraAccountEpoch").SetValue(scene, Sandplay.Data.LocalAccountStorage.Epoch - (otherAccount ? 1 : 0));
+                Set(manager, "ChannelName", "ROOM01");
+                Set(manager, "MicMuted", !mic);
+                Set(manager, "VideoEnabled", camera);
+                Invoke("InterruptAgoraSession");
+                Invoke("InterruptAgoraSession");
+                if (leave) Invoke("LeaveAgoraSession");
+                // The relay may assign another room code to the same scheduled appointment.
+                Network("_roomCode", "ROOM02");
+                Network("_relayMode", true);
+                Network("_isOnline", true);
+                typeof(NetworkBootstrapper).GetProperty("RelayScheduledSessionId", PrivateInstance).SetValue(network, nextSession);
+                Set(manager, "ChannelName", "ROOM02");
+                Invoke("UpdateAgoraLiveConnection");
+                Assert.That(Field("_agoraRestoreMic").GetValue(scene), Is.EqualTo(expectMic));
+                Assert.That(Field("_agoraRestoreVideo").GetValue(scene), Is.EqualTo(expectCamera));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                typeof(AgoraManager).GetProperty("Instance").SetValue(null, oldManager);
+                typeof(NetworkBootstrapper).GetProperty("Instance").SetValue(null, oldNetwork);
+            }
+        }
+
         [Test]
         public void TimedOutJoinRecreatesMediaEngineAndRejectsItsLateCallbacks()
         {

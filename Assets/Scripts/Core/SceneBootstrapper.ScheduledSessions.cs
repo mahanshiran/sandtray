@@ -305,6 +305,7 @@ namespace Sandplay.Core
             CloseClientDialog();
             var network=NetworkBootstrapper.Instance;
             if(network==null){ShowScheduleDetail(scheduleId);return;}
+            CancelGuestRecovery();
             int attempt=++_scheduledJoinAttempt;
             network.RequestedRole=PlayerRole.Observer;
             Action connected=null,disconnected=null;
@@ -459,10 +460,8 @@ namespace Sandplay.Core
         {
             _therapistReportsPage=ClientRect(parent,"TherapistReportsPage",0,0,1,1).gameObject;
             var page=_therapistReportsPage.transform;
-            AddHomePageTitle(page,F("Reports","报告"),new Vector2(.01f,.895f),new Vector2(.65f,.985f));
-            var refresh = ClientButton(page,F("Refresh","刷新"),.87f,.905f,.12f,.07f,RefreshTherapistReportsPage);
-            refresh.name = "ReportWorkRefresh";
-            _reportWorkClearClient = ClientButton(page, "", .41f, .905f, .44f, .07f, () =>
+            var refresh = BuildReportPageHeader(page, "ReportWorkRefresh", RefreshTherapistReportsPage);
+            _reportWorkClearClient = ClientButton(page, "", 0, 0, 0, 0, () =>
             {
                 _reportWorkClientId = 0;
                 _reportWorkClientName = null;
@@ -472,11 +471,14 @@ namespace Sandplay.Core
             _reportWorkClearClient.name = "ClearReportWorkClient";
             StyleWorkspaceAction(_reportWorkClearClient);
             _reportWorkClearClient.gameObject.SetActive(false);
-            _reportPendingTab=CreateMenuButton(page,"PendingReportsTab",F("Pending reports","待完成报告"),new Vector2(.01f,.825f),new Vector2(.49f,.885f),Color.clear);
-            _reportDoneTab=CreateMenuButton(page,"DoneReportsTab",F("Done","已完成"),new Vector2(.51f,.825f),new Vector2(.99f,.885f),Color.clear);
+            _reportPendingTab=CreateMenuButton(page,"PendingReportsTab",F("Pending reports","待完成报告"),Vector2.zero, Vector2.one, Color.clear);
+            _reportDoneTab=CreateMenuButton(page,"DoneReportsTab",F("Done","已完成"),Vector2.zero, Vector2.one, Color.clear);
             void Filter(bool done){_reportWorkDone=done;_reportWorkOffset=0;RefreshTherapistReportsPage();}
             _reportPendingTab.onClick.AddListener(()=>Filter(false));_reportDoneTab.onClick.AddListener(()=>Filter(true));
-            var filters = CreateWorkspaceFilterRow(page, "ReportKindFilters", .01f, .755f, .98f, .06f);
+            WorkspaceLayout.Top(_reportPendingTab.transform, 0, .5f, 54, 44, 0, 4);
+            WorkspaceLayout.Top(_reportDoneTab.transform, .5f, 1, 54, 44, 4, 0);
+            var filters = CreateWorkspaceFilterRow(page, "ReportKindFilters", 0, 0, 1, 0);
+            WorkspaceLayout.Top(filters, 0, 1, 104, 36);
             string[] kindLabels = { F("All", "全部"), F("Live sessions", "在线会话"), F("Sandtray sessions", "沙盘会话"), F("Local", "本地") };
             for (int index = 0; index < kindLabels.Length; index++)
             {
@@ -493,12 +495,17 @@ namespace Sandplay.Core
                 });
             }
             StyleReportWorkTabs();
-            _therapistReportList=ClientScroll(page,"ReportWorkList",.01f,.12f,.98f,.618f);
-            _therapistReportStatus=ClientText(page,"",13,.02f,.055f,.76f,.045f,HomeMuted);
-            _reportWorkPrevious=ClientButton(page,"‹",.84f,.04f,.06f,.055f,()=>{_reportWorkOffset=Math.Max(0,_reportWorkOffset-ReportWorkPageSize);RefreshTherapistReportsPage();});
-            _reportWorkNext=ClientButton(page,"›",.91f,.04f,.06f,.055f,()=>{_reportWorkOffset+=ReportWorkPageSize;RefreshTherapistReportsPage();});
+            _therapistReportList=ClientScroll(page,"ReportWorkList",0,0,1,1);
+            WorkspaceLayout.Body(_therapistReportList.parent, 0, 1, 148);
+            _therapistReportStatus=ClientText(page,"",13,0,0,1,0,HomeMuted);
+            WorkspaceLayout.Bottom(_therapistReportStatus.transform, 0, 1, 0, 38);
+            _reportWorkPrevious=ClientButton(page,"‹",0,0,0,0,()=>{_reportWorkOffset=Math.Max(0,_reportWorkOffset-ReportWorkPageSize);RefreshTherapistReportsPage();});
+            _reportWorkNext=ClientButton(page,"›",0,0,0,0,()=>{_reportWorkOffset+=ReportWorkPageSize;RefreshTherapistReportsPage();});
             _reportWorkPrevious.name = "ReportWorkPrevious";
             _reportWorkNext.name = "ReportWorkNext";
+            WorkspaceLayout.Bottom(_reportWorkPrevious.transform, 1, 1, 0, 38, -84, 46);
+            WorkspaceLayout.Bottom(_reportWorkNext.transform, 1, 1, 0, 38, -38);
+            _therapistReportStatus.RegisterDirtyVerticesCallback(FitReportWorkFooter);
             _reportWorkGestures = UseMobileList(_therapistReportList, () =>
             {
                 if (!_reportWorkLoading) RefreshTherapistReportsPage();
@@ -510,9 +517,22 @@ namespace Sandplay.Core
                 refresh.gameObject.SetActive(!mobile);
                 _reportWorkPrevious.gameObject.SetActive(false);
                 _reportWorkNext.gameObject.SetActive(false);
-                ((RectTransform)_therapistReportList.parent).anchorMin = new Vector2(.01f, mobile ? .09f : .12f);
+                WorkspaceLayout.Top(_reportWorkClearClient.transform, .47f, 1, 2, 44, 4, mobile ? 0 : 122);
+                FitReportWorkFooter();
                 if (_reportWorkGestures != null && page.gameObject.activeInHierarchy) RefreshTherapistReportsPage();
             }, page);
+        }
+
+        private void FitReportWorkFooter()
+        {
+            if (_therapistReportList == null || _therapistReportStatus == null || _reportWorkPrevious == null || _reportWorkNext == null) return;
+            bool paging = _reportWorkPrevious.gameObject.activeSelf || _reportWorkNext.gameObject.activeSelf;
+            var viewport = (RectTransform)_therapistReportList.parent;
+            float bottom = paging || !string.IsNullOrEmpty(_therapistReportStatus.text) ? 46 : 0;
+            if (viewport.offsetMin.y != bottom) viewport.offsetMin = new Vector2(0, bottom);
+            var label = _therapistReportStatus.rectTransform;
+            float right = paging ? -94 : 0;
+            if (label.offsetMax.x != right) label.offsetMax = new Vector2(right, label.offsetMax.y);
         }
 
         private void StyleReportWorkTabs()
@@ -563,6 +583,7 @@ namespace Sandplay.Core
             _reportWorkClearClient.GetComponentInChildren<TMP_Text>().text = _reportWorkClientName + "  ×";
             StyleReportWorkTabs();
             _therapistReportStatus.text = append ? F("Loading more…", "正在加载更多…") : F("Loading…", "正在加载…");
+            FitReportWorkFooter();
 
             var clientNames = new System.Collections.Generic.Dictionary<string, ClientRecord>();
             var local = Array.Empty<(string Board, string ClientId, AnalysisReport Report)>();
@@ -620,6 +641,7 @@ namespace Sandplay.Core
                 _reportWorkPrevious.gameObject.SetActive(!mobile && offset > 0);
                 _reportWorkNext.gameObject.SetActive(!mobile && hasMore);
                 _therapistReportStatus.text = error ?? "";
+                FitReportWorkFooter();
                 if (mobile)
                 {
                     _reportWorkNextOffset = offset + ReportWorkPageSize;
@@ -668,7 +690,6 @@ namespace Sandplay.Core
         {
             bool live = item.kind == "live_report";
             var row = ClientRow(_therapistReportList, "ReportWork", 82);
-            StyleWorkspaceCard(row.GetComponent<Image>());
             AddLocalReportThumbnail(row, null, live ? null : "Test review_" + item.id);
             var name = ClientText(row, live && item.client_id == 0 ? F("Client to be assigned", "待关联来访者") : item.client_name,
                 18, 0, 0, 1, 0, EntryInk);
@@ -706,20 +727,9 @@ namespace Sandplay.Core
                 delete.GetComponent<Image>().color = WorkspaceDanger;
                 delete.GetComponentInChildren<TMP_Text>().color = Color.white;
             }
-            float buttonWidth = Mathf.Max(103, openReport.GetComponentInChildren<TMP_Text>().preferredWidth + 24);
-            float actionsWidth = buttonWidth + (delete != null ? 94 : 0);
-            WorkspaceLayout.Track(row, size =>
-            {
-                bool narrow = size.x < 500;
-                float textRight = narrow ? 10 : actionsWidth + 32;
-                row.GetComponent<LayoutElement>().preferredHeight = narrow ? 123 : 82;
-                WorkspaceLayout.Top(name.transform, 0, 1, 12, 28, 86, textRight);
-                WorkspaceLayout.Top(date.transform, 0, 1, 41, 24, 86, textRight);
-                WorkspaceLayout.Top(openReport.transform, 1, 1, narrow ? 76 : 19, 42, -12 - buttonWidth, 12);
-                if (delete != null)
-                    WorkspaceLayout.Top(delete.transform, 1, 1, narrow ? 76 : 19, 42, -12 - actionsWidth, 24 + buttonWidth);
-                date.text = narrow ? time : F("Pending report", "待完成报告") + " · " + time;
-            });
+            LayoutReportRowActions(row, name, date,
+                stacked => date.text = stacked ? time : F("Pending report", "待完成报告") + " · " + time,
+                delete != null ? new[] { delete, openReport } : new[] { openReport });
         }
 
         private void ConfirmTestReportDeletion(ScheduledSession item)

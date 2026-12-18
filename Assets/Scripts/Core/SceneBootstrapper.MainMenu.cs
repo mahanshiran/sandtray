@@ -52,6 +52,7 @@ namespace Sandplay.Core
         private readonly Dictionary<string, GameObject> _homePages = new Dictionary<string, GameObject>();
         private readonly Dictionary<string, GameObject> _homeNavItems = new Dictionary<string, GameObject>();
         private string _activeHomeNav = "home";
+        private readonly Stack<string> _phonePageHistory = new Stack<string>();
         private Sprite _homeBgSprite;
 
         private bool IsHomeMenuActive =>
@@ -502,7 +503,6 @@ namespace Sandplay.Core
             sortRT.anchorMin = Vector2.zero; sortRT.anchorMax = Vector2.one;
             sortRT.offsetMin = sortRT.offsetMax = Vector2.zero;
             _myBoardsSortDropdown.GetComponent<Image>().color = HomeCard;
-            _myBoardsSortDropdown.template.GetComponent<Image>().color = HomeCard;
             foreach (var text in _myBoardsSortDropdown.GetComponentsInChildren<TMP_Text>(true)) text.color = HomeText;
 
             var listArea = new GameObject("MyBoardsListArea");
@@ -683,8 +683,72 @@ namespace Sandplay.Core
             RefreshSettingsSignOut(key, BackendClient.Instance.IsLoggedIn);
             bool showBack = key != "boards" && (key != "settings" || !EntryMenuReady || CurrentEntryRole == EntryRole.Guest);
             _secondaryHomeHeader.transform.Find("BackToMainPage").gameObject.SetActive(showBack);
+            if (EntryMenuReady && IsPhoneHomeLayout())
+                LayoutPhoneSecondaryHeader(key);
+            else
+            {
+                var header = (RectTransform)_secondaryHomeHeader.transform;
+                header.localScale = Vector3.one;
+                header.anchorMin = new Vector2(0, 1);
+                header.anchorMax = Vector2.one;
+                header.pivot = new Vector2(.5f, 1);
+                header.sizeDelta = new Vector2(0, 64);
+                header.anchoredPosition = Vector2.zero;
+                var back = (RectTransform)header.Find("BackToMainPage");
+                back.anchoredPosition = new Vector2(24, 0);
+                back.GetComponent<Image>().color = HomeChromeButton;
+                _secondaryHomeHeaderTitle.alignment = TextAlignmentOptions.Center;
+                var signOut = (RectTransform)_settingsSignOut.transform;
+                signOut.anchoredPosition = new Vector2(-24, 0);
+                signOut.sizeDelta = new Vector2(96, 44);
+                RestoreHeaderAction(_secondaryHomeHeaderBell.transform, .64f);
+                RestoreHeaderAction(_secondaryHomeHeaderSettings.transform, .70f);
+                RestoreHeaderAction(_secondaryHomeHeaderAccount.transform, .76f);
+            }
             _secondaryHomeHeader.SetActive(!primary && !workspaceBoards);
             _secondaryHomeHeader.transform.SetAsLastSibling();
+        }
+
+        private static void RestoreHeaderAction(Transform action, float left)
+        {
+            var rect = (RectTransform)action;
+            rect.anchorMin = new Vector2(left, .12f);
+            rect.anchorMax = new Vector2(left + .045f, .88f);
+            rect.offsetMin = rect.offsetMax = Vector2.zero;
+        }
+
+        private void LayoutPhoneSecondaryHeader(string key)
+        {
+            var header = (RectTransform)_secondaryHomeHeader.transform;
+            // The menu canvas uses desktop units. Match the phone content's logical width.
+            var size = ((RectTransform)_mainMenuPanel.transform).rect.size;
+            float scale = Mathf.Min(size.x / 390, size.y / 420);
+            header.anchorMin = header.anchorMax = header.pivot = Vector2.up;
+            header.sizeDelta = new Vector2(size.x / scale, PhoneBarHeight);
+            header.localScale = Vector3.one * scale;
+            header.anchoredPosition = Vector2.zero;
+            var back = (RectTransform)header.Find("BackToMainPage");
+            bool showBack = key != "boards" || BackendClient.Instance.IsClientAccount;
+            back.gameObject.SetActive(showBack);
+            back.anchoredPosition = new Vector2(4, 0);
+            back.GetComponent<Image>().color = Color.clear;
+            var title = _secondaryHomeHeaderTitle;
+            WorkspaceLayout.Top(title.transform, 0, 1, 0, PhoneBarHeight, showBack ? 56 : 16,
+                _settingsSignOut.gameObject.activeSelf ? 96 : key == "multiplayer" ? 135 : 16);
+            title.alignment = TextAlignmentOptions.MidlineLeft;
+            title.enableWordWrapping = false;
+            title.enableAutoSizing = true;
+            title.fontSizeMin = 15;
+            title.fontSizeMax = 20;
+            var signOut = (RectTransform)_settingsSignOut.transform;
+            signOut.anchoredPosition = new Vector2(-8, 0);
+            signOut.sizeDelta = new Vector2(85, 44);
+            if (key == "multiplayer")
+            {
+                WorkspaceLayout.Top(_secondaryHomeHeaderBell.transform, 1, 1, 4, 44, -136, 92);
+                WorkspaceLayout.Top(_secondaryHomeHeaderSettings.transform, 1, 1, 4, 44, -92, 48);
+                WorkspaceLayout.Top(_secondaryHomeHeaderAccount.transform, 1, 1, 8, 36, -44, 8);
+            }
         }
 
         private void RefreshSettingsSignOut(string section, bool loggedIn)
@@ -734,7 +798,7 @@ namespace Sandplay.Core
             var txt = go.AddComponent<TextMeshProUGUI>();
             txt.text = text;
             txt.font = GetUIFont();
-            txt.fontSize = 32;
+            txt.fontSize = IsPhoneHomeLayout() ? 20 : 32;
             txt.fontStyle = FontStyles.Bold;
             txt.color = HomeText;
             txt.alignment = TextAlignmentOptions.Left;
@@ -792,6 +856,11 @@ namespace Sandplay.Core
             tipRT.offsetMin = Vector2.zero;
             tipRT.offsetMax = Vector2.zero;
 
+            if (Application.isMobilePlatform && IsPhoneHomeLayout())
+            {
+                WorkspaceLayout.Top(_multiplayerPage.transform.Find("Subtitle"), 0, 1, 0, 44);
+                tipGo.SetActive(false);
+            }
             _homePages["multiplayer"] = _multiplayerPage;
         }
 
@@ -831,6 +900,13 @@ namespace Sandplay.Core
                 _replayPageLabel.gameObject.SetActive(!mobile);
                 if (_replayGestures != null && root.gameObject.activeInHierarchy) RefreshHomeReplaysPage();
             }, root, trackRoot: true);
+            if (Application.isMobilePlatform && IsPhoneHomeLayout())
+            {
+                WorkspaceLayout.Top(banner, 0, 1, 4, 40);
+                WorkspaceLayout.Top(_replaySearch.transform, 0, 1, 52, 44, 0, 108);
+                WorkspaceLayout.Top(sort.transform, 1, 1, 52, 44, -100, 0);
+                WorkspaceLayout.Body(phoneViewport.transform, 0, 1, 104, 0);
+            }
             _homePages["replays"]=_replaysPage;
         }
 
@@ -971,6 +1047,8 @@ namespace Sandplay.Core
                 new Vector2(0.01f, 0.62f), new Vector2(0.99f, 0.84f),
                 HomeObjects, OpenHomeObjectsEntry);
 
+            if (Application.isMobilePlatform && IsPhoneHomeLayout())
+                _objectsPage.transform.Find("Subtitle").gameObject.SetActive(false);
             _homePages["objects"] = _objectsPage;
         }
 
@@ -995,6 +1073,12 @@ namespace Sandplay.Core
                 {
                     if (_activeHomeNav == "chats" && _workspaceChatOpen) BackFromWorkspaceConversation();
                     else if (_activeHomeNav == "chats" && BackendClient.Instance.IsTherapistAccount) ShowHomeSection("clients");
+                    else if (_activeHomeNav == "clients" && _compactClientPage && _clientProfileOpen)
+                    {
+                        _clientProfileOpen = false;
+                        UpdateClientDirectoryVisibility();
+                    }
+                    else if (_activeHomeNav == "boards" && UseWorkspaceBoardPage) ShowHomeSection("home");
                     else if (!IsPrimaryHomeSection(_activeHomeNav)) ReturnFromHomeSubpage();
                     else if (_activeHomeNav != "home") ShowHomeSection("home");
                 },
@@ -1025,6 +1109,13 @@ namespace Sandplay.Core
             {
                 if (_settingsPage != null) { _settingsPage.SetActive(false); Destroy(_settingsPage); }
                 BuildHomeSettingsPage();
+            }
+            if (!IsPhoneHomeLayout() || IsPrimaryHomeSection(key) || key == "boards" && UseWorkspaceBoardPage)
+                _phonePageHistory.Clear();
+            else if (_activeHomeNav != key)
+            {
+                if (_phonePageHistory.Count > 0 && _phonePageHistory.Peek() == key) _phonePageHistory.Pop();
+                else _phonePageHistory.Push(_activeHomeNav);
             }
             _activeHomeNav = key;
             RefreshHomeNavigationLevel(key);
@@ -1110,6 +1201,7 @@ namespace Sandplay.Core
 
         private void OnAccountStatusChanged()
         {
+            if (LocalAccountStorage.RequiresRestart) return;
             if (EntryMenuReady && CurrentEntryRole != _entryRole)
             {
                 _entryScheduleRefreshAt = 0;
@@ -1126,7 +1218,7 @@ namespace Sandplay.Core
             UpdateHomeUserChrome();
             RefreshSettingsValues();
             if (_accountPopover != null && _accountPopover.activeInHierarchy)
-                ShowAccountPopover();
+                CloseAccountPopover();
             else if (_activeHomeNav == "profile" && IsHomeMenuActive) RefreshAccountProfilePage();
         }
 
@@ -1458,6 +1550,16 @@ namespace Sandplay.Core
                 new Vector2(0.88f, 0.32f), new Vector2(0.96f, 0.68f),
                 lightSurface ? HomeText : new Color(1f, 1f, 1f, 0.72f));
 
+            if (Application.isMobilePlatform && IsPhoneHomeLayout() &&
+                (parent.gameObject == _multiplayerPage || parent.gameObject == _objectsPage))
+            {
+                float top = parent.gameObject == _objectsPage ? 4 : name == "Btn_Join" ? 128 : 48;
+                WorkspaceLayout.Top(go.transform, 0, 1, top, 72);
+                WorkspaceLayout.Top(iconRT, 0, 0, 16, 40, 8, -48);
+                WorkspaceLayout.Top(titleRT, 0, 1, 9, 24, 58, 32);
+                WorkspaceLayout.Top(descRT, 0, 1, 34, 34, 58, 32);
+                descTxt.fontSize = 13;
+            }
             var btn = go.AddComponent<Button>();
             btn.targetGraphic = img;
             var colors = btn.colors;
@@ -1598,7 +1700,7 @@ namespace Sandplay.Core
             var box = ClientRect(overlay, "Box", .5f,.5f,0,0);
             var size = ((RectTransform)_mainMenuPanel.transform).rect.size;
             box.sizeDelta = new Vector2(Mathf.Min(700, size.x-24), Mathf.Min(520, size.y-24));
-            box.gameObject.AddComponent<Image>().color = HomeCard;
+            StylePopupSurface(box.gameObject.AddComponent<Image>());
             box.gameObject.AddComponent<Button>().transition = Selectable.Transition.None;
             ClientText(box, Localization.Get("settings.title"), 23, .04f,.84f,.78f,.12f, HomeText);
             ClientButton(box, "×", .87f,.85f,.09f,.10f, CloseHomeSettingsSheet);
@@ -1620,6 +1722,8 @@ namespace Sandplay.Core
             RefreshAccountSettings();
             bool loggedIn = BackendClient.Instance != null && BackendClient.Instance.IsLoggedIn;
             RefreshSettingsSignOut(_activeHomeNav, loggedIn);
+            if (_secondaryHomeHeader != null && _secondaryHomeHeader.activeSelf && EntryMenuReady && IsPhoneHomeLayout())
+                LayoutPhoneSecondaryHeader(_activeHomeNav);
             string userName = loggedIn ? BackendClient.Instance.UserName : Localization.Get("menu.account");
             bool subscribed = BackendClient.Instance != null && BackendClient.Instance.IsSubscribed;
 
@@ -1675,14 +1779,23 @@ namespace Sandplay.Core
         private GameObject _accountPopover;
         private void CloseAccountPopover()
         {
-            if (_accountPopover != null) { _accountPopover.SetActive(false); Destroy(_accountPopover); }
+            var overlay = _accountPopover;
             _accountPopover = null;
+            if (overlay == null) return;
+            overlay.SetActive(false);
+            if (Application.isPlaying) Destroy(overlay); else DestroyImmediate(overlay);
         }
 
         private void ShowAccountPopover()
         {
+            var selected = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
+            OpenAccountMenu(selected != null && selected.activeInHierarchy ? selected.transform as RectTransform : null);
+        }
+
+        private void OpenAccountMenu(RectTransform trigger)
+        {
             if (_accountPopover != null) { CloseAccountPopover(); return; }
-            var client=BackendClient.Instance;
+            var client = BackendClient.Instance;
             if (!client.IsLoggedIn) { OpenLoginScreen(null); return; }
             if (IsHomeMenuActive && (IsPhoneHomeLayout() || _activeHomeNav == "profile"))
             {
@@ -1690,70 +1803,121 @@ namespace Sandplay.Core
                 ShowHomeSection("profile");
                 return;
             }
-            var overlay=ClientRect(_safeArea.transform,"ProfilePopover",0,0,1,1);
-            _accountPopover=overlay.gameObject;
-            overlay.gameObject.AddComponent<Image>().color=Color.clear;
-            overlay.gameObject.AddComponent<Button>().onClick.AddListener(CloseAccountPopover);
-            Canvas.ForceUpdateCanvases();
-            var size=overlay.rect.size;
-            bool therapist=client.UserType=="psychologist";
-            var card=ClientRect(overlay,"YourProfile",1,1,0,0);
-            card.pivot=new Vector2(1,1);card.anchoredPosition=new Vector2(-18,-68);
-            card.sizeDelta=new Vector2(Mathf.Min(340,size.x-24),Mathf.Min(client.IsClientAccount ? 330 : therapist?475:430,size.y-84));
-            var image=card.gameObject.AddComponent<Image>();image.color=HomeCard;ApplyHomeRoundedCorners(image,12);
-            var border=card.gameObject.AddComponent<Outline>();border.effectColor=HomeCardBorder;border.effectDistance=new Vector2(1,-1);
-            // Consume clicks inside the card instead of dismissing through the backdrop.
-            card.gameObject.AddComponent<Button>().transition=Selectable.Transition.None;
-            var close=ClientButton(card,"×",.86f,.90f,.09f,.07f,CloseAccountPopover);close.GetComponent<Image>().color=Color.clear;
-            // Keep the identity column vertically compact so it sits alongside the avatar.
-            var photo=ClientRect(card,"Avatar",.07f,.68f,.24f,.21f);
-            var circle=photo.gameObject.AddComponent<Image>();circle.sprite=Sandplay.UI.SessionAvatars.Circle();circle.color=HomeAvatarBackground;
-            string initial=string.IsNullOrWhiteSpace(client.UserName)?"?":System.Globalization.StringInfo.GetNextTextElement(client.UserName.Trim()).ToUpperInvariant();
-            var initialLabel=ClientText(photo,initial,28,0,0,1,1,HomeIsLight?HomePrimary:Color.white);initialLabel.alignment=TextAlignmentOptions.Center;
-            photo.gameObject.AddComponent<Sandplay.UI.AccountAvatar>().SetPerson(client.UserId,client.UserAvatarUrl,initialLabel);
-            ClientText(card,client.UserName,18,.37f,.79f,.56f,.065f,HomeText).fontStyle=FontStyles.Bold;
-            ClientText(card,client.IsClientAccount ? F("Client account", "来访者账号") : client.UserEmail,12,.37f,.735f,.56f,.05f,HomeMuted);
-            ClientText(card,F("Signed in","已登录"),12,.40f,.685f,.53f,.045f,HomeMuted);
-            // Keep the signed-in status marker circular at every resolution.
-            var dotRect=ClientRect(card,"Online",.37f,.714f,0,0);
-            dotRect.anchorMax=dotRect.anchorMin;
-            dotRect.sizeDelta=new Vector2(6f,6f);
-            var dot=dotRect.gameObject.AddComponent<Image>();dot.sprite=Sandplay.UI.SessionAvatars.Circle();dot.color=new Color(.2f,.65f,.36f);
-            // Give the primary actions 10% more height and 10% more space between them.
-            const float primaryActionHeight = .077f;
-            const float primaryActionGap = .011f;
-            float vipY = .645f - primaryActionHeight;
-            float usageY = vipY - primaryActionGap - primaryActionHeight;
-            float editY = usageY - primaryActionGap - primaryActionHeight;
+
+            var overlay = ClientRect(_safeArea.transform, "ProfilePopover", 0, 0, 1, 1);
+            _accountPopover = overlay.gameObject;
+            var backdrop = ClientRect(overlay, "Backdrop", 0, 0, 1, 1);
+            backdrop.gameObject.AddComponent<Image>().color = new Color(.04f, .08f, .09f, .09f);
+            var dismiss = backdrop.gameObject.AddComponent<Button>();
+            dismiss.transition = Selectable.Transition.None;
+            dismiss.navigation = new Navigation { mode = Navigation.Mode.None };
+            dismiss.onClick.AddListener(CloseAccountPopover);
+
+            var card = ClientRect(overlay, "YourProfile", 0, 1, 0, 0);
+            card.pivot = new Vector2(0, 1);
+            StylePopupSurface(card.gameObject.AddComponent<Image>());
+            var viewport = ClientRect(card, "Viewport", 0, 0, 1, 1);
+            const float inset = 8;
+            viewport.offsetMin = new Vector2(inset, inset);
+            viewport.offsetMax = new Vector2(-inset, -inset);
+            viewport.gameObject.AddComponent<RectMask2D>();
+            var content = ClientRect(viewport, "Content", 0, 1, 1, 0);
+            content.pivot = new Vector2(.5f, 1);
+            var scroll = card.gameObject.AddComponent<ScrollRect>();
+            scroll.viewport = viewport;
+            scroll.content = content;
+            scroll.horizontal = false;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 28;
+            var focus = card.gameObject.AddComponent<KeyboardFocusScope>();
+            focus.Configure(true, CloseAccountPopover);
+            focus.OpenedWithPointer = Input.GetMouseButtonUp(0) || Input.touchCount > 0;
+
+            var photo = ClientRect(content, "Avatar", 0, 0, 0, 0);
+            WorkspaceLayout.Top(photo, 0, 0, 4, 36, 8, -44);
+            AddWorkspaceAvatar(photo, new FriendPerson { id = client.UserId, name = client.UserName, avatar_url = client.UserAvatarUrl });
+            var name = ClientText(content, client.UserName, 16, 0, 0, 0, 0, HomeText);
+            name.fontStyle = FontStyles.Bold;
+            name.enableWordWrapping = false;
+            WorkspaceLayout.Top(name.transform, 0, 1, 2, 22, 54, 8);
+            var identity = ClientText(content, client.IsClientAccount ? F("Client account", "来访者账号") : client.UserEmail,
+                14, 0, 0, 0, 0, HomeMuted);
+            identity.enableWordWrapping = false;
+            WorkspaceLayout.Top(identity.transform, 0, 1, 24, 17, 54, 8);
+
+            float y = 45;
+            const float rowGap = 3;
+            void Rule()
+            {
+                var rule = ClientRect(content, "Divider", 0, 0, 0, 0);
+                WorkspaceLayout.Top(rule, 0, 1, y + 3, 1, 8, 8);
+                rule.gameObject.AddComponent<Image>().color = WorkspaceBorder;
+                rule.GetComponent<Image>().raycastTarget = false;
+                y += 10;
+            }
+            void ActionRow(string id, string title, Action action, bool danger = false, bool usage = false)
+            {
+                var row = ClientRect(content, id, 0, 0, 0, 0);
+                float height = usage ? 44 : 32;
+                WorkspaceLayout.Top(row, 0, 1, y, height);
+                var surface = row.gameObject.AddComponent<Image>();
+                surface.color = PopupSurface;
+                ApplyHomeRoundedCorners(surface, 6);
+                var button = row.gameObject.AddComponent<Button>();
+                button.targetGraphic = surface;
+                SandtrayActionButton.ApplyTint(button);
+                button.onClick.AddListener(() => { CloseAccountPopover(); action(); });
+                var label = ClientText(row, title, 14, 0, 0, 0, 0, danger ? WorkspaceDangerText : HomeText);
+                WorkspaceLayout.Top(label.transform, 0, 1, usage ? 2 : 0, usage ? 22 : height, 8, 8);
+                if (usage)
+                {
+                    _hostingWalletLabel = ClientText(row, F("Hosting minutes", "主持分钟数"), 13, 0, 0, 0, 0, HomeMuted);
+                    WorkspaceLayout.Top(_hostingWalletLabel.transform, 0, 1, 23, 17, 8, 8);
+                    _hostingWalletNext = 0;
+                    _hostingWalletUser = -1;
+                }
+                y += height + rowGap;
+            }
+
+            Rule();
+            ActionRow("EditPersonalProfile", F("Edit profile", "编辑个人资料"), EditAccountProfile);
+            if (client.IsTherapistAccount)
+                ActionRow("EditTherapistProfile", F("Edit therapist profile", "编辑治疗师资料"), OpenTherapistProfile);
             if (!client.IsClientAccount)
             {
-            var vip=ClientButton(card,"",.065f,vipY,.87f,primaryActionHeight,()=>
-            {CloseAccountPopover();ShowPaywallPanel();});
-            vip.GetComponent<Image>().color=HomeProPurple;
-            AddHomeIconGraphic(vip.transform,"pro",new Vector2(.04f,.23f),new Vector2(.13f,.77f),HomeGold);
-            ClientText(vip.transform,client.IsSubscribed?F("VIP active","VIP 已开通"):F("Free plan · Explore VIP","免费方案 · 了解 VIP"),13,.18f,.43f,.70f,.48f,HomeText).fontStyle=FontStyles.Bold;
-            ClientText(vip.transform,F("View VIP benefits and plans","查看 VIP 权益与方案"),10,.18f,.06f,.70f,.35f,HomeMuted);
-            AddHomeIconGraphic(vip.transform,"chevron",new Vector2(.90f,.30f),new Vector2(.96f,.70f),HomeText);
-            var usage=ClientButton(card,"",.065f,usageY,.87f,primaryActionHeight,()=>
-            {CloseAccountPopover();ShowHostingUsage();});
-            usage.gameObject.name="Btn_ProfileUsage";
-            var usageImage=usage.GetComponent<Image>();
-            usageImage.color=HomeIsLight?new Color(.91f,.96f,.95f,1f):HomeChromeButton;
-            var usageOutline=usage.gameObject.AddComponent<Outline>();
-            usageOutline.effectColor=HomeCardBorder;
-            usageOutline.effectDistance=new Vector2(1f,-1f);
-            ClientText(usage.transform,F("Usage tracking","用量记录"),13,.04f,.46f,.82f,.46f,HomeText).fontStyle=FontStyles.Bold;
-            _hostingWalletLabel=ClientText(usage.transform,F("Hosting minutes","主持分钟数"),10,.04f,.06f,.82f,.36f,HomeMuted);
-            _hostingWalletNext=0;_hostingWalletUser=-1;
-            AddHomeIconGraphic(usage.transform,"chevron",new Vector2(.90f,.30f),new Vector2(.96f,.70f),HomeText);
+                ActionRow("AccountSecurity", F("Account security", "账号安全"), () => ShowAccountSecurity(false));
+                Rule();
+                ActionRow("ProfileSubscription", client.IsSubscribed ? F("VIP active", "VIP 已开通") : F("Explore VIP plans", "了解 VIP 方案"), ShowPaywallPanel);
+                ActionRow("Btn_ProfileUsage", F("Usage tracking", "用量记录"), () => ShowHostingUsage(), usage: true);
             }
-            else editY = .42f;
-            ClientButton(card,F("Edit profile","编辑个人资料"),.065f,editY,.87f,primaryActionHeight,()=>{CloseAccountPopover();EditAccountProfile();});
-            if(therapist)ClientButton(card,F("Edit therapist profile","编辑治疗师资料"),.065f,.30f,.87f,.07f,()=>{CloseAccountPopover();OpenTherapistProfile();});
-            if (!client.IsClientAccount) ClientButton(card,F("Account security","账号安全"),.065f,.025f,.54f,.085f,()=>{CloseAccountPopover();ShowAccountSecurity(false);});
-            var logout=ClientButton(card,F("Log out","退出登录"),.635f,.025f,.30f,.085f,SignOutFromHome);
-            logout.GetComponent<Image>().color=Color.clear;
-            logout.GetComponentInChildren<TextMeshProUGUI>().color=HomeIsLight?new Color(.75f,.12f,.12f):new Color(1,.45f,.45f);
+            Rule();
+            ActionRow("ProfileSignOut", F("Log out", "退出登录"), SignOutFromHome, danger: true);
+
+            content.sizeDelta = new Vector2(0, y - rowGap);
+            WorkspaceLayout.Track(overlay, size =>
+            {
+                const float margin = 10, gap = 10;
+                float width = Mathf.Min(260, Mathf.Max(1, size.x - 2 * margin));
+                float right = size.x - margin, top = margin, bottom = margin;
+                if (trigger != null && trigger.gameObject.activeInHierarchy)
+                {
+                    var bounds = trigger.rect;
+                    var upper = overlay.InverseTransformPoint(trigger.TransformPoint(new Vector2(bounds.xMax, bounds.yMax)));
+                    var lower = overlay.InverseTransformPoint(trigger.TransformPoint(bounds.min));
+                    right = upper.x - overlay.rect.xMin;
+                    top = overlay.rect.yMax - upper.y;
+                    bottom = overlay.rect.yMax - lower.y;
+                }
+                float below = size.y - bottom - gap - margin;
+                float above = top - gap - margin;
+                float natural = content.sizeDelta.y + 2 * inset;
+                bool flip = below < natural && above > below;
+                float height = Mathf.Clamp(natural, 1, Mathf.Max(1, flip ? above : below));
+                float left = Mathf.Clamp(right - width, margin, Mathf.Max(margin, size.x - width - margin));
+                float menuTop = Mathf.Clamp(flip ? top - gap - height : bottom + gap, margin, Mathf.Max(margin, size.y - height - margin));
+                card.sizeDelta = new Vector2(width, height);
+                card.anchoredPosition = new Vector2(left, -menuTop);
+            });
         }
 
         private void SignOutFromHome()
@@ -1880,19 +2044,28 @@ namespace Sandplay.Core
 
         private void OpenLoginScreen(System.Action afterAuth)
         {
-            OpenEntryLogin(LoginScreen.EntryMode.SignIn, afterAuth);
+            OpenEntryLogin(LoginScreen.EntryMode.SignIn, afterAuth, fromWelcome: false);
         }
 
-        private void OpenEntryLogin(LoginScreen.EntryMode entry, Action afterAuth = null)
+        private void OpenEntryLogin(LoginScreen.EntryMode entry, Action afterAuth = null, bool fromWelcome = true)
         {
             if (FindObjectOfType<Sandplay.UI.LoginScreen>() != null) return;
             var go = new GameObject("LoginScreen");
             go.transform.SetParent(_canvasGo.transform, false);
             var ls = go.AddComponent<Sandplay.UI.LoginScreen>();
             ls.Entry = entry;
+            ls.PhonePage = fromWelcome && IsPhoneHomeLayout();
             ls.OnAuthChanged += UpdateAccountButton;
             if (afterAuth != null)
-                ls.OnAuthChanged += afterAuth;
+            {
+                int owner = BackendClient.Instance.UserId;
+                string region = AccountRegion.Current;
+                ls.OnAuthChanged += () =>
+                {
+                    if (owner == 0 || (owner == BackendClient.Instance.UserId && region == AccountRegion.Current))
+                        afterAuth();
+                };
+            }
             ls.Initialize();
         }
 
@@ -2086,9 +2259,6 @@ namespace Sandplay.Core
                 var cardImg = card.AddComponent<Image>();
                 cardImg.color = HomeCard;
                 ApplyRoundedCorners(cardImg);
-                var cardOutline = card.AddComponent<Outline>();
-                cardOutline.effectColor = HomeCardBorder;
-                cardOutline.effectDistance = new Vector2(1f, -1f);
                 var cardRT = card.GetComponent<RectTransform>();
                 // The responsive row layout keeps the entire card square.
                 cardRT.anchorMin = cardRT.anchorMax = new Vector2(0f, 0.5f);
@@ -2216,7 +2386,6 @@ namespace Sandplay.Core
                 ClearClientChildren(_workspaceBoardPreview);
                 var scroll = contentRT.parent.GetComponent<ScrollRect>();
                 scroll.StopMovement();
-                scroll.verticalNormalizedPosition = 1;
             }
             var sessions = append ? null : SessionManager.Instance?.GetSavedSessions();
             int count = sessions?.Count ?? 0;
@@ -2235,9 +2404,8 @@ namespace Sandplay.Core
             _myBoardsPageIndex = Mathf.Clamp(_myBoardsPageIndex, 0, pageCount - 1);
             int firstIndex = mobile ? 0 : _myBoardsPageIndex * MyBoardsPageSize;
             const float rowHeight = 96;
-            const float rowGap = 8;
             float viewportHeight = ((RectTransform)contentRT.parent).rect.height;
-            int batchSize = mobile ? Mathf.Max(MyBoardsPageSize, Mathf.CeilToInt(viewportHeight / (rowHeight + rowGap)) + 1) : MyBoardsPageSize;
+            int batchSize = mobile ? Mathf.Max(MyBoardsPageSize, Mathf.CeilToInt(viewportHeight / rowHeight) + 1) : MyBoardsPageSize;
             int lastExclusive = Mathf.Min(firstIndex + rendered + batchSize, visible.Count);
             if (_myBoardsGestures != null) _myBoardsGestures.HasMore = mobile && lastExclusive < visible.Count;
 
@@ -2252,28 +2420,53 @@ namespace Sandplay.Core
             SetMyBoardsPagerState(_myBoardsPrevBtn, _myBoardsPageIndex > 0);
             SetMyBoardsPagerState(_myBoardsNextBtn, _myBoardsPageIndex + 1 < pageCount);
 
-            _myBoardsPage.GetComponent<BoardsPageLayout>().SetHasPreview(visible.Count > 0);
-            if (visible.Count == 0)
+            bool hasRows = visible.Count > 0;
+            _myBoardsPage.GetComponent<BoardsPageLayout>().SetHasPreview(hasRows);
+            if (!append)
+            {
+                var footer = (RectTransform)_myBoardsRangeTxt.transform.parent;
+                footer.gameObject.SetActive(hasRows);
+                ((RectTransform)contentRT.parent).offsetMin = new Vector2(0, hasRows ? footer.rect.height : 0);
+                float anchorY = hasRows ? 1f : .5f;
+                contentRT.anchorMin = new Vector2(0, anchorY);
+                contentRT.anchorMax = new Vector2(1, anchorY);
+                contentRT.pivot = new Vector2(.5f, anchorY);
+                contentRT.anchoredPosition = Vector2.zero;
+            }
+            if (!hasRows)
             {
                 _workspaceBoardSelection = null;
                 bool filtered = count > 0 && (query.Length > 0 || _myBoardsClientOnly);
-                var empty = ClientRect(contentRT, "EmptyBoardsState", 0, 1, 1, 0);
-                WorkspaceLayout.Top(empty, 0, 1, 18, 186, 16, 16);
+                float height = filtered ? 178 : 144;
+                contentRT.sizeDelta = new Vector2(0, height);
+                var empty = ClientRect(contentRT, "EmptyBoardsState", .02f, 0, .96f, 1);
                 var icon = ClientRect(empty, "EmptyTray", .5f, 1, 0, 0);
-                icon.sizeDelta = new Vector2(42, 42);
-                icon.anchoredPosition = new Vector2(0, -25);
+                WorkspaceLayout.Top(icon, .5f, .5f, 8, 36, -18, -18);
                 AddHomeIconGraphic(icon, "boards", Vector2.zero, Vector2.one, HomeMuted);
                 var title = ClientText(empty, Localization.Get(filtered ? "menu.no_results_title" : "menu.empty_title"),
-                    20, .04f, .52f, .92f, .20f, EntryInk);
+                    20, 0, 0, 1, 0, EntryInk);
+                WorkspaceLayout.Top(title.transform, 0, 1, 52, 30, 8, 8);
                 title.alignment = TextAlignmentOptions.Center;
                 title.fontStyle = FontStyles.Bold;
-                var body = ClientText(empty, Localization.Get(filtered ? "menu.no_results" : "menu.empty"),
-                    15, .04f, .30f, .92f, .23f, HomeMuted);
-                body.alignment = TextAlignmentOptions.Center;
+                if (filtered)
+                {
+                    var body = ClientText(empty, Localization.Get("menu.no_results"), 15, 0, 0, 1, 0, HomeMuted);
+                    WorkspaceLayout.Top(body.transform, 0, 1, 84, 30, 8, 8);
+                    body.alignment = TextAlignmentOptions.Center;
+                }
                 var action = ClientButton(empty, filtered ? "menu.clear_filters" : "menu.empty_action",
-                    .16f, .03f, .68f, .25f, filtered ? (Action)ClearMyBoardsFilters : OpenEntryNewBoard, true);
+                    .5f, 0, 0, 0, filtered ? (Action)ClearMyBoardsFilters : OpenEntryNewBoard, true);
                 StyleWorkspaceAction(action, true);
-                contentRT.sizeDelta = new Vector2(0, 210);
+                var buttonRect = (RectTransform)action.transform;
+                buttonRect.anchoredPosition = new Vector2(0, 30);
+                buttonRect.sizeDelta = new Vector2(0, 44);
+                var label = action.GetComponentInChildren<TMP_Text>();
+                label.fontSize = label.fontSizeMax = 15;
+                var layout = action.gameObject.AddComponent<HorizontalLayoutGroup>();
+                layout.padding = new RectOffset(18, 18, 0, 0);
+                layout.childControlWidth = layout.childControlHeight = true;
+                layout.childAlignment = TextAnchor.MiddleCenter;
+                action.gameObject.AddComponent<ContentSizeFitter>().horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
                 return;
             }
 
@@ -2289,9 +2482,10 @@ namespace Sandplay.Core
                 string date = DateTimeOffset.TryParse(entry.ModifiedAt, out var modified)
                     ? modified.ToLocalTime().ToString("g", Localization.Culture) : "";
                 var row = ClientRect(contentRT, "BoardTableRow_" + name, 0, 1, 1, 0);
-                WorkspaceLayout.Top(row, 0, 1, rowGap + index * (rowHeight + rowGap), rowHeight, 6, 10);
+                WorkspaceLayout.Top(row, 0, 1, index * rowHeight, rowHeight, 6, 10);
                 var surface = row.gameObject.AddComponent<Image>();
-                StyleWorkspaceCard(surface, UseWorkspaceBoardPage && name == _workspaceBoardSelection ? WorkspaceSelection : WorkspaceCard);
+                surface.color = UseWorkspaceBoardPage && name == _workspaceBoardSelection ? WorkspaceSelection : HomeCard;
+                AddListDivider(row);
                 var sprite = LoadWorkspaceThumbnail(row, name);
                 var thumbnail = ClientRect(row, "Thumb", 0, 0, 0, 0);
                 WorkspaceLayout.Top(thumbnail, 0, 0, 10, 76, 10, -106);
@@ -2341,7 +2535,7 @@ namespace Sandplay.Core
                 if (name == _workspaceBoardSelection)
                     BuildWorkspaceBoardPreview(_workspaceBoardPreview, entry, sprite, client, date, false);
             }
-            contentRT.sizeDelta = new Vector2(0, (rowHeight + rowGap) * entries.Count + rowGap);
+            contentRT.sizeDelta = new Vector2(0, rowHeight * entries.Count);
         }
 
         private List<SessionListEntry> FilterMyBoards(List<SessionListEntry> sessions, string query)
@@ -2406,7 +2600,7 @@ namespace Sandplay.Core
         {
             if (!dialog) ClearClientChildren(panel);
             string name = entry.SessionName;
-            if (dialog)
+            if (dialog && !PhoneFullPage)
             {
                 var title = panel.GetComponentInChildren<TMP_Text>();
                 WorkspaceLayout.Top(title.transform, 0, 1, 16, 46, 65, 16);
@@ -2414,7 +2608,7 @@ namespace Sandplay.Core
                 WorkspaceLayout.Top(back.transform, 0, 0, 17, 44, 12, -56);
                 RecordSearchGlyph.StyleBackButton(back, EntryInk);
             }
-            else
+            else if (!dialog)
             {
                 var heading = ClientText(panel, name, 24, .05f, .36f, .90f, .085f, EntryInk);
                 heading.fontStyle = FontStyles.Bold;
@@ -2618,10 +2812,7 @@ namespace Sandplay.Core
             StretchFull(_openBoardOverflowMenu);
             _openBoardOverflowMenu.AddComponent<Button>().onClick.AddListener(CloseBoardOverflowMenu);
             var menu=ClientRect(_openBoardOverflowMenu.transform,"Menu",.5f,.5f,0,0);
-            var menuImg=menu.gameObject.AddComponent<Image>();menuImg.color=HomeCard;
-            ApplyHomeRoundedCorners(menuImg,10f);
-            var outline=menu.gameObject.AddComponent<Outline>();outline.effectColor=HomeCardBorder;outline.effectDistance=new Vector2(1,-1);
-            var shadow=menu.gameObject.AddComponent<Shadow>();shadow.effectColor=new Color(0,0,0,.15f);shadow.effectDistance=new Vector2(0,-4);
+            StylePopupSurface(menu.gameObject.AddComponent<Image>());
             menu.gameObject.AddComponent<Button>().transition=Selectable.Transition.None;
             Canvas.ForceUpdateCanvases();
             var area=(RectTransform)_openBoardOverflowMenu.transform;
@@ -2635,7 +2826,6 @@ namespace Sandplay.Core
             {
                 int rowCount = 3 + (tableMenu ? 0 : 1) + (canMoveToClient ? 1 : 0);
                 PlaceWorkspaceDialog(menu, 420, 115 + 48 * rowCount);
-                StyleWorkspaceCard(menuImg);
                 var heading = ClientText(menu, renameName, 21, 0, 0, 1, 0, EntryInk);
                 heading.fontStyle = FontStyles.Bold;
                 heading.enableWordWrapping = false;
@@ -2750,7 +2940,7 @@ namespace Sandplay.Core
             background.color = new Color(0, 0, 0, HomeIsLight ? .42f : .68f);
             DialogBackdrop.Apply(background);
             var card = ClientRect(overlay, "DialogBox", 0, 0, 1, 1);
-            StyleWorkspaceCard(card.gameObject.AddComponent<Image>());
+            StylePopupSurface(card.gameObject.AddComponent<Image>());
             var heading = ClientText(card, title, 21, 0, 0, 1, 0, EntryInk);
             heading.fontStyle = FontStyles.Bold;
             var input = ClientInput(card, defaultName, "", 0, 0, 1, 0, 40);
@@ -2793,13 +2983,14 @@ namespace Sandplay.Core
 
         private void CompleteNewBoardSetup(string boardName, float width, float depth, string clientId,
             bool hostOnline, string organizationId = null, string organizationClientId = null,
-            SessionInviteTarget inviteTarget = null, bool circularTray = false)
+            SessionInviteTarget inviteTarget = null, bool circularTray = false,
+            BoardEnvironment environment = BoardEnvironment.TherapyRoom)
         {
             if (hostOnline && !RequireMultiplayerAccount(() => CompleteNewBoardSetup(
-                    boardName, width, depth, clientId, true, organizationId, organizationClientId, inviteTarget, circularTray))) return;
+                    boardName, width, depth, clientId, true, organizationId, organizationClientId, inviteTarget, circularTray, environment))) return;
             SetNewBoardHosting(hostOnline);
             EnterSandbox(boardName, isNew: true, width, depth, clientId,
-                organizationId, organizationClientId, inviteTarget, circularTray);
+                organizationId, organizationClientId, inviteTarget, circularTray, environment);
         }
 
         private void SetNewBoardHosting(bool hostOnline)
@@ -2821,8 +3012,8 @@ namespace Sandplay.Core
             Sandplay.UI.DialogBackdrop.Apply(overlay);
 
             var box = ClientRect(dialog.transform, "DialogBox", .5f, .5f, 0, 0);
-            PlaceWorkspaceDialog(box, 620, 444);
-            StyleWorkspaceCard(box.gameObject.AddComponent<Image>());
+            PlaceWorkspaceDialog(box, 790, 650);
+            StylePopupSurface(box.gameObject.AddComponent<Image>());
             var title = ClientText(box, hostOnline ? F("Host online", "在线主持") : F("New sandtray", "新建沙盘"),
                 22, .07f, .86f, .86f, .09f, EntryInk);
             title.fontStyle = FontStyles.Bold;
@@ -2837,8 +3028,8 @@ namespace Sandplay.Core
 
             bool circular = false;
             Button squareButton = null, circleButton = null, start = null;
-            var rectangularFields = ClientRect(box, "RectangularDimensions", .07f, .22f, .86f, .15f);
-            var circularFields = ClientRect(box, "CircularDimensions", .07f, .22f, .86f, .15f);
+            var rectangularFields = ClientRect(box, "RectangularDimensions", .07f, .33f, .86f, .13f);
+            var circularFields = ClientRect(box, "CircularDimensions", .07f, .33f, .86f, .13f);
             TMP_InputField Dimension(Transform parent, string name, string label, string value, float x, float width)
             {
                 ClientText(parent, label, 14, x, .68f, width, .32f, HomeMuted);
@@ -2892,8 +3083,8 @@ namespace Sandplay.Core
             }
             Button ShapeChoice(string name, string label, float x, bool round)
             {
-                var button = CreateMenuButton(box, name, label, new Vector2(x, .40f),
-                    new Vector2(x + .41f, .57f), HomeChromeButton);
+                var button = CreateMenuButton(box, name, label, new Vector2(x, .47f),
+                    new Vector2(x + .41f, .585f), HomeChromeButton);
                 StyleWorkspaceAction(button);
                 var previewRect = ClientRect(button.transform, "TopViewPreview", .11f, .32f, .78f, .62f);
                 var preview = previewRect.gameObject.AddComponent<TopViewTrayPreview>();
@@ -2909,6 +3100,9 @@ namespace Sandplay.Core
             circleButton = ShapeChoice("Btn_Circle", F("Circle", "圆形"), .52f, true);
             RefreshSelection();
 
+            var environmentLabel = ClientText(box, Localization.Get("settings.environment"), 15, .07f, .28f, .86f, .045f, EntryMuted);
+            var environmentPicker = CreateEnvironmentChoices(box, out var selectedEnvironment);
+
             void Close()
             {
                 if (dialog == null || _nameDialogPanel != dialog) return;
@@ -2916,19 +3110,19 @@ namespace Sandplay.Core
                 RemoveEntryView((RectTransform)dialog.transform);
             }
             var cancel = CreateMenuButton(box, "Btn_Cancel", Localization.Get("dialog.cancel"),
-                new Vector2(.07f, .06f), new Vector2(.48f, .19f), HomeChromeButton);
+                new Vector2(.07f, .025f), new Vector2(.48f, .115f), HomeChromeButton);
             StyleWorkspaceAction(cancel);
             cancel.onClick.AddListener(Close);
             start = CreateMenuButton(box, "Btn_Start", hostOnline ? F("Start hosting", "开始主持") : F("Start", "开始"),
-                new Vector2(.52f, .06f), new Vector2(.93f, .19f), HomePrimary);
+                new Vector2(.52f, .025f), new Vector2(.93f, .115f), HomePrimary);
             StyleWorkspaceAction(start, true);
             dialog.AddComponent<KeyboardFocusScope>().Configure(true, Close);
             var sheetHandle = box.Find("SheetHandle");
             dialog.AddComponent<KeyboardAwareLayout>().Configure(null, (size, keyboard) =>
             {
                 if (!WorkspaceLayout.Compact(size)) return;
-                float unit = Mathf.Min(size.x / 390, Mathf.Max(.44f, (size.y - keyboard) / 395));
-                float height = 388 * unit;
+                float unit = Mathf.Min(size.x / 390, Mathf.Max(.40f, (size.y - keyboard) / 604));
+                float height = 596 * unit;
                 WorkspaceLayout.BottomSheet(box, height);
                 box.offsetMin = new Vector2(0, keyboard);
                 box.offsetMax = new Vector2(0, keyboard + height);
@@ -2943,6 +3137,8 @@ namespace Sandplay.Core
                 WorkspaceLayout.Top(circleButton.transform, .5f, 1, 168 * unit, 65 * unit, 5 * unit, pad);
                 foreach (var fields in new[] { rectangularFields, circularFields })
                     WorkspaceLayout.Top(fields, 0, 1, 246 * unit, 68 * unit, pad, pad);
+                WorkspaceLayout.Top(environmentLabel.transform, 0, 1, 322 * unit, 22 * unit, pad, pad);
+                WorkspaceLayout.Top(environmentPicker, 0, 1, 348 * unit, 164 * unit, pad, pad);
                 WorkspaceLayout.Bottom(cancel.transform, 0, .5f, 17 * unit, 48 * unit, pad, 5 * unit);
                 WorkspaceLayout.Bottom(start.transform, .5f, 1, 17 * unit, 48 * unit, 5 * unit, pad);
             });
@@ -2958,7 +3154,7 @@ namespace Sandplay.Core
                 Close();
                 onHostingBoardChosen?.Invoke();
                 CompleteNewBoardSetup(boardName, width, height, clientId, hostOnline,
-                    organizationId, organizationClientId, inviteTarget, circular);
+                    organizationId, organizationClientId, inviteTarget, circular, selectedEnvironment());
             });
         }
 

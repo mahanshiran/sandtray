@@ -127,12 +127,18 @@ namespace Sandplay.Core
         private void OnDestroy()
         {
             if (_onSessionRoleChanged != null) EventBus.Unsubscribe(_onSessionRoleChanged);
-            if (NetworkBootstrapper.Instance != null)
-                NetworkBootstrapper.Instance.OnScheduledRoomClosed -= HandleScheduledRoomClosed;
-                NetworkBootstrapper.Instance.OnRelayInterrupted -= HandleGuestRelayInterruption;
+            EventBus.Unsubscribe<ObjectPlacedEvent>(OnPatientObjectPlaced);
+            var network = NetworkBootstrapper.Instance;
+            if (network != null)
+            {
+                network.OnScheduledRoomClosed -= HandleScheduledRoomClosed;
+                network.OnRelayInterrupted -= HandleGuestRelayInterruption;
+                network.OnPatientPointerHover -= HandlePatientPointerHover;
+            }
             if(!string.IsNullOrEmpty(_runningTestId)) Sandplay.UI.LiveSessionTimer.EndTestCountdown();
             if (_windowSunlightCookie != null) Destroy(_windowSunlightCookie);
             if (_roomFloorTexture != null) Destroy(_roomFloorTexture);
+            ReleaseGardenMaterials();
             ClearJoinedSessionLoadingHandlers();
             Localization.OnLanguageChanged -= RefreshAllLocalizedTexts;
             if (_accountStatusBackend != null)
@@ -270,6 +276,7 @@ namespace Sandplay.Core
             UpdateAgoraLiveConnection();
             UpdateTherapistReportWork();
             UpdateTestReviewReopenButton();
+            RefreshEnvironmentSelector();
             // Update replay HUD time/seek bar (no-op when not replaying)
             TickReplayHUD();
         }
@@ -442,7 +449,7 @@ namespace Sandplay.Core
 
         private void CreateEnvironment()
         {
-            BuildTherapyRoom();
+            RefreshBoardEnvironment();
         }
 
         private void ApplyEnvironmentLighting()
@@ -1153,8 +1160,6 @@ namespace Sandplay.Core
             sy -= 22;
 
             // === Sand Surface Material Picker (top of sidebar) ===
-            // Note: iOS restricts splatmap operations, so this feature is disabled on iOS
-#if !UNITY_IOS || UNITY_EDITOR
             var matBtn = CreateVerticalToolButton(sandRow.transform, "Btn_SandMaterial", Localization.Get("tool.sand_material"),
                 toolbarWidth, btnSize, ref sy, btnPad);
             TrackLocalized(matBtn.GetComponentInChildren<TextMeshProUGUI>(), "tool.sand_material");
@@ -1278,7 +1283,6 @@ namespace Sandplay.Core
                     matPanel.SetActive(false);
                 }
             });
-#endif
 
             // Separator
             sy -= 8;
@@ -1469,9 +1473,7 @@ namespace Sandplay.Core
 
             var toolDock = sandRow.AddComponent<ContentSizedToolDock>();
             toolDock.Initialize(toolbarWidth, toolbarGroupHeight, viewCubeRT);
-#if !UNITY_IOS || UNITY_EDITOR
             toolDock.AttachFlyout(matBtn.GetComponent<RectTransform>(), matPanelRT);
-#endif
 
             // Exit, Undo/Redo, and Reset View are high-priority — ensure they always render and receive input
             // on top of any overlapping panels (e.g. BrushSettings, CatalogPanel) by giving
@@ -1703,7 +1705,7 @@ namespace Sandplay.Core
                 {
                     PauseActiveScheduledSession();
                     UpdateRoomCodeDisplay();
-                    LeaveAgoraSession();
+                    InterruptAgoraSession();
                     HandleHostRelayInterruption();
                 };
             }
@@ -2216,24 +2218,9 @@ namespace Sandplay.Core
             img.raycastTarget = true; // Ensure button can receive clicks
             ApplyRoundedCorners(img);
 
-            var btn = go.AddComponent<Button>();
-            btn.targetGraphic = img; // Explicitly set the target graphic
-            if (HomeIsLight)
-            {
-                var colors = btn.colors;
-                colors.highlightedColor = bgColor * 1.2f;
-                colors.pressedColor = bgColor * 0.8f;
-                btn.colors = colors;
-            }
-            else
-            {
-                DarkActionStyle.ApplyTint(btn);
-                if (img.color == HomeChromeButton || img.color == WorkspaceCard)
-                {
-                    img.color = HomeChromeButton;
-                    DarkActionStyle.ApplyBorder(img);
-                }
-            }
+            var btn = go.AddComponent<SandtrayActionButton>();
+            btn.targetGraphic = img;
+            SandtrayActionButton.ApplyTint(btn);
 
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = anchorMin;
@@ -2255,6 +2242,8 @@ namespace Sandplay.Core
             textRT.offsetMin = Vector2.zero;
             textRT.offsetMax = Vector2.zero;
 
+            if (bgColor == HomeChromeButton || bgColor == HomePrimary)
+                SandtrayActionButton.Style(btn, HomeIsLight, bgColor == HomePrimary);
             return btn;
         }
 
@@ -2331,6 +2320,7 @@ namespace Sandplay.Core
         private static TMP_FontAsset _cjkFont;
         private static bool _cjkFallbackAdded;
         private static TMP_FontAsset _japaneseFont;
+        private static TMP_FontAsset _traditionalChineseFont;
         private static TMP_FontAsset _latinFallbackFont;
 
         /// <summary>Latin UI font with Chinese fallback attached.</summary>
@@ -2340,8 +2330,22 @@ namespace Sandplay.Core
             if (Localization.Current == Language.Japanese)
             {
                 if (_japaneseFont == null)
+                {
                     _japaneseFont = TryCreateDynamicCjkTmpFont(Resources.Load<Font>("Fonts/NotoSansCJKjp-Regular"));
+                    if (_japaneseFont != null && _uiFont != null)
+                        _japaneseFont.fallbackFontAssetTable = new System.Collections.Generic.List<TMP_FontAsset> { _uiFont };
+                }
                 if (_japaneseFont != null) return _japaneseFont;
+            }
+            if (Localization.Current == Language.TraditionalChinese)
+            {
+                if (_traditionalChineseFont == null)
+                {
+                    _traditionalChineseFont = TryCreateDynamicCjkTmpFont(Resources.Load<Font>("Fonts/NotoSansCJKtc-Regular"));
+                    if (_traditionalChineseFont != null && _uiFont != null)
+                        _traditionalChineseFont.fallbackFontAssetTable = new System.Collections.Generic.List<TMP_FontAsset> { _uiFont };
+                }
+                if (_traditionalChineseFont != null) return _traditionalChineseFont;
             }
             return _uiFont;
         }
@@ -2560,10 +2564,7 @@ namespace Sandplay.Core
             ApplyRoundedCorners(img);
 
             var btn = go.AddComponent<Button>();
-            var colors = btn.colors;
-            colors.highlightedColor = new Color(0.45f, 0.45f, 0.55f);
-            colors.pressedColor = new Color(0.25f, 0.4f, 0.6f);
-            btn.colors = colors;
+            SandtrayActionButton.ApplyTint(btn);
 
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0, 1);
@@ -2650,10 +2651,7 @@ namespace Sandplay.Core
             modernLabel.overflowMode = TextOverflowModes.Ellipsis;
             modernLabel.rectTransform.anchorMin = new Vector2(.03f,.03f);
             modernLabel.rectTransform.anchorMax = new Vector2(.97f,.4f);
-            img.color = new Color(.12f,.15f,.17f);
-            colors.highlightedColor = new Color(1.3f,1.3f,1.3f);
-            colors.pressedColor = new Color(.7f,.85f,.9f);
-            btn.colors = colors;
+            img.color = SandtrayActionButton.Fill(false);
             yOffset -= (btnH + pad);
             return btn;
         }
@@ -2664,14 +2662,11 @@ namespace Sandplay.Core
             go.transform.SetParent(parent, false);
 
             var img = go.AddComponent<Image>();
-            img.color = new Color(0.3f, 0.3f, 0.35f, 1f);
+            img.color = SandtrayActionButton.Fill(false);
             ApplyRoundedCorners(img);
 
             var btn = go.AddComponent<Button>();
-            var colors = btn.colors;
-            colors.highlightedColor = new Color(0.45f, 0.45f, 0.55f);
-            colors.pressedColor = new Color(0.25f, 0.4f, 0.6f);
-            btn.colors = colors;
+            SandtrayActionButton.ApplyTint(btn);
 
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0, 0);

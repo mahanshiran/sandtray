@@ -321,7 +321,7 @@ host.therapist_mode_desc|Toca para cambiar. Aprueba la edición desde los contro
 net.patient_active|Paciente conectado|Paciente conectado|Patient connecté|Patient/in verbunden|クライエントが接続しました
 therapist.patient_acting|El paciente está modelando…|O paciente está modelando…|Le patient modèle le sable…|Patient/in gestaltet den Sand…|クライエントが砂を造形中…
 therapist.patient_painting|El paciente está pintando…|O paciente está pintando…|Le patient peint…|Patient/in malt…|クライエントが色を塗っています…
-therapist.patient_placing|El paciente ha colocado un objeto|O paciente posicionou um objeto|Le patient a placé un objet|Patient/in hat ein Objekt platziert|クライエントがオブジェクトを配置しました
+session.placed_by|Colocado por {0}|Colocado por {0}|Placé par {0}|Platziert von {0}|{0} が配置
 join.cloud_label|Unirse mediante código de sala|Entrar com código da sala|Rejoindre avec un code de salle|Mit Raumcode beitreten|ルームコードで参加
 join.scan_qr|Escanear QR|Ler QR|Scanner un QR|QR scannen|QRコードを読み取る
 join.join_room|Entrar en la sala|Entrar na sala|Rejoindre la salle|Raum beitreten|ルームに参加

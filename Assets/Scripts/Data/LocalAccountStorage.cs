@@ -107,18 +107,15 @@ namespace Sandplay.Data
             var message = new GameObject("Message", typeof(RectTransform), typeof(TMPro.TextMeshProUGUI));
             message.transform.SetParent(panel.transform, false);
             var label = message.GetComponent<TMPro.TextMeshProUGUI>();
-            label.text = Localization.Current == Language.Chinese
-                ? "请关闭并重新打开 Sandtray，以安全切换本地账号。已保存的记录不会丢失。"
-                : "Close and reopen Sandtray to finish switching local accounts safely. Saved records are preserved.";
+            label.text = Sandplay.Core.Localization.Text("Close and reopen Sandtray to finish switching local accounts safely. Saved records are preserved.", "请关闭并重新打开 Sandtray，以安全切换本地账号。已保存的记录不会丢失。");
             label.fontSize = 24; label.alignment = TMPro.TextAlignmentOptions.Center;
             var area = message.GetComponent<RectTransform>(); area.anchorMin = new Vector2(.1f,.25f); area.anchorMax = new Vector2(.9f,.75f);
             area.offsetMin = area.offsetMax = Vector2.zero;
             if (activationStatus != null && activationStatus.NeedsRecovery)
             {
-                bool zh = Localization.Current == Language.Chinese;
-                label.text = zh
-                    ? "本地账号设置需要恢复。为保护隐私，资料库暂时锁定。原始记录未改变。"
-                    : activationStatus.Reason;
+                label.text = Localization.Current == Language.English ? activationStatus.Reason
+                    : Localization.Text("Local account settings need recovery. The library is locked to protect privacy. Original records are preserved.",
+                        "本地账号设置需要恢复。为保护隐私，资料库暂时锁定。原始记录未改变。");
                 if (activationStatus.CanRecover)
                 {
                     var buttonObject = new GameObject("RestoreAccountSettings", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
@@ -130,7 +127,7 @@ namespace Sandplay.Data
                     var caption = new GameObject("Label", typeof(RectTransform), typeof(TMPro.TextMeshProUGUI));
                     caption.transform.SetParent(buttonObject.transform, false);
                     var text = caption.GetComponent<TMPro.TextMeshProUGUI>();
-                    text.text = zh ? "从恢复副本还原账号设置" : "Restore account settings from recovery copy";
+                    text.text = Sandplay.Core.Localization.Text("Restore account settings from recovery copy", "从恢复副本还原账号设置");
                     text.fontSize = 20; text.alignment = TMPro.TextAlignmentOptions.Center;
                     text.raycastTarget = false;
                     var captionRect = caption.GetComponent<RectTransform>();
@@ -143,11 +140,9 @@ namespace Sandplay.Data
                         {
                             LocalOwnershipActivation.Restore(Application.persistentDataPath);
                             button.interactable = false;
-                            label.text = zh ? "设置已恢复。请关闭并重新打开 Sandtray。记录未移动或覆盖。"
-                                : "Settings recovered. Close and reopen Sandtray. No records were moved or overwritten.";
+                            label.text = Sandplay.Core.Localization.Text("Settings recovered. Close and reopen Sandtray. No records were moved or overwritten.", "设置已恢复。请关闭并重新打开 Sandtray。记录未移动或覆盖。");
                         }
-                        catch (Exception) { label.text = zh ? "无法安全恢复。请保留文件并联系 contact@sandtraypro.com。"
-                            : "Recovery could not finish safely. Keep your files and contact contact@sandtraypro.com."; }
+                        catch (Exception) { label.text = Sandplay.Core.Localization.Text("Recovery could not finish safely. Keep your files and contact contact@sandtraypro.com.", "无法安全恢复。请保留文件并联系 contact@sandtraypro.com。"); }
                     });
                 }
                 else label.text += "\ncontact@sandtraypro.com";
@@ -163,7 +158,7 @@ namespace Sandplay.Data
             catch (Exception ex) { Debug.LogWarning("[Local ownership] Audio cleanup: " + ex.GetType().Name); }
             if (transitioning)
             {
-                label.text = Localization.Current == Language.Chinese ? "正在安全切换账号…" : "Switching accounts safely…";
+                label.text = Sandplay.Core.Localization.Text("Switching accounts safely…", "正在安全切换账号…");
                 shield.AddComponent<LocalAccountTransition>().Begin();
             }
             // Private views and their delayed callbacks must not remain interactive underneath.

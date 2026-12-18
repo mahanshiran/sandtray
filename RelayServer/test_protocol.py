@@ -73,6 +73,12 @@ def run(dll):
                 assert receive(client)[:2] == b'\x0d\x01'
                 send(host, 14, b'probe')
                 assert receive(client) == b'\x0eprobe'
+                # Environment changes are host-owned and pass through the relay.
+                send(host, 45, b'\x01')
+                assert receive(client) == b'\x2d\x01'
+                send(client, 45, b'\x00')
+                send(client, 14, b'environment-barrier')
+                assert receive(host) == b'\x0eenvironment-barrier'
                 send(client, 14, b'return')
                 assert receive(host) == b'\x0ereturn'
                 token = uuid.uuid4().hex.encode()

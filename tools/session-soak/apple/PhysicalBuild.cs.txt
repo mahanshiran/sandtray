@@ -1,0 +1,30 @@
+using System;
+using UnityEditor;
+using UnityEditor.Build.Reporting;
+using UnityEngine;
+
+namespace Sandplay.Editor
+{
+    public static class PhysicalBuild
+    {
+        public static void Run()
+        {
+            var target = EditorUserBuildSettings.activeBuildTarget;
+            var group = BuildPipeline.GetBuildTargetGroup(target);
+            SandplayBuildCommon.ApplyCommonPlayerSettings();
+            PlayerSettings.productName = "Sandtray QA";
+            PlayerSettings.companyName = "Mahanshiran QA";
+            PlayerSettings.SetApplicationIdentifier(group, "com.mahanshiran.sandtray.physicaltest");
+            var options = new BuildPlayerOptions {
+                target = target,
+                scenes = SandplayBuildCommon.GetEnabledScenes(),
+                extraScriptingDefines = new [] { "SANDTRAY_PHYSICAL_QA" },
+                locationPathName = Environment.GetEnvironmentVariable("SANDTRAY_QA_OUTPUT"),
+                options = BuildOptions.None
+            };
+            var report = BuildPipeline.BuildPlayer(options);
+            if (report.summary.result != BuildResult.Succeeded)
+                throw new Exception("QA build failed: " + report.summary.result);
+        }
+    }
+}

@@ -5,10 +5,54 @@ using System;
 using System.Reflection;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.TestTools;
 namespace Sandplay.Tests
 {
     public class ScheduleTests
     {
+        [Test]
+        public void LivePreviewHighlightsOnlyNewMiniaturesAfterTheFirstFrame()
+        {
+            var first = new SessionData();
+            first.PlacedObjects.Add(new Sandplay.Objects.PlacedObjectData { InstanceId = "tree" });
+            var next = new SessionData();
+            next.PlacedObjects.Add(new Sandplay.Objects.PlacedObjectData { InstanceId = "tree", Position = Vector3.right });
+            var latest = typeof(SceneBootstrapper).GetMethod("LatestPreviewPlacement", BindingFlags.NonPublic | BindingFlags.Static);
+            object Added(SessionData before, SessionData after) => latest.Invoke(null, new object[] { before, after });
+            Assert.IsNull(Added(null, first));
+            Assert.IsNull(Added(first, next));
+            var fox = new Sandplay.Objects.PlacedObjectData { InstanceId = "fox" };
+            next.PlacedObjects.Add(fox);
+            Assert.AreSame(fox, Added(first, next));
+            Assert.IsNull(Added(next, first));
+        }
+
+        [TestCase(null)]
+        [TestCase("Mira")]
+        public void PlacementHighlightLabelsOnlyNamedGroupPlacements(string editor)
+        {
+            var root = new GameObject("Placement view", typeof(RectTransform));
+            var cameraObject = new GameObject("Placement camera", typeof(UnityEngine.Camera));
+            try
+            {
+                var scene = root.AddComponent<SceneBootstrapper>();
+                var method = typeof(SceneBootstrapper).GetMethod("PlacementHighlight", BindingFlags.NonPublic | BindingFlags.Instance);
+                var routine = (System.Collections.IEnumerator)method.Invoke(scene, new object[] {
+                    Vector3.forward * 2, root.transform, cameraObject.GetComponent<UnityEngine.Camera>(), editor });
+                Assert.IsTrue(routine.MoveNext());
+                var marker = root.transform.Find("PlacementHighlight");
+                Assert.IsFalse(marker.GetComponent<CanvasGroup>().blocksRaycasts);
+                var label = marker.GetComponentInChildren<TMPro.TMP_Text>();
+                if (editor == null) Assert.IsNull(label);
+                else Assert.AreEqual(Localization.Get("session.placed_by", editor), label.text);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         [Test]
         public void SchedulingOnlyRetriesMissingProfilesAndChecksRecipientChangesAfterSync()
         {
@@ -252,8 +296,9 @@ namespace Sandplay.Tests
             finally {UnityEngine.Object.DestroyImmediate(root);}
         }
 
-        [Test] public void CatalogDockUsesFullHeightAndRepeatedOpeningRetainsOriginalViewport()
+        [UnityTest] public System.Collections.IEnumerator CatalogDockUsesFullHeightAndRepeatedOpeningRetainsOriginalViewport()
         {
+            yield return new EnterPlayMode();
             var surface=new GameObject("CatalogSurface",typeof(RectTransform));
             var pane=new GameObject("CatalogPanel",typeof(RectTransform));
             var cameraObject=new GameObject("CatalogCamera",typeof(UnityEngine.Camera));
@@ -272,6 +317,7 @@ namespace Sandplay.Tests
                 pane.SetActive(false);Assert.AreEqual(original,camera.rect);
             }
             finally {UnityEngine.Object.DestroyImmediate(surface);UnityEngine.Object.DestroyImmediate(cameraObject);}
+            yield return new ExitPlayMode();
         }
 
         [TestCase(.25f, 1200f, .25f)]
@@ -282,8 +328,9 @@ namespace Sandplay.Tests
             Assert.AreEqual(expected,Sandplay.UI.ResizableReportDock.ClampReportFraction(fraction,width),.0001f);
         }
 
-        [Test] public void DockResizesTheReportAndRestoresTheCameraViewportWhenClosed()
+        [UnityTest] public System.Collections.IEnumerator DockResizesTheReportAndRestoresTheCameraViewportWhenClosed()
         {
+            yield return new EnterPlayMode();
             var surface=new GameObject("Available",typeof(RectTransform));
             var pane=new GameObject("Report",typeof(RectTransform));
             var card=new GameObject("Card",typeof(RectTransform));
@@ -305,6 +352,7 @@ namespace Sandplay.Tests
                 pane.SetActive(false);Assert.AreEqual(original,camera.rect);
             }
             finally {UnityEngine.Object.DestroyImmediate(surface);UnityEngine.Object.DestroyImmediate(cameraObject);}
+            yield return new ExitPlayMode();
         }
 
         [Test] public void SubmittedTestReviewDisablesEditingAndRestoresBehavioursOnExit()
@@ -335,16 +383,19 @@ namespace Sandplay.Tests
 
         [TestCase(1200, false)]
         [TestCase(390, true)]
+        [TestCase(320, true)]
         public void TherapistReportsAreAFullSidebarPageWithPendingAndDoneTabs(int width, bool mobile)
         {
             const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
-            var root=new GameObject("ReportWork",typeof(RectTransform));
+            var root=new GameObject("ReportWork",typeof(RectTransform),typeof(Canvas));
             try
             {
                 root.GetComponent<RectTransform>().sizeDelta=new Vector2(width,900);
                 var scene=root.AddComponent<SceneBootstrapper>();
                 typeof(SceneBootstrapper).GetField("_mainMenuPanel",flags).SetValue(scene,root);
+                root.SetActive(false);
                 typeof(SceneBootstrapper).GetMethod("BuildTherapistReportsPage",flags).Invoke(scene,new object[]{root.transform});
+                root.SetActive(true);
                 var page=(GameObject)typeof(SceneBootstrapper).GetField("_therapistReportsPage",flags).GetValue(scene);
                 var pending = (RectTransform)page.transform.Find("PendingReportsTab");
                 var underline = (RectTransform)pending.Find("TabIndicator");
@@ -352,7 +403,32 @@ namespace Sandplay.Tests
                 Assert.That(underline.rect.width, Is.GreaterThan(0).And.LessThan(pending.rect.width));
                 Assert.That(page.transform.Find("DoneReportsTab/TabBaseline"), Is.Not.Null);
                 var filters = (RectTransform)page.transform.Find("ReportKindFilters");
-                Assert.That(filters.anchorMax.y, Is.LessThan(pending.anchorMin.y));
+                var heading = (RectTransform)page.transform.Find("Title");
+                var refresh = (RectTransform)page.transform.Find("ReportWorkRefresh");
+                var clear = (RectTransform)page.transform.Find("ClearReportWorkClient");
+                var list = (RectTransform)page.transform.Find("ReportWorkList");
+                Assert.AreEqual(0, heading.offsetMax.y);
+                Assert.AreEqual(1, -refresh.offsetMax.y);
+                Assert.That(filters.offsetMax.y, Is.LessThan(pending.offsetMin.y));
+                Assert.That(list.offsetMax.y, Is.LessThan(filters.offsetMin.y));
+                Assert.AreEqual(0, list.offsetMin.y);
+                Assert.AreEqual(0, list.offsetMin.x);
+                Assert.AreEqual(0, list.offsetMax.x);
+                Assert.That(list.rect.height, Is.EqualTo(900 - 148).Within(.1f));
+                clear.gameObject.SetActive(true);
+                Assert.That(clear.TransformPoint(clear.rect.min).x, Is.GreaterThanOrEqualTo(heading.TransformPoint(heading.rect.max).x));
+                if (!mobile)
+                    Assert.That(clear.TransformPoint(clear.rect.max).x, Is.LessThan(refresh.TransformPoint(refresh.rect.min).x));
+                var next = page.transform.Find("ReportWorkNext");
+                next.gameObject.SetActive(true);
+                typeof(SceneBootstrapper).GetMethod("FitReportWorkFooter", flags).Invoke(scene, null);
+                Assert.That(list.offsetMin.y, Is.GreaterThan(((RectTransform)next).rect.height));
+                next.gameObject.SetActive(false);
+                var status = (TMPro.TMP_Text)typeof(SceneBootstrapper).GetField("_therapistReportStatus", flags).GetValue(scene);
+                status.text = "Loading reports…";
+                Assert.AreEqual(46, list.offsetMin.y);
+                status.text = "";
+                Assert.AreEqual(0, list.offsetMin.y);
                 LayoutRebuilder.ForceRebuildLayoutImmediate(filters);
                 var selectedFill = filters.Find("ReportKindAll").GetComponent<Image>().color;
                 foreach (var kind in new[] { "All", "Live", "Sandtray", "Local" })
@@ -362,6 +438,11 @@ namespace Sandplay.Tests
                     Assert.That(chip.GetComponent<Button>(), Is.Not.Null);
                     Assert.That(chip.GetComponent<Image>().color == selectedFill, Is.EqualTo(kind == "All"));
                     Assert.That(chip.offsetMax.x, Is.LessThanOrEqualTo(filters.rect.width + .01f));
+                    var label = chip.GetComponentInChildren<TMPro.TMP_Text>();
+                    label.ForceMeshUpdate();
+                    Assert.That(chip.rect.width, Is.LessThanOrEqualTo(Mathf.Max(44, label.preferredWidth + 8) + 1));
+                    Assert.IsFalse(label.isTextTruncated, label.text);
+                    Assert.That(label.textInfo.characterCount, Is.EqualTo(label.text.Length), label.text);
                 }
                 Assert.That(page.transform.Find("ReportWorkRefresh").gameObject.activeSelf, Is.EqualTo(!mobile));
                 Assert.That(page.transform.Find("ReportWorkList").GetComponent("MobileListGestures"), Is.Not.Null);
@@ -431,6 +512,12 @@ namespace Sandplay.Tests
                 Update(true);
                 Assert.IsTrue(button.gameObject.activeSelf);
                 item.room_code = "";
+                Update(true);
+                Assert.IsTrue(button.gameObject.activeSelf);
+                Assert.AreEqual(Localization.Get("recovery.resume_short"), button.GetComponentInChildren<TMPro.TMP_Text>().text);
+                // The host can resume an interrupted room. The other participant cannot watch it.
+                item.client_id = 20;
+                userId.SetValue(backend, 20);
                 Update(true);
                 Assert.IsFalse(button.gameObject.activeSelf);
                 Assert.AreNotEqual(liveStatus, status.text);
@@ -631,11 +718,37 @@ namespace Sandplay.Tests
             foreach(var value in new[]{"https://evil.test/"+id,"sandtray://other/"+id,"sandtray://schedule/not-an-id","sandtray://schedule/"+id+"?token=x","sandtray://schedule/"+id+"/extra"})
                 Assert.IsFalse(ScheduleDeepLinks.TryParse(value,out _));
         }
-        [Test] public void ProposalIsStartOnlyWithoutAutomaticTimeLimit()
+        [Test] public void ProposalSendsPlannedDurationAndLocalOffset()
         {
             var body=new ScheduleProposal{id=Guid.NewGuid().ToString(),client_code=Guid.NewGuid().ToString(),starts_at="2026-12-01T10:00:00+08:00",utc_offset_minutes=480};
             string json=JsonUtility.ToJson(body);
-            StringAssert.DoesNotContain("duration",json);StringAssert.DoesNotContain("ends_at",json);StringAssert.Contains("+08:00",json);
+            StringAssert.Contains("\"duration_minutes\":60",json);StringAssert.Contains("+08:00",json);
+        }
+
+        [Test]
+        public void PlannedEndControlUpdatesWhenDurationOrStartChanges()
+        {
+            var root = new GameObject("Schedule duration", typeof(RectTransform));
+            try
+            {
+                var scene = root.AddComponent<SceneBootstrapper>();
+                var start = new DateTime(2026, 12, 18, 10, 0, 0);
+                int minutes = 60;
+                object[] args = { root.transform, (Func<DateTime>)(() => start), minutes,
+                    (Action<int>)(value => minutes = value), null };
+                var method = typeof(SceneBootstrapper).GetMethod("LiveScheduleDuration", BindingFlags.Instance | BindingFlags.NonPublic);
+                var row = (RectTransform)method.Invoke(scene, args);
+                var label = row.GetComponentInChildren<TMPro.TMP_Text>();
+                StringAssert.Contains("11:00", label.text);
+                foreach (var button in row.GetComponentsInChildren<Button>())
+                    if (button.GetComponentInChildren<TMPro.TMP_Text>().text == "+") button.onClick.Invoke();
+                Assert.AreEqual(65, minutes);
+                StringAssert.Contains("11:05", label.text);
+                start = start.AddHours(1);
+                ((Action)args[4])();
+                StringAssert.Contains("12:05", label.text);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
         }
 
         [Test] public void ScheduledRoomActionContainsOnlyActionAndRoomCode()

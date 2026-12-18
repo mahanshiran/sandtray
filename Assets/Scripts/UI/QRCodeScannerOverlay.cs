@@ -55,7 +55,8 @@ namespace Sandplay.UI
 
 #if UNITY_IOS && !UNITY_EDITOR
         [System.Runtime.InteropServices.DllImport("__Internal")]
-        private static extern void _SandplayQR_Start(string callbackObject, string callbackMethod, int chinese);
+        private static extern void _SandplayQR_Start(string callbackObject, string callbackMethod,
+            string title, string instruction, string manual, string close, string permission, string unavailable);
 
         [System.Runtime.InteropServices.DllImport("__Internal")]
         private static extern void _SandplayQR_Stop();
@@ -67,7 +68,10 @@ namespace Sandplay.UI
             // On iOS device, use the native AVFoundation scanner. We keep this
             // GameObject alive (invisible) so UnitySendMessage can reach us.
             gameObject.name = "SandplayQRScanner_" + GetInstanceID();
-            _SandplayQR_Start(gameObject.name, nameof(_OnNativeQRResult), Localization.Current == Language.Chinese ? 1 : 0);
+            _SandplayQR_Start(gameObject.name, nameof(_OnNativeQRResult),
+                Localization.Get("qr.title"), Localization.Get("qr.instruction"),
+                Localization.Text("Enter room code manually", "手动输入房间码"), Localization.Get("qr.cancel"),
+                Localization.Get("qr.ios_permission"), Localization.Get("qr.camera_unavailable"));
             return;
 #else
             BuildOverlayUI();
@@ -243,7 +247,7 @@ namespace Sandplay.UI
             manualText.fontSize = 17;
             manualText.color = Color.white;
             manualText.alignment = TextAnchor.MiddleCenter;
-            manualText.text = Localization.Current == Language.Chinese ? "手动输入房间码" : "Enter room code manually";
+            manualText.text = Sandplay.Core.Localization.Text("Enter room code manually", "手动输入房间码");
             manualText.raycastTarget = false;
 
             StartCamera();

@@ -67,6 +67,7 @@ namespace Sandplay.Core
         HostingLeaseStatus = 42, // relay → host only: failure flag + Int32 seconds
         ScheduledRoomClosed = 43, // relay → participants only
         RoomInterrupted = 44,
+        EnvironmentChanged = 45, // Host → participants; one BoardEnvironment byte.
     }
 
     /// <summary>
@@ -132,7 +133,8 @@ namespace Sandplay.Core
         }
 
         public static byte[] WriteFullState(float boardW, float boardD, int resolution, byte[] heightmap,
-            SpawnObjectData[] objects, ColorSyncData[] colors, bool circularTray = false)
+            SpawnObjectData[] objects, ColorSyncData[] colors, bool circularTray = false,
+            BoardEnvironment environment = BoardEnvironment.TherapyRoom)
         {
             using var ms = new MemoryStream();
             using var w = new BinaryWriter(ms);
@@ -168,6 +170,9 @@ namespace Sandplay.Core
             }
 
             w.Write(circularTray);
+            // Keep the legacy payload identical for the default environment.
+            environment = GameConfig.NormalizeEnvironment(environment);
+            if (environment != BoardEnvironment.TherapyRoom) w.Write((byte)environment);
             return ms.ToArray();
         }
 
@@ -311,6 +316,13 @@ namespace Sandplay.Core
         public static void ReadFullState(byte[] data, out float boardW, out float boardD,
             out int resolution, out byte[] heightmap, out SpawnObjectData[] objects, out ColorSyncData[] colors, out bool circularTray)
         {
+            ReadFullState(data, out boardW, out boardD, out resolution, out heightmap, out objects, out colors, out circularTray, out _);
+        }
+
+        public static void ReadFullState(byte[] data, out float boardW, out float boardD,
+            out int resolution, out byte[] heightmap, out SpawnObjectData[] objects, out ColorSyncData[] colors,
+            out bool circularTray, out BoardEnvironment environment)
+        {
             RequireBytes(data, 16, nameof(ReadFullState));
             using var ms = new MemoryStream(data);
             using var r = new BinaryReader(ms);
@@ -346,6 +358,8 @@ namespace Sandplay.Core
                 };
             }
             circularTray = ms.Position < ms.Length && r.ReadBoolean();
+            environment = ms.Position < ms.Length
+                ? GameConfig.NormalizeEnvironment((BoardEnvironment)r.ReadByte()) : BoardEnvironment.TherapyRoom;
         }
 
         public static void ReadHeightmapRegion(byte[] data, out int startX, out int startZ,

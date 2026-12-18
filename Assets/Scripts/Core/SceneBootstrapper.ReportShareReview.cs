@@ -19,7 +19,7 @@ namespace Sandplay.Core
             if (report == null || !SessionManager.CanEditReport(report)) return;
             string expected = ReportSharingText.Fingerprint(report);
             var overlay = ClientRect(parent, "ShareReview", 0, 0, 1, 1);
-            overlay.gameObject.AddComponent<Image>().color = HomeCard;
+            StylePopupSurface(overlay.gameObject.AddComponent<Image>());
             bool Current() => overlay != null && _clientDialog == dialog && account == BackendClient.Instance &&
                 account.UserId == user && account.AccessToken == token && manager == SessionManager.Instance;
             ClientText(overlay, Localization.Get("sharing.preview_title"), 22, .04f, .88f, .92f, .09f, HomeText);

@@ -92,6 +92,8 @@ namespace Sandplay.Core
         {
             value = null;
             if (!AccessText.TryGetValue(key, out var text)) return false;
+            if (Current != Language.English && Current != Language.Chinese &&
+                Table(Current).TryGetValue(key, out value)) return true;
             value = text[Current == Language.Chinese ? 1 : 0];
             return true;
         }

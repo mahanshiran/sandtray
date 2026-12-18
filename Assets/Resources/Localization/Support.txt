@@ -1,11 +1,11 @@
-support.delete_account|Delete account|删除账号|Eliminar cuenta|Excluir conta|Supprimer le compte|Konto löschen|アカウント削除|Smazat účet
-support.request|Request deletion|申请删除|Solicitar eliminación|Solicitar exclusão|Demander la suppression|Löschung beantragen|削除を申請|Požádat o smazání
-support.title|Help & support|帮助与支持|Ayuda y soporte|Ajuda e suporte|Aide et assistance|Hilfe und Support|ヘルプとサポート|Nápověda a podpora
-support.email|Contact support|联系支持|Contactar con soporte|Contatar suporte|Contacter l’assistance|Support kontaktieren|サポートに連絡|Kontaktovat podporu
-support.open_email|Open email app|打开邮件应用|Abrir correo|Abrir aplicativo de email|Ouvrir la messagerie|E-Mail-App öffnen|メールアプリを開く|Otevřít e-mail
-support.copy_email|Support email address|支持邮箱|Correo de soporte|Email do suporte|Adresse d’assistance|Support-E-Mail-Adresse|サポートのメールアドレス|E-mail podpory
-support.copy|Copy|复制|Copiar|Copiar|Copier|Kopieren|コピー|Kopírovat
-support.copied|Copied|已复制|Copiado|Copiado|Copié|Kopiert|コピーしました|Zkopírováno
-support.website|Sandtray website|Sandtray 网站|Sitio web de Sandtray|Site do Sandtray|Site web Sandtray|Sandtray-Website|Sandtray ウェブサイト|Web Sandtray
-support.version|App version|应用版本|Versión de la aplicación|Versão do aplicativo|Version de l’application|App-Version|アプリのバージョン|Verze aplikace
-support.regulatory_filing|Regulatory filing|监管备案|Registro regulatorio|Registro regulatório|Enregistrement réglementaire|Behördliche Registrierung|規制当局への届出|Regulační registrace
+support.delete_account|Delete account|删除账号|Eliminar cuenta|Excluir conta|Supprimer le compte|Konto löschen|アカウント削除|Smazat účet|刪除帳號|Cancella account|Удалить аккаунт|계정 삭제
+support.request|Request deletion|申请删除|Solicitar eliminación|Solicitar exclusão|Demander la suppression|Löschung beantragen|削除を申請|Požádat o smazání|申請刪除|Richiedi cancellazione|Запросить удаление|삭제 요청
+support.title|Help & support|帮助与支持|Ayuda y soporte|Ajuda e suporte|Aide et assistance|Hilfe und Support|ヘルプとサポート|Nápověda a podpora|幫助與支援|Aiuto e assistenza|Помощь и поддержка|도움말 및 지원
+support.email|Contact support|联系支持|Contactar con soporte|Contatar suporte|Contacter l’assistance|Support kontaktieren|サポートに連絡|Kontaktovat podporu|聯絡支援|Contatta l’assistenza|Связаться с поддержкой|지원 문의
+support.open_email|Open email app|打开邮件应用|Abrir correo|Abrir aplicativo de email|Ouvrir la messagerie|E-Mail-App öffnen|メールアプリを開く|Otevřít e-mail|開啟郵件應用|Apri l’app email|Открыть почтовое приложение|이메일 앱 열기
+support.copy_email|Support email address|支持邮箱|Correo de soporte|Email do suporte|Adresse d’assistance|Support-E-Mail-Adresse|サポートのメールアドレス|E-mail podpory|支援電子郵件|Indirizzo email dell’assistenza|Адрес службы поддержки|지원 이메일 주소
+support.copy|Copy|复制|Copiar|Copiar|Copier|Kopieren|コピー|Kopírovat|複製|Copia|Копировать|복사
+support.copied|Copied|已复制|Copiado|Copiado|Copié|Kopiert|コピーしました|Zkopírováno|已複製|Copiato|Скопировано|복사됨
+support.website|Sandtray website|Sandtray 网站|Sitio web de Sandtray|Site do Sandtray|Site web Sandtray|Sandtray-Website|Sandtray ウェブサイト|Web Sandtray|Sandtray 網站|Sito web di Sandtray|Сайт Sandtray|Sandtray 웹사이트
+support.version|App version|应用版本|Versión de la aplicación|Versão do aplicativo|Version de l’application|App-Version|アプリのバージョン|Verze aplikace|應用版本|Versione app|Версия приложения|앱 버전
+support.regulatory_filing|Regulatory filing|监管备案|Registro regulatorio|Registro regulatório|Enregistrement réglementaire|Behördliche Registrierung|規制当局への届出|Regulační registrace|監管備案|Registrazione normativa|Регистрационные сведения|규제 등록 정보

@@ -29,11 +29,7 @@ namespace Sandplay.Core
             var box = new GameObject("Box");
             box.transform.SetParent(overlay.transform, false);
             var boxImage = box.AddComponent<Image>();
-            boxImage.color = HomeCard;
-            ApplyHomeRoundedCorners(boxImage, 14f);
-            var boxOutline = box.AddComponent<Outline>();
-            boxOutline.effectColor = HomeCardBorder;
-            boxOutline.effectDistance = new Vector2(1f, -1f);
+            StylePopupSurface(boxImage);
             var boxShadow = box.AddComponent<Shadow>();
             boxShadow.effectColor = new Color(0f, 0f, 0f, 0.55f);
             boxShadow.effectDistance = new Vector2(0f, -10f);
@@ -247,8 +243,7 @@ namespace Sandplay.Core
             dim.color = new Color(0,0,0,.65f);
             DialogBackdrop.Apply(dim);
             var panel = ClientRect(backdrop, "Plans", .025f, .025f, .95f, .95f);
-            var surface = panel.gameObject.AddComponent<Image>(); surface.color = HomeCard;
-            ApplyHomeRoundedCorners(surface, 20);
+            StylePopupSurface(panel.gameObject.AddComponent<Image>());
             var title = ClientText(panel, F("Choose your Sandtray plan", "选择你的沙盘方案"), 28, .025f,.89f,
                 Application.isMobilePlatform ? .51f : .63f,.08f,HomeText);
             title.fontStyle = FontStyles.Bold;

@@ -26,6 +26,7 @@ namespace Sandplay.Data
                 SandboxWidth = board.SandboxWidth,
                 SandboxDepth = board.SandboxDepth,
                 CircularTray = board.CircularTray,
+                Environment = board.Environment,
                 HeightmapResolution = board.HeightmapResolution,
                 HeightmapBase64 = board.HeightmapBase64,
                 SplatmapBase64 = board.SplatmapBase64,

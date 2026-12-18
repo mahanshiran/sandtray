@@ -992,8 +992,8 @@ namespace Sandplay.Core
                 ? FormatOrganizationDuration(member.hosting_seconds_limit.Value) : F("Unallocated", "未分配");
             string ownership = member.managed_account ? F("Managed", "机构托管") : F("Independent", "独立账号");
             string accountState = member.is_locked ? F("Locked", "已锁定") : member.status;
-            ClientText(row, F($"{ownership} · Clients: {clients} · Hosting: {hosting} · {accountState}",
-                $"{ownership} · 来访者：{clients} · 主持：{hosting} · {accountState}"),
+            ClientText(row, Localization.Text("{0} · Clients: {1} · Hosting: {2} · {3}",
+                "{0} · 来访者：{1} · 主持：{2} · {3}", ownership, clients, hosting, accountState),
                 12,.03f,.07f,.62f,.20f,HomeMuted);
             if (member.status == "active")
             {
@@ -1126,6 +1126,7 @@ namespace Sandplay.Core
             var name=ClientInput(box,"",F("Name","姓名"),.06f,.61f,.88f,.065f,150);
             ClientText(box,F("Login name","登录名"),13,.06f,.53f,.88f,.04f,HomeMuted);
             var username=ClientInput(box,"",F("for example: alex","例如：alex"),.06f,.45f,.52f,.065f,40);
+            username.keyboardType = TouchScreenKeyboardType.EmailAddress;
             ClientText(box,"@"+(workspace.login_domain??"organization"),14,.60f,.45f,.34f,.065f,HomeText);
             ClientText(box,F("Temporary password","临时密码"),13,.06f,.37f,.88f,.04f,HomeMuted);
             var password=ClientInput(box,"","",.06f,.29f,.88f,.065f,128);
@@ -1295,10 +1296,10 @@ namespace Sandplay.Core
                 : F("Unlock therapist account?", "解锁治疗师账户？"), 580, 390);
             var dialog = _clientDialog;
             string message = lockAccount
-                ? F($"Lock {member.therapist_name} immediately? They will be signed out and cannot sign in until you unlock the account. Their data and settings will be kept.",
-                    $"立即锁定 {member.therapist_name}？该用户将退出登录，并且在您解锁账户前无法再次登录。其数据和设置将被保留。")
-                : F($"Unlock {member.therapist_name}? They will be able to sign in again with their existing password.",
-                    $"解锁 {member.therapist_name}？该用户将可以使用现有密码重新登录。");
+                ? Localization.Text("Lock {0} immediately? They will be signed out and cannot sign in until you unlock the account. Their data and settings will be kept.",
+                    "立即锁定 {0}？该用户将退出登录，并且在您解锁账户前无法再次登录。其数据和设置将被保留。", member.therapist_name)
+                : Localization.Text("Unlock {0}? They will be able to sign in again with their existing password.",
+                    "解锁 {0}？该用户将可以使用现有密码重新登录。", member.therapist_name);
             var status = ClientText(box, message, 16,.07f,.32f,.86f,.47f,HomeText);
             status.enableWordWrapping = true;
             bool busy = false;

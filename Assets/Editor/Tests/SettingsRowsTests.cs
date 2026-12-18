@@ -14,6 +14,7 @@ namespace Sandplay.Tests
         private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
         private GameObject root;
         private SceneBootstrapper bootstrap;
+        private GameConfig config;
         private BackendClient client;
         private string token, type;
         private bool hadAir;
@@ -27,6 +28,8 @@ namespace Sandplay.Tests
             root = new GameObject("SettingsTest",typeof(RectTransform),typeof(Canvas));
             root.GetComponent<RectTransform>().sizeDelta = new Vector2(1000,800);
             bootstrap = root.AddComponent<SceneBootstrapper>();
+            config = ScriptableObject.CreateInstance<GameConfig>();
+            Set("_config", config);
             Set("_mainMenuPanel",root); Set("_canvasGo",root); Set("_safeArea",root); Set("_sandboxUI",root);
             client = BackendClient.Instance; token=client.AccessToken; type=client.UserType;
             hadAir=PlayerPrefs.HasKey("sandplay_allow_objects_in_air"); oldAir=PlayerPrefs.GetInt("sandplay_allow_objects_in_air");
@@ -38,6 +41,7 @@ namespace Sandplay.Tests
             typeof(BackendClient).GetProperty("UserType").SetValue(client,type);
             if(hadAir) PlayerPrefs.SetInt("sandplay_allow_objects_in_air",oldAir); else PlayerPrefs.DeleteKey("sandplay_allow_objects_in_air");
             PlayerPrefs.Save(); Object.DestroyImmediate(root);
+            Object.DestroyImmediate(config);
         }
         [Test]
         public void AccessDialogClosesWhenAccountChanges()
@@ -145,12 +149,18 @@ namespace Sandplay.Tests
             var list=page.transform.Find("SettingsList/Content");
             Assert.IsNull(page.transform.Find("Title"));
             Assert.That(list.parent.GetComponent<RectTransform>().anchorMax.y,Is.GreaterThanOrEqualTo(.98f));
-            Assert.NotNull(list.parent.GetComponent<Outline>());
+            Assert.IsNull(list.parent.GetComponent<Outline>());
+            Assert.AreEqual("settings.language", list.GetChild(0).name);
+            Assert.IsNull(list.GetChild(0).Find("RowDivider"));
             var sections = list.Cast<Transform>().Where(row => row.name.StartsWith("settings.section_")).ToArray();
-            CollectionAssert.AreEqual(new[] { "settings.section_preferences", "settings.section_data",
+            CollectionAssert.AreEqual(new[] { "settings.section_data",
                 "settings.section_account", "settings.section_help" }, sections.Select(section => section.name));
-            foreach (var section in sections.Skip(1)) Assert.NotNull(section.Find("SectionDivider"));
-            Assert.IsNull(sections[0].Find("SectionDivider"));
+            foreach (var section in sections)
+            {
+                Assert.IsNull(section.Find("SectionDivider"));
+                Assert.IsNull(list.GetChild(section.GetSiblingIndex() + 1).Find("RowDivider"));
+            }
+            Assert.NotNull(list.Find("settings.theme/RowDivider"));
             foreach (var name in new[] { "Btn_LocalOwnership", "Btn_CloudBackups", "Btn_AccessUsage", "Btn_AccountDeletion", "Btn_HelpSupport", "Btn_SettingsPrivacy", "Btn_SettingsTerms" })
                 Assert.NotNull(page.GetComponentsInChildren<Button>(true).Single(b => b.name == name));
             foreach (var row in list.Cast<Transform>().Except(sections))
@@ -159,11 +169,15 @@ namespace Sandplay.Tests
                 Assert.IsNull(row.GetComponent<Image>());
                 Assert.IsNull(row.GetComponent<Outline>());
                 var control=row.GetComponentsInChildren<Selectable>(true).First();
-                Assert.That(control.GetComponent<RectTransform>().anchorMin.x,Is.GreaterThan(.5f));
+                var hitArea = control.GetComponent<RectTransform>();
+                Assert.AreEqual(Vector2.zero, hitArea.anchorMin);
+                Assert.AreEqual(Vector2.one, hitArea.anchorMax);
+                Assert.AreEqual(0f, control.colors.normalColor.a);
+                Assert.IsNull(control.GetComponent<Outline>());
             }
-            Assert.That(list.Find("settings.language").GetSiblingIndex(), Is.LessThan(sections[1].GetSiblingIndex()));
-            Assert.That(list.Find("cloud.title").GetSiblingIndex(), Is.InRange(sections[1].GetSiblingIndex() + 1, sections[2].GetSiblingIndex() - 1));
-            Assert.That(list.Find("access.title").GetSiblingIndex(), Is.InRange(sections[2].GetSiblingIndex() + 1, sections[3].GetSiblingIndex() - 1));
+            Assert.That(list.Find("settings.language").GetSiblingIndex(), Is.LessThan(sections[0].GetSiblingIndex()));
+            Assert.That(list.Find("cloud.title").GetSiblingIndex(), Is.InRange(sections[0].GetSiblingIndex() + 1, sections[1].GetSiblingIndex() - 1));
+            Assert.That(list.Find("access.title").GetSiblingIndex(), Is.InRange(sections[1].GetSiblingIndex() + 1, sections[2].GetSiblingIndex() - 1));
             var language=page.GetComponentsInChildren<TMP_Dropdown>().Single(d=>d.name=="LanguageDropdown");
             Assert.AreEqual(System.Array.IndexOf(Localization.SupportedLanguages,Localization.Current),language.value);
             Assert.AreEqual(Localization.SupportedLanguages.Length,language.options.Count);
@@ -189,14 +203,16 @@ namespace Sandplay.Tests
                 var dropdowns = page.GetComponentsInChildren<TMP_Dropdown>(true)
                     .Where(control => control.name == "LanguageDropdown" || control.name == "ThemeDropdown").ToArray();
                 Assert.That(dropdowns.Length, Is.EqualTo(2));
-                var access = page.GetComponentsInChildren<Button>(true).Single(control => control.name == "Btn_AccessUsage");
+                var surface = (Color)typeof(SceneBootstrapper).GetProperty("HomeCard", Flags).GetValue(bootstrap);
+                var access = page.GetComponentsInChildren<Button>(true).Single(control => control.name == "Btn_ControlsSettings");
                 var actionLabel = access.GetComponentInChildren<TMP_Text>(true);
                 foreach (var dropdown in dropdowns)
                 {
+                    Assert.That(dropdown.captionText.alignment, Is.EqualTo(TextAlignmentOptions.MidlineRight));
                     Assert.That(dropdown.captionText.color, Is.EqualTo(actionLabel.color));
-                    Assert.That(Contrast(dropdown.captionText.color, dropdown.GetComponent<Image>().color), Is.GreaterThanOrEqualTo(4.5f));
+                    Assert.That(Contrast(dropdown.captionText.color, surface), Is.GreaterThanOrEqualTo(4.5f));
                 }
-                Assert.That(Contrast(actionLabel.color, access.GetComponent<Image>().color), Is.GreaterThanOrEqualTo(4.5f));
+                Assert.That(Contrast(actionLabel.color, surface), Is.GreaterThanOrEqualTo(4.5f));
             }
             finally
             {
@@ -281,7 +297,7 @@ namespace Sandplay.Tests
             Call("ShowHomeSettingsSheet");
             var sheet=Get<GameObject>("_homeSettingsSheet");
             var list = sheet.transform.Find("Box/SettingsList/Content");
-            CollectionAssert.AreEqual(new[] { "settings.section_preferences", "settings.section_help" },
+            CollectionAssert.AreEqual(new[] { "settings.section_help" },
                 list.Cast<Transform>().Where(row => row.name.StartsWith("settings.section_")).Select(row => row.name));
             Assert.NotNull(list.Find("sub.privacy/Btn_SettingsPrivacy"));
             Assert.NotNull(list.Find("support.regulatory_filing/Btn_GovernmentFiling"));

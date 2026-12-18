@@ -44,7 +44,8 @@ namespace Sandplay.UI
 
         private void OnRectTransformDimensionsChange()
         {
-            if (_list == null) return;
+            // Unity can resize the canvas during teardown, after the account backend has been destroyed.
+            if (_list == null || Sandplay.Core.UnityRequestLifetime.IsStopping) return;
             var size = ((RectTransform)transform).rect.size;
             bool workspace = _lastWorkspace = _workspace();
             bool narrow = workspace ? WorkspaceLayout.Compact(size) : size.x < 700;

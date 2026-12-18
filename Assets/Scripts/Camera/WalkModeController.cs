@@ -219,9 +219,27 @@ namespace Sandplay.Camera
             SyncBodyPosition();
         }
 
+        public void RefreshEnvironmentFloor(float previousFloorY, float newFloorY)
+        {
+            _roomFloor = null;
+            if (!_active) return;
+
+            var sand = SandMesh.Instance;
+            bool onTray = sand != null && IsOverSand(sand, _position) &&
+                _position.y - EyeHeight >= sand.transform.position.y - .05f;
+            if (!onTray)
+                _position.y = Mathf.Max(_position.y + newFloorY - previousFloorY, newFloorY + EyeHeight);
+
+            ClampToRoom();
+            SyncBodyPosition();
+            ApplyCamera();
+        }
+
         private float SampleWalkGroundHeight()
         {
-            float ground = _roomFloor != null ? _roomFloor.bounds.max.y : SandboxFrame.RoomFloorY;
+            var environment = GameManager.Instance?.Config?.Environment ?? BoardEnvironment.TherapyRoom;
+            float ground = _roomFloor != null && _roomFloor.gameObject.activeInHierarchy
+                ? _roomFloor.bounds.max.y : SandboxFrame.FloorYForEnvironment(environment);
             var sand = SandMesh.Instance;
             if (sand == null || !IsOverSand(sand, _position)) return ground;
 
@@ -256,7 +274,7 @@ namespace Sandplay.Camera
 
         private void ClampToRoom()
         {
-            if (_roomFloor == null)
+            if (_roomFloor == null || !_roomFloor.gameObject.activeInHierarchy)
             {
                 var room = SandMesh.Instance != null ? SandMesh.Instance.transform.parent?.Find("TherapyRoom") : null;
                 if (room == null) room = GameObject.Find("TherapyRoom")?.transform;
@@ -266,8 +284,22 @@ namespace Sandplay.Camera
             if (_roomFloor != null)
             {
                 var bounds = _roomFloor.bounds;
-                _position.x = Mathf.Clamp(_position.x, bounds.min.x + WallMargin, bounds.max.x - WallMargin);
-                _position.z = Mathf.Clamp(_position.z, bounds.min.z + WallMargin, bounds.max.z - WallMargin);
+                var environment = GameManager.Instance?.Config?.Environment ?? BoardEnvironment.TherapyRoom;
+                if (GameConfig.IsIslandEnvironment(environment) && _roomFloor is MeshCollider)
+                {
+                    // The visible coastline slopes away outside this flat circular
+                    // walking surface. Keep the character inside its polygon.
+                    float radius = Mathf.Min(bounds.extents.x, bounds.extents.z) * .99f - WallMargin;
+                    var offset = new Vector2(_position.x - bounds.center.x, _position.z - bounds.center.z);
+                    offset = Vector2.ClampMagnitude(offset, Mathf.Max(0, radius));
+                    _position.x = bounds.center.x + offset.x;
+                    _position.z = bounds.center.z + offset.y;
+                }
+                else
+                {
+                    _position.x = Mathf.Clamp(_position.x, bounds.min.x + WallMargin, bounds.max.x - WallMargin);
+                    _position.z = Mathf.Clamp(_position.z, bounds.min.z + WallMargin, bounds.max.z - WallMargin);
+                }
                 return;
             }
             // Match the procedural room dimensions until its floor is ready.

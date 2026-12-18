@@ -6,6 +6,18 @@ namespace Sandplay.UI
 {
     internal static class RuntimeTextInput
     {
+        internal static void SetPasswordVisibility(TMP_InputField field, bool visible)
+        {
+            if (visible)
+            {
+                field.inputType = TMP_InputField.InputType.Standard;
+                // The search keyboard allows spaces and punctuation without sentence capitalization.
+                field.keyboardType = TouchScreenKeyboardType.Search;
+            }
+            else field.contentType = TMP_InputField.ContentType.Password;
+            field.ForceLabelUpdate();
+        }
+
         internal static TMP_InputField Add(RectTransform root, RectTransform viewport, TMP_Text text,
             Graphic placeholder = null)
         {

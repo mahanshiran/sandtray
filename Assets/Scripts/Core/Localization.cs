@@ -4,7 +4,12 @@ using UnityEngine;
 namespace Sandplay.Core
 {
     // Keep existing numeric values: saved language preferences use these IDs.
-    public enum Language { English = 0, Chinese = 1, Spanish = 2, PortugueseBrazil = 3, French = 4, German = 5, Japanese = 6, Czech = 7 }
+    public enum Language
+    {
+        English = 0, Chinese = 1, Spanish = 2, PortugueseBrazil = 3,
+        French = 4, German = 5, Japanese = 6, Czech = 7,
+        TraditionalChinese = 8, Italian = 9, Russian = 10, Korean = 11
+    }
 
     public static partial class Localization
     {
@@ -68,27 +73,29 @@ namespace Sandplay.Core
             return string.Format(Culture, Get(key), args);
         }
 
-        private static Dictionary<string, string> _chineseCatalogNames;
+        private static Dictionary<string, string[]> _catalogNames;
 
         public static string CatalogObjectName(string id, string displayName)
         {
-            if (Current != Language.Chinese || string.IsNullOrEmpty(id)) return displayName;
-            if (_chineseCatalogNames == null)
+            if (Current == Language.English || string.IsNullOrEmpty(id)) return displayName;
+            if (_catalogNames == null)
             {
-                _chineseCatalogNames = new Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase);
-                var resource = Resources.Load<TextAsset>("Localization/CatalogObjects.zh-Hans");
+                _catalogNames = new Dictionary<string, string[]>(System.StringComparer.OrdinalIgnoreCase);
+                var resource = Resources.Load<TextAsset>("Localization/CatalogObjects");
                 if (resource != null)
                 {
                     foreach (var line in resource.text.Split('\n'))
                     {
                         if (line.StartsWith("#")) continue;
                         var fields = line.TrimEnd('\r').Split('|');
-                        if (fields.Length == 3) _chineseCatalogNames[fields[0]] = fields[2];
+                        if (fields.Length == SupportedLanguages.Length + 1)
+                            _catalogNames[fields[0]] = fields;
                     }
                     Resources.UnloadAsset(resource);
                 }
             }
-            return _chineseCatalogNames.TryGetValue(id, out var name) ? name : displayName;
+            return _catalogNames.TryGetValue(id, out var row) &&
+                !string.IsNullOrEmpty(row[(int)Current + 1]) ? row[(int)Current + 1] : displayName;
         }
 
         // ─── English ───────────────────────────────────────
@@ -513,7 +520,7 @@ namespace Sandplay.Core
             ["net.patient_active"] = "Patient connected",
             ["therapist.patient_acting"] = "Patient is sculpting…",
             ["therapist.patient_painting"] = "Patient is painting…",
-            ["therapist.patient_placing"] = "Patient placed an object",
+            ["session.placed_by"] = "Placed by {0}",
             ["join.cloud_label"] = "Join via Room Code",
             ["join.placeholder_code"] = "ABC123",
             ["join.scan_qr"] = "Scan QR",
@@ -617,6 +624,13 @@ namespace Sandplay.Core
             // Settings
             ["settings.title"] = "Settings",
             ["settings.close"] = "\u00D7",
+            ["settings.environment"] = "Environment",
+            ["environment.room"] = "Therapy room",
+            ["environment.garden"] = "Quiet garden",
+            ["environment.desert"] = "Desert",
+            ["environment.hawaii"] = "Hawaiian island",
+            ["environment.sky"] = "Sky island",
+            ["environment.winter"] = "Winter forest",
             ["settings.sand_color"] = "Sand Color",
             ["settings.box_outer"] = "Box Outer",
             ["settings.box_inner"] = "Box Inner",
@@ -763,6 +777,8 @@ namespace Sandplay.Core
             ["qr.cancel"] = "Cancel",
             ["qr.requesting"] = "Requesting camera permission...",
             ["qr.permission_denied"] = "Camera permission is required. Enable it in Android Settings, then reopen the scanner.",
+            ["qr.ios_permission"] = "Allow camera access in system Settings.",
+            ["qr.camera_unavailable"] = "Camera unavailable",
             ["qr.waiting"] = "Waiting for camera...",
             ["qr.scanning"] = "Scanning...",
             ["qr.found"] = "Found: {0}",
@@ -1227,7 +1243,7 @@ namespace Sandplay.Core
             ["net.patient_active"] = "来访者已连接",
             ["therapist.patient_acting"] = "来访者正在操作…",
             ["therapist.patient_painting"] = "来访者正在上色…",
-            ["therapist.patient_placing"] = "来访者放置了一个物件",
+            ["session.placed_by"] = "{0} 放置",
             ["join.cloud_label"] = "通过房间码加入",
             ["join.placeholder_code"] = "ABC123",
             ["join.scan_qr"] = "扫码",
@@ -1252,7 +1268,7 @@ namespace Sandplay.Core
             ["net.room"] = "房间：{0}",
             ["net.connecting"] = "连接中…",
             ["net.spectating"] = "观看中",
-            ["net.viewers"] = "{0} 位观众",
+            ["net.viewers"] = "{0} 位观众{1}",
             ["net.viewers_s"] = "",
 
             // Reconnect
@@ -1329,6 +1345,13 @@ namespace Sandplay.Core
             ["clients.duplicate_reference"] = "该来访者编号已被使用，请更换编号或留空。",
             ["clients.storage_error"] = "无法读取或保存本地档案。请检查设备存储后重试。",
             ["settings.close"] = "\u00D7",
+            ["settings.environment"] = "环境",
+            ["environment.room"] = "咨询室",
+            ["environment.garden"] = "静谧花园",
+            ["environment.desert"] = "沙漠",
+            ["environment.hawaii"] = "夏威夷海岛",
+            ["environment.sky"] = "天空之岛",
+            ["environment.winter"] = "冬日森林",
             ["settings.sand_color"] = "沙子颜色",
             ["settings.box_outer"] = "盒子外层",
             ["settings.box_inner"] = "盒子内层",
@@ -1475,6 +1498,8 @@ namespace Sandplay.Core
             ["qr.cancel"] = "取消",
             ["qr.requesting"] = "正在请求摄像头权限…",
             ["qr.permission_denied"] = "需要摄像头权限。请在安卓设置中允许访问摄像头，然后重新打开扫描器。",
+            ["qr.ios_permission"] = "请在系统设置中允许相机访问。",
+            ["qr.camera_unavailable"] = "无法使用相机",
             ["qr.waiting"] = "等待摄像头…",
             ["qr.scanning"] = "扫描中…",
             ["qr.found"] = "已找到：{0}",

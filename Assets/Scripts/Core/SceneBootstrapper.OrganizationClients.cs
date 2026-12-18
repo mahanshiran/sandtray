@@ -306,8 +306,7 @@ namespace Sandplay.Core
         {
             if(client==null)return;
             var row = ClientRow(_organizationTherapistClientList, "OrganizationClient", 72);
-            row.GetComponent<Image>().color=client.id==_selectedOrganizationTherapistClientId?HomePrimary:HomeCard;
-            ApplyHomeRoundedCorners(row.GetComponent<Image>(),12f);
+            row.GetComponent<Image>().color=client.id==_selectedOrganizationTherapistClientId?WorkspaceSelection:HomeCard;
             var avatar=ClientRect(row,"Avatar",.035f,.16f,.18f,.68f);
             var circle=avatar.gameObject.AddComponent<Image>();circle.sprite=Sandplay.UI.SessionAvatars.Circle();circle.color=HomeTeal;
             string initial=string.IsNullOrWhiteSpace(client.name)?"?":StringInfo.GetNextTextElement(client.name.Trim()).ToUpperInvariant();
@@ -445,7 +444,6 @@ namespace Sandplay.Core
             foreach(var board in boards)
             {
                 var row=ClientRow(list,"OrganizationClientBoard",76);
-                ApplyHomeRoundedCorners(row.GetComponent<Image>(),12f);
                 var preview=ClientRect(row,"Preview",.015f,.12f,.13f,.76f).gameObject.AddComponent<Image>();
                 preview.sprite=ScreenshotManager.LoadThumbnail(board.SessionName);
                 preview.preserveAspect=true;

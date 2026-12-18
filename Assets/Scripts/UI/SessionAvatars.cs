@@ -14,16 +14,42 @@ namespace Sandplay.UI
         private NetworkBootstrapper network;
         private int version = -1;
         private static Sprite circle;
-        public static Sprite Circle()
+        private static Sprite portraitRim;
+
+        public static Sprite Circle() => circle != null ? circle : circle = MakeCircle(false);
+
+        internal static void AddPortraitRim(Transform parent)
         {
-            if (circle != null) return circle;
-            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
-            var pixels = new Color[64 * 64];
-            for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++)
-                pixels[y * 64 + x] = new Color(1, 1, 1, Mathf.Clamp01(32 - Vector2.Distance(new Vector2(x+.5f,y+.5f),new Vector2(32,32))));
-            tex.SetPixels(pixels); tex.Apply();
-            circle = Sprite.Create(tex, new Rect(0,0,64,64), Vector2.one*.5f);
-            return circle;
+            var rim = new GameObject("PortraitRim", typeof(RectTransform), typeof(Image));
+            rim.transform.SetParent(parent, false);
+            Stretch((RectTransform)rim.transform);
+            var image = rim.GetComponent<Image>();
+            image.sprite = portraitRim != null ? portraitRim : portraitRim = MakeCircle(true);
+            image.preserveAspect = true;
+            image.color = new Color32(186, 201, 202, 205);
+            image.raycastTarget = false;
+        }
+
+        private static Sprite MakeCircle(bool rim)
+        {
+            const int size = 256;
+            const float radius = size / 2f - 1;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Trilinear;
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float dx = x + .5f - size / 2f, dy = y + .5f - size / 2f;
+                float edge = radius - Mathf.Sqrt(dx * dx + dy * dy);
+                float coverage = Mathf.Clamp01(edge + .5f);
+                if (rim) coverage *= Mathf.Clamp01(4.5f - edge);
+                pixels[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(255 * coverage));
+            }
+            tex.SetPixels32(pixels);
+            tex.Apply(true, true);
+            return Sprite.Create(tex, new Rect(0, 0, size, size), Vector2.one * .5f, 100, 0, SpriteMeshType.FullRect);
         }
         private void Update()
         {
@@ -47,6 +73,7 @@ namespace Sandplay.UI
                 var label = labelGo.GetComponent<TextMeshProUGUI>(); label.font=Font; label.fontSize=18;
                 label.richText=false; label.alignment=TextAlignmentOptions.Center; label.raycastTarget=false;
                 label.text=string.IsNullOrWhiteSpace(profile.name) ? "?" : System.Globalization.StringInfo.GetNextTextElement(profile.name.Trim()).ToUpperInvariant();
+                AddPortraitRim(go.transform);
                 StartCoroutine(Photo(go.transform, label, profile, LocalPhoto?.Invoke(profile) ?? default));
             }
         }
@@ -74,7 +101,7 @@ namespace Sandplay.UI
                 if (scope != ProfileImageCache.AccountScope) yield break;
             }
             if(target==null || !target.gameObject.activeInHierarchy || bytes==null) yield break;
-            var imageGo=new GameObject("Photo",typeof(RectTransform),typeof(RawImage),typeof(ClientAvatarTexture));
+            var imageGo=new GameObject("Photo",typeof(RectTransform),typeof(PortraitPhoto),typeof(ClientAvatarTexture));
             imageGo.transform.SetParent(target,false);Stretch((RectTransform)imageGo.transform);
             var raw=imageGo.GetComponent<RawImage>();raw.raycastTarget=false;
             if(imageGo.GetComponent<ClientAvatarTexture>().Set(raw,bytes))
@@ -124,6 +151,7 @@ namespace Sandplay.UI
             if (Initials != null) Initials.richText = false;
             var image = GetComponent<Image>(); image.sprite = SessionAvatars.Circle(); image.type = Image.Type.Simple; image.raycastTarget = true;
             if (GetComponent<Mask>() == null) gameObject.AddComponent<Mask>();
+            if (transform.Find("PortraitRim") == null) SessionAvatars.AddPortraitRim(transform);
             var button = GetComponent<Button>() ?? gameObject.AddComponent<Button>();
             button.onClick.AddListener(() => { var profile = Resolve?.Invoke(); if (profile != null) Open?.Invoke(profile); });
         }

@@ -24,6 +24,7 @@ namespace Sandplay.Core
         private void CreateMeetingDock(SessionControlPanel permissions)
         {
             permissions.OpenProfile = OpenSessionProfile;
+            permissions.OpenEnvironment = ShowEnvironmentChooser;
             var rect = CreateCommunicationDock(_sandboxUI.transform, "MeetingDock", out var rowRect);
             var row = rowRect.gameObject;
             MeetingDock.AddItem(row.transform, _agoraMicImg.gameObject, 110);
@@ -116,10 +117,28 @@ namespace Sandplay.Core
         private int _agoraAttempts;
         private double _agoraRetryAt, _agoraRequestDeadline;
         private bool _agoraRestoreMic, _agoraRestoreVideo;
+        private bool _agoraAppPaused;
+        private int _agoraAccountEpoch;
+        private string _agoraSessionId;
+        private (string room, string sessionId, int epoch, bool mic, bool camera)? _interruptedAgora;
+
+        private void InterruptAgoraSession()
+        {
+            if (_agoraLiveChannel == null) return;
+            var manager = AgoraManager.Instance;
+            bool ownsChannel = manager != null && !manager.IsAudioOnly && manager.ChannelName == _agoraLiveChannel;
+            var previous = (_agoraLiveChannel, _agoraSessionId, _agoraAccountEpoch,
+                _agoraRestoreMic || (ownsChannel && !manager.MicMuted),
+                _agoraRestoreVideo || (ownsChannel && manager.VideoEnabled));
+            LeaveAgoraSession();
+            _interruptedAgora = previous;
+        }
 
         private void LeaveAgoraSession()
         {
             ++_agoraJoinGeneration;
+            _interruptedAgora = null;
+            _agoraSessionId = null;
             _agoraPendingChannel = null;
             _agoraLiveChannel = null;
             _agoraAttempts = 0;
@@ -141,7 +160,8 @@ namespace Sandplay.Core
                 network.IsRelayMode && IsValidJoinRoomCode(room);
             if (!roomActive)
             {
-                if(_agoraLiveChannel!=null)LeaveAgoraSession();
+                if (IsHomeMenuActive && (_agoraLiveChannel != null || _interruptedAgora.HasValue)) LeaveAgoraSession();
+                else if (_agoraLiveChannel != null) InterruptAgoraSession();
                 return;
             }
             if (manager == null || manager.IsAudioOnly) return;
@@ -152,6 +172,16 @@ namespace Sandplay.Core
                 // while guests reconnect or rejoin the sandtray.
                 if (network.IsHost && network.ConnectedClients == 0) return;
                 _agoraLiveChannel=room;
+                _agoraSessionId = network.IsHost ? _hostingRecovery?.Id :
+                    network.RelayScheduledSessionId ?? network.RelayHostedSessionId;
+                _agoraAccountEpoch = Sandplay.Data.LocalAccountStorage.Epoch;
+                if (_interruptedAgora is { } last && last.epoch == _agoraAccountEpoch &&
+                    (last.sessionId != null ? last.sessionId == _agoraSessionId : _agoraSessionId == null && last.room == room))
+                {
+                    _agoraRestoreMic = last.mic;
+                    _agoraRestoreVideo = last.camera;
+                }
+                _interruptedAgora = null;
                 if(_agoraToggleGo!=null)_agoraToggleGo.SetActive(true);
             }
             var now=Time.realtimeSinceStartupAsDouble;
@@ -162,6 +192,7 @@ namespace Sandplay.Core
             }
             if (manager.ChannelName == room)
             {
+                RestoreAgoraPublishing(manager);
                 if (_agoraLease.ExpiresAt > 0 && now >= _agoraLease.ExpiresAt)
                     AgoraLiveConnectionFailed("RTC credentials expired before renewal completed.");
                 else if (_agoraLease.ExpiresAt > 0)
@@ -195,13 +226,19 @@ namespace Sandplay.Core
         {
             var manager=AgoraManager.Instance;
             if(manager==null||manager.IsAudioOnly||manager.ChannelName!=_agoraLiveChannel)return;
-            bool restoreMic=_agoraRestoreMic,restoreVideo=_agoraRestoreVideo;
-            _agoraRestoreMic=_agoraRestoreVideo=false;
             // Keep an SDK reconnect in the same call from reopening its panel.
             if(_agoraAttempts>0)ShowAgoraCallBanner();
             _agoraAttempts=0;
-            if(restoreMic&&manager.MicMuted)manager.ToggleMic();
-            if(restoreVideo&&!manager.VideoEnabled)manager.ToggleVideo();
+            RestoreAgoraPublishing(manager);
+        }
+
+        private void RestoreAgoraPublishing(AgoraManager manager)
+        {
+            if ((!_agoraRestoreMic && !_agoraRestoreVideo) || _agoraAppPaused || !manager.IsInChannel) return;
+            bool mic = _agoraRestoreMic, camera = _agoraRestoreVideo;
+            _agoraRestoreMic = _agoraRestoreVideo = false;
+            if (_agoraAccountEpoch == Sandplay.Data.LocalAccountStorage.Epoch)
+                manager.RestorePublishing(mic, camera);
         }
 
         private Func<bool> CaptureAgoraJoinGuard(string channelName, int generation)
@@ -870,6 +907,7 @@ namespace Sandplay.Core
 
         private void OnApplicationPause(bool paused)
         {
+            _agoraAppPaused = paused;
             if (paused || _agoraLiveChannel == null) return;
             _agoraRetryAt = 0;
             _agoraLease.RequestSoon(Time.realtimeSinceStartupAsDouble);

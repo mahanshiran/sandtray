@@ -334,7 +334,7 @@ net.update_required|Aplikace a server sezení nejsou kompatibilní. Aktualizujte
 net.patient_active|Klient připojen
 therapist.patient_acting|Klient modeluje písek…
 therapist.patient_painting|Klient maluje…
-therapist.patient_placing|Klient umístil objekt
+session.placed_by|Umístil(a) {0}
 join.cloud_label|Připojit se pomocí kódu místnosti
 join.placeholder_code|ABC123
 join.scan_qr|Skenovat QR

@@ -20,6 +20,7 @@ namespace Sandplay.Core
     // Object events
     public struct ObjectPlacedEvent
     {
+        public bool PlacementFeedback;
         public Objects.PlacedObject PlacedObject;
     }
 

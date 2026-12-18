@@ -30,7 +30,7 @@ namespace Sandplay.AI
             }
 
             string image = _useVisionModel ? screenshotBase64 : "";
-            string language = Localization.Current == Language.Chinese ? "zh" : "en";
+            string language = Localization.UsesChinese ? "zh" : "en";
             client.FetchAccessSnapshot(snapshot =>
             {
                 var capability = AccessPolicy.Find(snapshot.capabilities, "ai.analyze");

@@ -37,7 +37,10 @@ namespace Sandplay.Editor
             project.SetBuildProperty(target, "SKIP_INSTALL", "NO");
             project.SetBuildProperty(target, "INSTALL_PATH", "$(LOCAL_APPS_DIR)");
             AddNestedSigning(project, target, output);
-            AddDesktopChatPlugin(project, target, output);
+            AddNativePlugin(project, target, output, "Build Sandtray Chat Notifications",
+                "SandtrayChatNotifications.m", "libSandtrayDesktopChat.dylib", "UserNotifications");
+            AddNativePlugin(project, target, output, "Build Sandtray File Picker",
+                "SandtrayFilePicker.m", "libSandtrayFilePicker.dylib", "UniformTypeIdentifiers");
             project.WriteToFile(projectPath);
             RemovePrematurePluginSigning(projectPath);
             var entitlements = new PlistDocument();
@@ -58,19 +61,18 @@ namespace Sandplay.Editor
             project.SetBuildProperty(target, "ENABLE_USER_SCRIPT_SANDBOXING", "NO");
         }
 
-        private static void AddDesktopChatPlugin(PBXProject project, string target, string output)
+        private static void AddNativePlugin(PBXProject project, string target, string output, string phase,
+            string source, string library, string framework)
         {
-            File.Copy(Path.Combine(Application.dataPath, "Editor", "Native~", "SandtrayChatNotifications.m"),
-                Path.Combine(output, "SandtrayChatNotifications.m"), true);
-            const string phase = "Build Sandtray Chat Notifications";
+            File.Copy(Path.Combine(Application.dataPath, "Editor", "Native~", source), Path.Combine(output, source), true);
             if (project.WriteToString().Contains(phase)) return;
             project.AddShellScriptBuildPhase(target, phase, "/bin/sh",
                 "set -eu\n" +
                 "plugins=\"$TARGET_BUILD_DIR/$PLUGINS_FOLDER_PATH\"\n" +
                 "mkdir -p \"$plugins\"\n" +
-                "library=\"$plugins/libSandtrayDesktopChat.dylib\"\n" +
+                $"library=\"$plugins/{library}\"\n" +
                 "xcrun --sdk macosx clang -dynamiclib -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -fobjc-arc " +
-                "-framework AppKit -framework UserNotifications -o \"$library\" \"$PROJECT_DIR/SandtrayChatNotifications.m\"\n" +
+                $"-framework AppKit -framework {framework} -o \"$library\" \"$PROJECT_DIR/{source}\"\n" +
                 "codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$library\"\n");
         }
 

@@ -387,9 +387,9 @@ namespace Sandplay.Tests
             button.onClick.Invoke();
             var login = _screen.GetComponentInChildren<LoginScreen>();
             Assert.That(login, Is.Not.Null);
-            var card = login.transform.Find("Card");
+            var card = login.transform.Find("SafeArea/FormViewport/Card");
             Assert.That(card.Find("Brand"), Is.Null);
-            Assert.That(card.Find("Heading").GetComponent<TMPro.TMP_Text>().text, Is.EqualTo(Localization.Get(
+            Assert.That(login.transform.Find("SafeArea/AppBar/Heading").GetComponent<TMPro.TMP_Text>().text, Is.EqualTo(Localization.Get(
                 client ? "entry.client_signin" : registration ? "entry.therapist_register" : "entry.therapist_signin")));
             foreach (var path in new[] { "EmailRow/EmailField", "PassRow/PassField" })
             {
@@ -398,15 +398,21 @@ namespace Sandplay.Tests
                 Assert.That(input.textComponent.transform.parent, Is.EqualTo(input.textViewport));
                 Assert.That(input.caretWidth, Is.GreaterThan(1));
             }
+            var username = card.Find("EmailRow/EmailField").GetComponent<TMPro.TMP_InputField>();
+            var password = card.Find("PassRow/PassField").GetComponent<TMPro.TMP_InputField>();
+            Assert.That(username.keyboardType, Is.EqualTo(TouchScreenKeyboardType.EmailAddress));
+            Assert.That(username.characterValidation, Is.EqualTo(TMPro.TMP_InputField.CharacterValidation.None));
+            Assert.That(password.inputType, Is.EqualTo(TMPro.TMP_InputField.InputType.Password));
+            password.text = "mIxEd !7";
+            var eye = card.Find("PassRow/PasswordToggle").GetComponent<Button>();
+            eye.onClick.Invoke();
+            Assert.That(password.keyboardType, Is.EqualTo(TouchScreenKeyboardType.Search));
+            Assert.That(password.inputType, Is.EqualTo(TMPro.TMP_InputField.InputType.Standard));
+            eye.onClick.Invoke();
+            Assert.That(password.inputType, Is.EqualTo(TMPro.TMP_InputField.InputType.Password));
+            Assert.That(password.text, Is.EqualTo("mIxEd !7"));
             Assert.That(card.Find("AccountRegion").gameObject.activeSelf, Is.EqualTo(registration));
-            var socialRow = card.Find("SocialSignInRow");
-            Assert.That(socialRow.gameObject.activeSelf, Is.EqualTo(!client));
-            var google = (RectTransform)socialRow.Find("GoogleSignIn");
-            var apple = (RectTransform)socialRow.Find("AppleSignIn");
-            Assert.That(google.anchorMin.y, Is.EqualTo(apple.anchorMin.y));
-            Assert.That(google.anchorMin.x, Is.LessThan(apple.anchorMin.x));
-            Assert.That(socialRow.GetComponentsInChildren<TMPro.TMP_Text>(true), Is.Empty);
-            Assert.That(socialRow.GetComponentsInChildren<RawImage>(true).Length, Is.EqualTo(2));
+            Assert.That(card.Find("SocialSignInRow").gameObject.activeSelf, Is.False);
             Assert.That(card.Find("ToggleBtn").gameObject.activeSelf, Is.EqualTo(!client));
             Assert.That(card.Find("ClientSignInHint") != null, Is.EqualTo(client));
         }

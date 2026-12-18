@@ -21,6 +21,7 @@ namespace Sandplay.UI
         private GameObject lastSelection;
         private Outline focusOutline;
         private bool ownsOutline;
+        internal bool OpenedWithPointer { get; set; }
         private bool keyboardMode;
         private bool modal;
         private bool configured;
@@ -61,7 +62,11 @@ namespace Sandplay.UI
         {
             // Runtime dialogs finish constructing during the frame in which this
             // component is added, so their controls are ready by Start.
-            if (modal && CanHandleKeyboard()) SelectPreferredInitialControl();
+            if (!modal || !CanHandleKeyboard()) return;
+            if (OpenedWithPointer)
+                EventSystem.current.SetSelectedGameObject(gameObject);
+            else
+                SelectPreferredInitialControl();
         }
 
         private void OnDisable()
@@ -104,6 +109,9 @@ namespace Sandplay.UI
             bool primary = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) ||
                 Input.GetKey(KeyCode.LeftCommand) || Input.GetKey(KeyCode.RightCommand);
             if (Input.GetKeyDown(KeyCode.Tab)) SelectRelative(reverse ? -1 : 1);
+            else if (OpenedWithPointer && EventSystem.current.currentSelectedGameObject == gameObject &&
+                (Input.GetKeyDown(KeyCode.DownArrow) || Input.GetKeyDown(KeyCode.UpArrow)))
+                SelectBoundary(Input.GetKeyDown(KeyCode.UpArrow));
             else if (Input.GetKeyDown(KeyCode.Home) && !InputHelper.IsTextInputFocused) SelectBoundary(false);
             else if (Input.GetKeyDown(KeyCode.End) && !InputHelper.IsTextInputFocused) SelectBoundary(true);
             else if (Input.GetKeyDown(KeyCode.PageUp) && !InputHelper.IsTextInputFocused) ScrollPage(1);

@@ -616,7 +616,8 @@ namespace Sandplay.Core
             int res = sandMesh != null ? sandMesh.Resolution : (config != null ? config.HeightmapResolution : 128);
 
             return NetSerializer.WriteFullState(bw, bd, res, heightmapBytes,
-                placedObjects.ToArray(), colors.ToArray(), config != null && config.CircularTray);
+                placedObjects.ToArray(), colors.ToArray(), config != null && config.CircularTray,
+                config?.Environment ?? BoardEnvironment.TherapyRoom);
         }
 
         private void SendFullStateViaRelay(string recipientToken)
@@ -652,6 +653,9 @@ namespace Sandplay.Core
         public void StartClientRelay(string relayAddress, string roomCode, PlayerRole requestedRole = PlayerRole.Observer,
             bool watchOnly = false, bool recoverBySession = false, string expectedSessionId = null, bool scheduled = false)
         {
+            // A new join owns the transport. Retire the previous guest connection
+            // before another attempt can replace its socket or change its online state.
+            if (_relayMode && !_isHost) Disconnect();
             RelayJoinFailure = null;
             RelayHostedSessionId = null;
             RelayScheduledSessionId = null;
@@ -1136,7 +1140,8 @@ namespace Sandplay.Core
                     {
                         _snapshotApplied = false;
                         NetSerializer.ReadFullState(payload, out float bw, out float bd,
-                            out int res, out byte[] hm, out SpawnObjectData[] objs, out ColorSyncData[] cols, out bool circularTray);
+                            out int res, out byte[] hm, out SpawnObjectData[] objs, out ColorSyncData[] cols, out bool circularTray,
+                            out BoardEnvironment environment);
                         if (!IsValidNetworkBoard(bw, bd, res))
                         {
                             Debug.LogWarning($"[Network] Ignoring invalid FullState board: {bw}x{bd} res={res}");
@@ -1185,6 +1190,8 @@ namespace Sandplay.Core
                             frame?.Rebuild();
                         }
 
+                        SceneBootstrapper.ApplyEnvironmentState(environment);
+
                         if (hm != null && hm.Length > 0)
                         {
                             if (hm.Length % 4 != 0)
@@ -1218,6 +1225,10 @@ namespace Sandplay.Core
                         Debug.Log("[Network] Full state applied");
                         break;
                     }
+                case NetMsgType.EnvironmentChanged:
+                    if ((!_isHost || SessionPlayer.IsReplayActive) && payload?.Length == 1)
+                        SceneBootstrapper.ApplyEnvironmentState((BoardEnvironment)payload[0]);
+                    break;
                 case NetMsgType.CatalogManifest:
                     {
                         var items = NetSerializer.ReadCatalogManifest(payload);
@@ -1414,6 +1425,16 @@ namespace Sandplay.Core
             RecordOutgoingIfActive(NetMsgType.MoveObject, payload);
 
             if (!_isOnline || !_isHost) return;
+            BroadcastCommittedMove(payload);
+        }
+
+        private void BroadcastCommittedMove(byte[] payload)
+        {
+            // Drag previews stay local. Save the released position before peers see it,
+            // so resuming the host can recover the last published move.
+            var session = Sandplay.Data.SessionManager.Instance;
+            if (session != null && !session.IsRestoringNetworkObjects)
+                session.TrySaveCurrentBoard();
             BroadcastToClients(NetSerializer.Pack(NetMsgType.MoveObject, payload));
         }
 
@@ -1424,6 +1445,15 @@ namespace Sandplay.Core
 
             if (!_isOnline || !_isHost) return;
             BroadcastToClients(NetSerializer.Pack(NetMsgType.RemoveObject, payload));
+        }
+
+        public void SendEnvironmentChange(BoardEnvironment environment)
+        {
+            if (_isOnline && !_isHost) return;
+            var payload = new[] { (byte)environment };
+            // Relay broadcasts host messages verbatim and rejects this message from guests.
+            RecordOutgoingIfActive(NetMsgType.EnvironmentChanged, payload);
+            if (_isOnline) BroadcastToClients(NetSerializer.Pack(NetMsgType.EnvironmentChanged, payload));
         }
 
         public void SendColorSync(string materialName, Color color)
@@ -1623,6 +1653,14 @@ namespace Sandplay.Core
             SendToHostViaRelay(NetMsgType.ClientColorChange, payload);
         }
 
+        internal void SendPlacementPointer(Vector3 position)
+        {
+            if (!_isOnline || !_relayMode || EditingPaused) return;
+            if (!_isHost) SendClientPointerHover(position, PatientPointerKind.Place);
+            else if (_editorToken == null)
+                SendToRelay(NetSerializer.Pack(NetMsgType.PointerHover, NetSerializer.WritePointerHover(position, PatientPointerKind.Place)));
+        }
+
         /// <summary>
         /// Patient-side: broadcast a live cursor world position so the therapist
         /// (and observers) can see "patient is acting here". Throttled internally
@@ -1642,9 +1680,7 @@ namespace Sandplay.Core
             _lastPointerHoverSentAt = now;
             var payload = NetSerializer.WritePointerHover(worldPos, kind);
             SendToHostViaRelay(NetMsgType.PointerHover, payload);
-            // Also fire locally so the patient sees the same indicator as the
-            // therapist — reinforces the shared-workspace feel.
-            OnPatientPointerHover?.Invoke(worldPos, kind);
+            if (kind != PatientPointerKind.Place) OnPatientPointerHover?.Invoke(worldPos, kind);
         }
 
         // ──────────────────────────────────────────────
@@ -1726,7 +1762,7 @@ namespace Sandplay.Core
                     tplScale = obj.NetworkItem.LoadedPrefab.transform.localScale;
                 obj.transform.localScale = tplScale * scale;
             }
-            SendToRelay(NetSerializer.Pack(NetMsgType.MoveObject, payload));
+            BroadcastCommittedMove(payload);
         }
 
         private void ApplyAndRebroadcastRemove(byte[] payload)
@@ -1780,7 +1816,8 @@ namespace Sandplay.Core
             int res = sandMesh != null ? sandMesh.Resolution : (config != null ? config.HeightmapResolution : 128);
 
             var payload = NetSerializer.WriteFullState(bw, bd, res, heightmapBytes,
-                placedObjects.ToArray(), colors.ToArray(), config != null && config.CircularTray);
+                placedObjects.ToArray(), colors.ToArray(), config != null && config.CircularTray,
+                config?.Environment ?? BoardEnvironment.TherapyRoom);
             SendToClient(client, NetSerializer.Pack(NetMsgType.FullState, payload));
 
             // Send the current splatmap so the joining client sees any painted areas

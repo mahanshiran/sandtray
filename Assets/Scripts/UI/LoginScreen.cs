@@ -29,7 +29,9 @@ namespace Sandplay.UI
         private Button _toggleModeBtn;
         private TextMeshProUGUI _toggleLabel;
         private bool _isRegisterMode;
-        private Button _googleBtn, _appleBtn, _openBrowserBtn;
+        private Button _googleBtn, _appleBtn, _wechatBtn, _openBrowserBtn;
+        internal bool PhonePage { get; set; }
+        private RectTransform _phoneViewport;
         private RectTransform _authCard, _emailRowRt, _passRowRt;
         private TextMeshProUGUI _headingText;
         private GameObject _emailLabel, _passwordLabel;
@@ -40,7 +42,7 @@ namespace Sandplay.UI
         private Image _marketingConsentBox;
         private TextMeshProUGUI _marketingConsentMark;
         private bool _marketingEmailConsent;
-        private bool _googleEnabled, _appleEnabled, _socialBusy;
+        private bool _googleEnabled, _appleEnabled, _wechatEnabled, _socialBusy;
         private int _providerRequest;
         private bool _emailBusy;
         private string _pendingRegistrationEmail, _pendingRegistrationPassword;
@@ -62,7 +64,7 @@ namespace Sandplay.UI
             rt.offsetMax = Vector2.zero;
 
             var bg = gameObject.AddComponent<Image>();
-            bg.color = new Color(0.015f, 0.025f, 0.035f, IsLightTheme ? 0.54f : 0.72f);
+            bg.color = PhonePage ? Surface : new Color(0.015f, 0.025f, 0.035f, IsLightTheme ? 0.54f : 0.72f);
 
             // If already logged in, show the "logged in" state instead
             if (BackendClient.Instance != null && BackendClient.Instance.IsLoggedIn && !BackendClient.Instance.RequiresSignIn)
@@ -74,9 +76,7 @@ namespace Sandplay.UI
             _isRegisterMode = Entry == EntryMode.Register;
             BuildAuthForm();
             if (BackendClient.Instance != null && BackendClient.Instance.RequiresSignIn)
-                SetStatus(Localization.Current == Language.Chinese
-                    ? "登录已过期，请重新登录以连接会话。"
-                    : "Your login expired. Please sign in again to connect.", true);
+                SetStatus(Sandplay.Core.Localization.Text("Your login expired. Please sign in again to connect.", "登录已过期，请重新登录以连接会话。"), true);
         }
 
         // ── Logged-in view ────────────────────────────────────────────────────
@@ -127,10 +127,13 @@ namespace Sandplay.UI
             var card = MakePanel("Card", transform, new Vector2(.5f, .5f), new Vector2(.5f, .5f), Surface);
             _authCard = card.GetComponent<RectTransform>();
             _authCard.sizeDelta = new Vector2(512, 600);
-            AddRoundedBorder(card, Border);
-            var shadow = card.AddComponent<Shadow>();
-            shadow.effectColor = new Color(0f, 0f, 0f, IsLightTheme ? .24f : .5f);
-            shadow.effectDistance = new Vector2(0f, -8f);
+            if (!PhonePage)
+            {
+                AddRoundedBorder(card, Border);
+                var shadow = card.AddComponent<Shadow>();
+                shadow.effectColor = new Color(0f, 0f, 0f, IsLightTheme ? .24f : .5f);
+                shadow.effectDistance = new Vector2(0f, -8f);
+            }
 
             var closeBtn = MakeButton("CloseBtn", card.transform, "×", font, Color.clear,
                 Vector2.one, Vector2.one);
@@ -149,19 +152,20 @@ namespace Sandplay.UI
             _headingText.fontSizeMin = 24;
             _headingText.fontSizeMax = 38;
             PlaceAuthRow(_headingText.rectTransform, 26, 60, right: 82);
+            if (PhonePage) BuildPhoneAuthPage(closeBtn);
             if (IsClientEntry)
             {
                 var hint = MakeText("ClientSignInHint", card.transform, font, Localization.Get("entry.client_hint"),
                     20, FontStyles.Normal, Muted, Vector2.zero, Vector2.zero);
                 hint.alignment = TextAlignmentOptions.MidlineLeft;
-                PlaceAuthRow(hint.rectTransform, 88, 46);
+                PlaceAuthRow(hint.rectTransform, PhonePage ? 8 : 88, 46);
             }
             _emailLabel = MakeFieldLabel("EmailLabel", card.transform, font, Copy("Email or username", "邮箱或用户名"));
             var emailRow = MakePanel("EmailRow", card.transform, Vector2.zero, Vector2.zero, Color.clear);
             _emailRowRt = emailRow.GetComponent<RectTransform>();
             _emailField = MakeInputField("EmailField", emailRow.transform, font,
                 "", false, Vector2.zero, Vector2.one);
-            _emailField.contentType = TMP_InputField.ContentType.Standard;
+            _emailField.keyboardType = TouchScreenKeyboardType.EmailAddress;
 
             _passwordLabel = MakeFieldLabel("PasswordLabel", card.transform, font, AuthText("login.password"));
             var passRow = MakePanel("PassRow", card.transform, Vector2.zero, Vector2.zero, Color.clear);
@@ -274,15 +278,15 @@ namespace Sandplay.UI
                 AuthText("login.sign_in"), font, Primary, Vector2.zero, Vector2.zero);
             _submitLabel = _submitBtn.GetComponentInChildren<TextMeshProUGUI>();
             _submitLabel.fontStyle = FontStyles.Bold;
-            FitAuthLabel(_submitLabel, 24);
+            FitAuthLabel(_submitLabel, PhonePage ? 20 : 24);
             _submitBtn.onClick.AddListener(OnSubmit);
 
             _socialRow = new GameObject("SocialSignInRow", typeof(RectTransform)).GetComponent<RectTransform>();
             _socialRow.SetParent(card.transform, false);
             _socialRow.anchorMin = _socialRow.anchorMax = _socialRow.pivot = new Vector2(.5f, 1);
-            _socialRow.sizeDelta = new Vector2(146, 62);
-            _googleBtn = MakeSocialButton("GoogleSignIn", _socialRow, "Google", 0);
-            _appleBtn = MakeSocialButton("AppleSignIn", _socialRow, "Apple", 1);
+            _googleBtn = MakeSocialButton("GoogleSignIn", _socialRow, "Google");
+            _appleBtn = MakeSocialButton("AppleSignIn", _socialRow, "Apple");
+            _wechatBtn = MakeSocialButton("WeChatSignIn", _socialRow, "WeChat");
 
             _toggleModeBtn = MakeButton("ToggleBtn", card.transform, AuthText("login.create_account"),
                 font, Color.clear, Vector2.zero, Vector2.zero);
@@ -302,31 +306,43 @@ namespace Sandplay.UI
             forgotLabel.color = Primary;
             forgotLabel.alignment = TextAlignmentOptions.Right;
             _forgotPassword.onClick.AddListener(() => { if (!_emailBusy && !_socialBusy) ShowEmailFlow(true); });
-            ApplyAuthModeLayout();
-            _googleBtn.interactable = _appleBtn.interactable = false;
             _googleBtn.onClick.AddListener(() => StartSocial("google"));
             _appleBtn.onClick.AddListener(() => StartSocial("apple"));
+            _wechatBtn.onClick.AddListener(() => StartSocial("wechat"));
             RefreshSocialProviders();
         }
 
         private void RefreshSocialProviders()
         {
             int request = ++_providerRequest;
-            _googleEnabled = _appleEnabled = false;
-            _googleBtn.interactable = _appleBtn.interactable = false;
+            _googleEnabled = _appleEnabled = _wechatEnabled = false;
+            ApplyAuthModeLayout();
+            if (IsClientEntry) return;
             string region = _isRegisterMode ? _signupRegion : SocialSignInRegion;
-            if (region == null || IsClientEntry) return;
-            BackendClient.Instance.FetchSocialProviders(providers =>
+            if (region == null) return;
+
+            var backend = BackendClient.Instance;
+            backend.FetchSocialProviders(providers =>
             {
                 if (this == null || request != _providerRequest || providers == null) return;
                 _googleEnabled = providers.google; _appleEnabled = providers.apple;
-                if (!_socialBusy && !_emailBusy) SetSocialBusy(false);
+                if (region == AccountRegion.Hangzhou) _wechatEnabled = providers.wechat_ios && BackendClient.CanUseWeChatIOS;
+                ApplyAuthModeLayout();
             }, region);
+
+            // A signed-out therapist can return to a WeChat account without choosing a signup region.
+            if (!BackendClient.CanUseWeChatIOS || _isRegisterMode || backend.RequiresSignIn || region == AccountRegion.Hangzhou) return;
+            backend.FetchSocialProviders(providers =>
+            {
+                if (this == null || request != _providerRequest || providers == null) return;
+                _wechatEnabled = providers.wechat_ios;
+                ApplyAuthModeLayout();
+            }, AccountRegion.Hangzhou);
         }
 
-        private Button MakeSocialButton(string name, Transform parent, string provider, float edge)
+        private Button MakeSocialButton(string name, Transform parent, string provider)
         {
-            var anchor = new Vector2(edge, .5f);
+            var anchor = new Vector2(.5f, .5f);
             var surface = MakePanel(name, parent, anchor, anchor, Color.clear);
             var buttonRect = surface.GetComponent<RectTransform>();
             buttonRect.pivot = anchor;
@@ -349,8 +365,7 @@ namespace Sandplay.UI
         private void SetSocialBusy(bool busy)
         {
             _socialBusy = busy;
-            _socialRow.gameObject.SetActive(!busy && !IsClientEntry);
-            _googleBtn.interactable = _googleEnabled && !busy; _appleBtn.interactable = _appleEnabled && !busy;
+            ApplyAuthModeLayout();
             _submitBtn.interactable = !busy; _toggleModeBtn.interactable = !busy;
             if (_forgotPassword != null) _forgotPassword.interactable = !busy;
             if (!busy) _openBrowserBtn.gameObject.SetActive(false);
@@ -362,20 +377,34 @@ namespace Sandplay.UI
         private void StartSocial(string provider)
         {
             if (_emailBusy || _socialBusy || !PrepareSignupRegion()) return;
+            bool wechat = provider == "wechat";
+            if (wechat && !_wechatEnabled) return;
+            string region = wechat ? AccountRegion.Hangzhou : _isRegisterMode ? _signupRegion : SocialSignInRegion;
             SetSocialBusy(true);
             SetStatus(AuthText("social.preparing"), false);
-            BackendClient.Instance.BeginSocialLogin(provider, _isRegisterMode ? _signupRegion : AccountRegion.DeviceSuggestion(), url =>
+            BackendClient.Instance.BeginSocialLogin(wechat ? "wechat-ios" : provider,
+                _isRegisterMode ? _signupRegion : AccountRegion.DeviceSuggestion(), url =>
             {
                 if (this == null) return;
+                if (wechat)
+                {
+                    SetStatus(Copy("Approve sign-in in WeChat.", "请在微信中确认登录。"), false);
+                    return;
+                }
                 SetStatus(AuthText("social.waiting"), false);
                 _openBrowserBtn.gameObject.SetActive(true);
                 _openBrowserBtn.onClick.RemoveAllListeners();
                 // Keep a user-initiated fallback for platforms that block automatic opening.
                 _openBrowserBtn.onClick.AddListener(() => Application.OpenURL(url));
                 Application.OpenURL(url);
-            }, name => { if (this != null) { _socialBusy = false; OnLoginSuccess(name); } },
-               error => { if (this != null) { SetSocialBusy(false); OnLoginError(error); } }, ShowMainlandEmail,
-                _isRegisterMode ? _signupRegion : SocialSignInRegion);
+            }, name => { if (this != null) { CloseWeChatSignup(); _socialBusy = false; OnLoginSuccess(name); } },
+               error => { if (this != null) { CloseWeChatSignup(); OnLoginError(error); } }, ShowMainlandEmail,
+                region, ShowWeChatSignup, (account, confirm) =>
+                {
+                    if (this == null) return;
+                    CloseWeChatSignup();
+                    ShowAccountSwitch(account, false, confirm);
+                });
         }
 
         private void ShowMainlandEmail(bool register)
@@ -385,7 +414,6 @@ namespace Sandplay.UI
             _isRegisterMode = register;
             _passwordField.text = "";
             SelectSignupRegion(AccountRegion.Hangzhou);
-            ApplyAuthModeLayout();
             if (!register) RefreshSocialProviders();
             SetStatus(register ? Copy("Create your Mainland China account with email.", "请使用邮箱创建中国内地账户。")
                                : Copy("Sign in to your Mainland China account with email.", "请使用邮箱登录中国内地账户。"), false);
@@ -408,7 +436,7 @@ namespace Sandplay.UI
             foreach (var button in new[] { _hongKongRegion, _hangzhouRegion })
             {
                 bool selected = button == _hangzhouRegion ? region == AccountRegion.Hangzhou : region == AccountRegion.HongKong;
-                button.image.color = selected ? Primary : IsLightTheme ? Field : DarkActionStyle.Fill;
+                button.image.color = selected ? Primary : SandtrayActionButton.Fill(IsLightTheme);
                 var label = button.GetComponentInChildren<TMP_Text>();
                 label.color = selected ? Color.white : Ink;
                 FitAuthLabel(label, 19);
@@ -430,7 +458,6 @@ namespace Sandplay.UI
             if (_socialBusy) return;
             _isRegisterMode = !_isRegisterMode;
             _statusText.text = "";
-            ApplyAuthModeLayout();
             RefreshSocialProviders();
         }
 
@@ -438,7 +465,13 @@ namespace Sandplay.UI
         {
             bool client = IsClientEntry;
             bool register = !client && _isRegisterMode;
-            _authCard.sizeDelta = new Vector2(512, client ? 486 : register ? 758 : 592);
+            int providerCount = (_googleEnabled ? 1 : 0) + (_appleEnabled ? 1 : 0) + (_wechatEnabled ? 1 : 0);
+            bool showProviders = !client && !_socialBusy && providerCount > 0;
+            bool reserveSocialRow = showProviders || _socialBusy;
+            float cardHeight = client ? 486 : register ? 758 : 592;
+            if (!client && !reserveSocialRow) cardHeight -= 70;
+            float headerSpace = PhonePage ? 80 : 0;
+            _authCard.sizeDelta = new Vector2(512, cardHeight - headerSpace);
             _headingText.text = Localization.Get(client ? "entry.client_signin" :
                 register ? "entry.therapist_register" : "entry.therapist_signin");
             _emailLabel.GetComponent<TMP_Text>().text = client ? Localization.Get("entry.username") :
@@ -447,29 +480,77 @@ namespace Sandplay.UI
             _regionRow.SetActive(register);
             _marketingConsentRow.SetActive(register);
             _forgotPassword.gameObject.SetActive(!client && !register);
-            _socialRow.gameObject.SetActive(!client && !_socialBusy);
+            _socialRow.gameObject.SetActive(showProviders);
+            const float buttonSpacing = 84;
+            _socialRow.sizeDelta = new Vector2(62 + buttonSpacing * Mathf.Max(0, providerCount - 1), 62);
+            float buttonX = -buttonSpacing * (providerCount - 1) / 2f;
+            foreach (var (button, enabled) in new[] { (_googleBtn, _googleEnabled), (_appleBtn, _appleEnabled), (_wechatBtn, _wechatEnabled) })
+            {
+                button.gameObject.SetActive(enabled);
+                button.interactable = enabled && !_socialBusy && !_emailBusy;
+                if (!enabled) continue;
+                ((RectTransform)button.transform).anchoredPosition = new Vector2(buttonX, 0);
+                buttonX += buttonSpacing;
+            }
             _toggleModeBtn.gameObject.SetActive(!client);
             _submitLabel.text = AuthText(register ? "login.register" : "login.sign_in");
             _toggleLabel.text = register
                 ? AuthText("login.have_account") + " " + AuthText("login.sign_in")
                 : AuthText("login.create_account");
 
-            float fieldTop = client ? 148 : 100;
+            float fieldTop = (client ? 148 : 100) - headerSpace;
             PlaceAuthRow((RectTransform)_emailLabel.transform, fieldTop, 25);
             PlaceAuthRow(_emailRowRt, fieldTop + 31, 62);
             PlaceAuthRow((RectTransform)_passwordLabel.transform, fieldTop + 109, 25);
             PlaceAuthRow(_passRowRt, fieldTop + 140, 62);
-            PlaceAuthRow((RectTransform)_forgotPassword.transform, 307, 30, left: 235);
-            PlaceAuthRow((RectTransform)_regionRow.transform, 320, 120);
-            PlaceAuthRow((RectTransform)_marketingConsentRow.transform, 449, 66);
+            PlaceAuthRow((RectTransform)_forgotPassword.transform, 307 - headerSpace, 30, left: 235);
+            PlaceAuthRow((RectTransform)_regionRow.transform, 320 - headerSpace, 120);
+            PlaceAuthRow((RectTransform)_marketingConsentRow.transform, 449 - headerSpace, 66);
 
-            float submitTop = client ? 400 : register ? 554 : 377;
+            float submitTop = (client ? 400 : register ? 554 : 377) - headerSpace;
             PlaceAuthRow(_statusText.rectTransform, submitTop - 38, 36);
             PlaceAuthRow((RectTransform)_submitBtn.transform, submitTop, 62);
             float socialTop = submitTop + 77;
             _socialRow.anchoredPosition = new Vector2(0, -socialTop);
             PlaceAuthRow((RectTransform)_openBrowserBtn.transform, socialTop, 62);
-            PlaceAuthRow((RectTransform)_toggleModeBtn.transform, socialTop + 70, 40);
+            PlaceAuthRow((RectTransform)_toggleModeBtn.transform, socialTop + (reserveSocialRow ? 70 : 0), 40);
+        }
+
+        private void BuildPhoneAuthPage(Button back)
+        {
+            var safe = MakePanel("SafeArea", transform, Vector2.zero, Vector2.one, Surface);
+            safe.AddComponent<SafeAreaFitter>();
+            var viewport = MakePanel("FormViewport", safe.transform, Vector2.zero, Vector2.one, Surface);
+            _phoneViewport = (RectTransform)viewport.transform;
+            viewport.AddComponent<RectMask2D>();
+            var scroll = viewport.AddComponent<ScrollRect>();
+            scroll.horizontal = false;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.viewport = _phoneViewport;
+            _authCard.SetParent(_phoneViewport, false);
+            _authCard.anchorMin = _authCard.anchorMax = _authCard.pivot = new Vector2(.5f, 1);
+            _authCard.anchoredPosition = Vector2.zero;
+            scroll.content = _authCard;
+            var header = (RectTransform)MakePanel("AppBar", safe.transform, Vector2.up, Vector2.one, Surface).transform;
+            header.anchorMin = header.anchorMax = header.pivot = Vector2.up;
+            back.transform.SetParent(header, false);
+            RecordSearchGlyph.StyleBackButton(back, Ink);
+            WorkspaceLayout.Top(back.transform, 0, 0, 4, 44, 4, -48);
+            _headingText.transform.SetParent(header, false);
+            WorkspaceLayout.Top(_headingText.transform, 0, 1, 0, 52, 56, 16);
+            _headingText.fontSizeMin = 15;
+            _headingText.fontSizeMax = 20;
+            _headingText.enableWordWrapping = false;
+            safe.AddComponent<KeyboardAwareLayout>().Configure(null, (size, keyboard) =>
+            {
+                float scale = Mathf.Min(size.x / 390, size.y / 420);
+                header.sizeDelta = new Vector2(size.x / scale, 52);
+                header.localScale = Vector3.one * scale;
+                header.anchoredPosition = Vector2.zero;
+                WorkspaceLayout.Body(_phoneViewport, 0, 1, 52 * scale, keyboard);
+                _authCard.localScale = Vector3.one * Mathf.Min(size.x / 512, scale);
+            });
+            gameObject.AddComponent<KeyboardFocusScope>().Configure(true, () => Destroy(gameObject));
         }
 
         private static void PlaceAuthRow(RectTransform rect, float top, float height, float left = 32, float right = 32)
@@ -483,10 +564,7 @@ namespace Sandplay.UI
         private void TogglePasswordVisibility()
         {
             _passwordVisible = !_passwordVisible;
-            _passwordField.inputType = _passwordVisible
-                ? TMP_InputField.InputType.Standard
-                : TMP_InputField.InputType.Password;
-            _passwordField.ForceLabelUpdate();
+            RuntimeTextInput.SetPasswordVisibility(_passwordField, _passwordVisible);
             _passwordEye.Icon = _passwordVisible ? RecordSearchGlyph.Kind.EyeOff : RecordSearchGlyph.Kind.Eye;
             _passwordEye.SetVerticesDirty();
         }
@@ -503,6 +581,7 @@ namespace Sandplay.UI
         {
             var available = ((RectTransform)transform).rect.size;
             if (available.x <= 0f || available.y <= 0f) return;
+            if (PhonePage) return;
             ScaleCardToFit(_authCard, available, available.y > available.x ? 1.25f : 1f);
         }
 
@@ -529,7 +608,7 @@ namespace Sandplay.UI
             if (!PrepareSignupRegion()) return;
             _submitBtn.interactable = false;
             _emailBusy = true;
-            _googleBtn.interactable = _appleBtn.interactable = _toggleModeBtn.interactable = false;
+            _googleBtn.interactable = _appleBtn.interactable = _wechatBtn.interactable = _toggleModeBtn.interactable = false;
 
             if (_isRegisterMode)
             {
@@ -546,8 +625,7 @@ namespace Sandplay.UI
             else
             {
                 SetStatus(AuthText("login.signing_in"), false);
-                BackendClient.Instance.Login(email, password,
-                    OnLoginSuccess, OnLoginError);
+                SignInWithEmail(email, password, verified: false);
             }
         }
 
@@ -566,7 +644,6 @@ namespace Sandplay.UI
             _emailField.text = email;
             _passwordField.text = "";
             SetSocialBusy(false);
-            ApplyAuthModeLayout();
             RefreshSocialProviders();
             string region = AuthText(homeRegion == AccountRegion.Hangzhou ? "login.region_hangzhou" : "login.region_hong_kong");
             SetStatus(AuthText("login.registration_region_conflict", region), false);
@@ -576,10 +653,9 @@ namespace Sandplay.UI
         {
             if (this == null) return;
             ClearPendingRegistrationCredentials();
-            SetStatus(AuthText("login.success", userName), false);
-            if (_statusText != null) _statusText.color = IsLightTheme ? new Color(.06f, .32f, .22f) : new Color(.3f, 1f, .5f);
+            gameObject.SetActive(false);
+            if (Application.isPlaying) Destroy(gameObject);
             OnAuthChanged?.Invoke();
-            Invoke(nameof(SelfDestroy), 0.8f);
         }
 
         private static string Copy(string english, string chinese) => FriendsClient.Text(english, chinese);
@@ -590,11 +666,8 @@ namespace Sandplay.UI
             _emailBusy = false;
             if (_googleBtn != null) SetSocialBusy(false);
             SetStatus(AuthText("login.error", error), true);
-            if (!IsClientEntry && error != null && error.Contains("Verify your email")) ShowEmailFlow(false);
             if (_submitBtn != null) _submitBtn.interactable = true;
         }
-
-        private void SelfDestroy() => Destroy(gameObject);
 
         private void ClearPendingRegistrationCredentials()
         {
@@ -646,7 +719,7 @@ namespace Sandplay.UI
         private Color Ink => IsLightTheme ? new Color32(9, 48, 57, 255) : new Color(.95f, .97f, .98f, 1f);
         private Color Muted => IsLightTheme ? new Color32(83, 90, 71, 255) : new Color(.65f, .72f, .79f, 1f);
         private Color Border => IsLightTheme ? new Color32(186, 180, 168, 255) : new Color32(74, 94, 104, 255);
-        private Color Primary => IsLightTheme ? new Color32(15, 60, 62, 255) : new Color32(17, 112, 106, 255);
+        private Color Primary => SandtrayActionButton.Primary(IsLightTheme);
 
         // ── UI helpers ────────────────────────────────────────────────────────
 
@@ -725,15 +798,8 @@ namespace Sandplay.UI
             var img = go.AddComponent<Image>();
             img.color = bgColor;
             ApplyRoundedImage(img, bgColor);
-            var btn = go.AddComponent<Button>();
-            if (PlayerPrefs.GetInt("sandplay_home_theme", 0) == 0)
-            {
-                var colors = btn.colors;
-                colors.highlightedColor = bgColor * 1.25f;
-                colors.pressedColor = bgColor * 0.75f;
-                btn.colors = colors;
-            }
-            else DarkActionStyle.ApplyTint(btn);
+            var btn = go.AddComponent<SandtrayActionButton>();
+            SandtrayActionButton.ApplyTint(btn);
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = anchorMin; rt.anchorMax = anchorMax;
             rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -747,6 +813,8 @@ namespace Sandplay.UI
             lrt.anchorMin = Vector2.zero; lrt.anchorMax = Vector2.one;
             lrt.offsetMin = Vector2.zero; lrt.offsetMax = Vector2.zero;
 
+            bool light = PlayerPrefs.GetInt("sandplay_home_theme", 0) == 0;
+            if (bgColor == SandtrayActionButton.Primary(light)) SandtrayActionButton.Style(btn, light, true);
             return btn;
         }
 

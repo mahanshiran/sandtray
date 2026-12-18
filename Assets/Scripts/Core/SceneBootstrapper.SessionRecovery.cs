@@ -497,7 +497,6 @@ namespace Sandplay.Core
             var entry = SavedRecovery(BackendClient.Instance.IsTherapistAccount, immediateOnly: true);
             if (entry == null) return false;
             var row = ClientRow(list, "ImmediateSessionRecovery", 59);
-            StyleWorkspaceCard(row.GetComponent<Image>());
             var label = ClientText(row, Localization.Get(entry.Host ? "recovery.interrupted" : "recovery.online_session"),
                 17, 0, 0, 1, 1, EntryInk);
             label.rectTransform.offsetMin = new Vector2(13, 0);

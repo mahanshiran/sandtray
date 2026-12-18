@@ -6,7 +6,7 @@ namespace Sandplay.UI
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed class RecordSearchGlyph : MaskableGraphic
     {
-        public enum Kind { DocumentSearch, Document, Search, Filters, Back, Info, Close, Grid, Person, History, More, Archive, ChevronLeft, Check, Refresh, Tray, Eye, EyeOff, Chat, Compose, Send }
+        public enum Kind { DocumentSearch, Document, Search, Filters, Back, Info, Close, Grid, Person, History, More, Archive, ChevronLeft, Check, Refresh, Tray, Eye, EyeOff, Chat, Compose, Send, Switch }
         public Kind Icon;
         public static void StyleBackButton(Button button, Color tint)
         {
@@ -109,6 +109,12 @@ namespace Sandplay.UI
             if(Icon==Kind.History){Ring(.03f,0,.34f);Line(-.35f,.30f,-.35f,.04f);Line(-.35f,.04f,-.10f,.04f);Line(.03f,.22f,.03f,0);Line(.03f,0,.20f,-.12f);return;}
             if(Icon==Kind.Archive){Line(-.34f,.29f,.34f,.29f);Line(-.34f,.29f,-.34f,.14f);Line(-.34f,.14f,.34f,.14f);Line(.34f,.14f,.34f,.29f);Line(-.28f,.14f,-.28f,-.30f);Line(-.28f,-.30f,.28f,-.30f);Line(.28f,-.30f,.28f,.14f);Line(-.09f,-.02f,.09f,-.02f);return;}
             if(Icon==Kind.Close) { Line(-.3f,-.3f,.3f,.3f);Line(-.3f,.3f,.3f,-.3f);return; }
+            if (Icon == Kind.Switch)
+            {
+                Line(-.38f,.18f,.34f,.18f); Line(.14f,.38f,.34f,.18f);
+                Line(.38f,-.18f,-.34f,-.18f); Line(-.14f,-.38f,-.34f,-.18f);
+                return;
+            }
             if(Icon==Kind.Check) {Line(-.30f,0,-.08f,-.22f);Line(-.08f,-.22f,.32f,.26f);return;}
             if(Icon==Kind.ChevronLeft) {Line(.12f,.30f,-.18f,0);Line(-.18f,0,.12f,-.30f);return;}
             if(Icon==Kind.Back) {Line(-.32f,0,.32f,0);Line(-.32f,0,-.08f,.24f);Line(-.32f,0,-.08f,-.24f);return;}

@@ -216,9 +216,12 @@ namespace Sandplay.Core
             var box = exitReview == null ? WorkspaceDialog(heading, 920, 680, fullPage: true) : CreateDockedReportWorkspace(heading);
             var dialog = _clientDialog;
             var title = box.GetComponentInChildren<TMP_Text>();
-            WorkspaceLayout.Top(title.transform, 0, 1, 12, 40, 16, 60);
+            if (exitReview != null || !PhoneFullPage)
+            {
+                WorkspaceLayout.Top(title.transform, 0, 1, 12, 40, 16, 60);
+                WorkspaceLayout.Top(box.Find("Close"), 1, 1, 10, 44, -55, 10);
+            }
             title.enableWordWrapping = false;
-            WorkspaceLayout.Top(box.Find("Close"), 1, 1, 10, 44, -55, 10);
             bool Current() => dialog != null && _clientDialog == dialog && BackendClient.Instance == backend &&
                 backend.IsLoggedIn && backend.UserId == owner && LocalAccountStorage.Epoch == epoch;
 

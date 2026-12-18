@@ -31,8 +31,7 @@ namespace Sandplay.Core
         private RectTransform TherapistHomeCard(Transform parent, string name, float x, float y, float width, float height)
         {
             var card = EntryRect(parent, name, x, y, width, height);
-            EntryFill(card, HomeIsLight ? WorkspaceCard : new Color32(22, 36, 41, 255), rounded: true);
-            EntryBorder(card, EntryLine, 1);
+            EntryFill(card, HomeCard, rounded: true);
             return card;
         }
 
@@ -43,19 +42,21 @@ namespace Sandplay.Core
             float margin = phone ? 14 : 20;
             float gap = phone ? 10 : 16;
             float main = width - margin * 2;
-            float top = 68;
+            float top = phone ? 12 : 68;
             float heroWidth = phone ? main : (main - gap) * .63f;
             float heroHeight = phone ? 131 : 171;
 
-            float actionsLeft = BuildClientHomeActions(body, width - margin, 9, 48);
-            EntryText(body, F("Workspace", "工作空间"), margin, 9, actionsLeft - margin - 8, 48, phone ? 21 : 34, bold: true)
+            var bar = phone ? _entryHomeBar : body;
+            float headerTop = phone ? 2 : 9;
+            float actionsLeft = BuildClientHomeActions(bar, width - margin, headerTop, 48);
+            EntryText(bar, F("Workspace", "工作空间"), margin, headerTop, actionsLeft - margin - 8, 48, phone ? 20 : 34, bold: true)
                 .enableWordWrapping = false;
 
             var hero = TherapistHomeCard(body, "StartSession", margin, top, heroWidth, heroHeight);
             hero.gameObject.AddComponent<RectMask2D>();
             EntryArt(hero, heroWidth * (phone ? .68f : .48f), 0, heroWidth * (phone ? .32f : .52f), heroHeight);
             float titleWidth = heroWidth * .57f;
-            EntryText(hero, F("Sandtray session", "沙盘会话"), 16, phone ? 12 : 19, titleWidth, 34, phone ? 21 : 27, bold: true);
+            EntryText(hero, F("Sandtray session", "沙盘会话"), 16, phone ? 12 : 19, titleWidth, 34, phone ? 18 : 27, bold: true);
             if (!phone) EntryText(hero, "entry.host_hint", 16, 55, titleWidth, 30, 15, muted: true);
             float actionWidth = phone ? 118 : Mathf.Min(145, (heroWidth * .57f - 38) / 2);
             float actionTop = phone ? 68 : 104;
@@ -82,7 +83,6 @@ namespace Sandplay.Core
                 _entryScheduleListButton = EntryButton(schedule, "entry.view_schedule", 15, scheduleHeight - 42, scheduleActionWidth, 35,
                     EntryButtonStyle.Outline, () => ShowSchedules(), phone ? 13 : 15);
                 WorkspaceLayout.Body(_entryScheduleListButton.GetComponentInChildren<TMP_Text>().transform, 0, 1, 0, 0, 8, 8);
-                WorkspaceLayout.Body(_entryScheduleListButton.transform.Find("Border"), 0, 1, 0);
             }
             if (canSchedule)
                 _entryScheduleButton = EntryButton(schedule, "entry.schedule_session", 23 + scheduleActionWidth,
@@ -90,13 +90,13 @@ namespace Sandplay.Core
 
             float recentY = scheduleTop + scheduleHeight + gap + (phone ? 0 : recoverySpace);
             float recentWidth = main - 24;
-            int recentColumns = phone ? 2 : 3;
+            int recentColumns = phone ? 2 : 4;
             float recentCardWidth = (recentWidth - RecentBoardGap * (recentColumns - 1)) / recentColumns;
             if (!phone) recentCardWidth = Mathf.Min(recentCardWidth, 202);
             float recentCardHeight = recentCardWidth - RecentBoardImageInset + RecentBoardFooterHeight;
             float recentHeight = recentCardHeight + 62;
             var recent = TherapistHomeCard(body, "RecentBoards", margin, recentY, main, recentHeight);
-            EntryText(recent, F("Recent sandtrays", "最近沙盘"), 14, 5, main - 125, 38, phone ? 19 : 23, bold: true);
+            EntryText(recent, F("Recent sandtrays", "最近沙盘"), 14, 5, main - 125, 38, phone ? 17 : 23, bold: true);
             var all = EntryButton(recent, "menu.view_all", main - 105, 6, 94, 34, EntryButtonStyle.Outline,
                 () => ShowHomeSection("boards"), 13);
             all.GetComponentInChildren<TMP_Text>().enableWordWrapping = false;
@@ -156,7 +156,7 @@ namespace Sandplay.Core
             var list = _therapistRecentBoards;
             if (list == null) return;
             ClearClientChildren(list);
-            int count = _entryCompact ? 2 : 3;
+            int count = _entryCompact ? 2 : 4;
             var boards = PersonalWorkspaceBoards()?.Take(count).ToArray();
             float width = list.rect.width, height = list.rect.height;
             if (boards == null || boards.Length == 0)

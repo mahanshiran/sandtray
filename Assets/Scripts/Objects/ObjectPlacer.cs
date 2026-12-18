@@ -499,7 +499,7 @@ namespace Sandplay.Objects
 
             ModelCollision.Install(go);
             _placedObjects.Add(placed);
-            EventBus.Publish(new ObjectPlacedEvent { PlacedObject = placed });
+            EventBus.Publish(new ObjectPlacedEvent { PlacedObject = placed, PlacementFeedback = placementFeedback });
             if (placementFeedback) Sandplay.UI.UITapHaptics.ObjectPlaced();
 
             return placed;
@@ -549,7 +549,7 @@ namespace Sandplay.Objects
 
             ModelCollision.Install(go);
             _placedObjects.Add(placed);
-            EventBus.Publish(new ObjectPlacedEvent { PlacedObject = placed });
+            EventBus.Publish(new ObjectPlacedEvent { PlacedObject = placed, PlacementFeedback = placementFeedback });
             if (placementFeedback) Sandplay.UI.UITapHaptics.ObjectPlaced();
             return placed;
         }

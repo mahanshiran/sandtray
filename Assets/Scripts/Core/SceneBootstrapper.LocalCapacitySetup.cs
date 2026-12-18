@@ -77,8 +77,9 @@ namespace Sandplay.Core
                 var migration = new LocalOwnershipMigration(Application.persistentDataPath,BackendClient.BaseUrl,backend.UserId,
                     ()=> { try { guard(); return true; } catch { return false; } });
                 var review = migration.Preview();
-                message.text=F($"Copy {review.Files.Length} files into the library for {backend.UserEmail}? Originals are preserved. Only confirm if all of these records belong to you.",
-                    $"将 {review.Files.Length} 个文件复制到 {backend.UserEmail} 的资料库？原始文件将保留。仅在所有记录均属于您时确认。");
+                message.text=Localization.Text("Copy {0} files into the library for {1}? Originals are preserved. Only confirm if all of these records belong to you.",
+                    "将 {0} 个文件复制到 {1} 的资料库？原始文件将保留。仅在所有记录均属于您时确认。",
+                    review.Files.Length, backend.UserEmail);
                 emptyButton.gameObject.SetActive(false); reviewButton.gameObject.SetActive(false);
                 var list = ClientScroll(box,"OwnershipFiles",.06f,.22f,.88f,.39f);
                 foreach(var file in review.Files)

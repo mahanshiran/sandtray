@@ -1,0 +1,5 @@
+<dependencies>
+  <iosPods>
+    <iosPod name="WechatOpenSDK-XCFramework" version="2.1.0" minTargetSdk="12.0" />
+  </iosPods>
+</dependencies>

@@ -36,22 +36,7 @@ namespace Sandplay.Core
                 var image = button.GetComponent<Image>();
                 if (image == null) continue;
                 bool primary = button.name == "manual.save";
-                image.color = primary ? HomePrimary : HomeChromeButton;
-                var colors = button.colors;
-                colors.normalColor = Color.white;
-                colors.highlightedColor = new Color(.92f,.98f,.97f);
-                colors.selectedColor = colors.highlightedColor;
-                colors.pressedColor = new Color(.78f,.86f,.86f);
-                colors.disabledColor = new Color(.55f,.58f,.60f,.55f);
-                colors.colorMultiplier = 1;
-                button.colors = colors;
-                if (!HomeIsLight)
-                {
-                    DarkActionStyle.ApplyTint(button);
-                    if (!primary) DarkActionStyle.ApplyBorder(image);
-                }
-                var label = button.GetComponentInChildren<TMP_Text>();
-                if (label != null) label.color = button.interactable ? (primary ? Color.white : HomeText) : HomeMuted;
+                Sandplay.UI.SandtrayActionButton.Style(button, HomeIsLight, primary);
             }
         }
 
@@ -95,7 +80,6 @@ namespace Sandplay.Core
             string label, string subtitle, bool fromReportsPage = false)
         {
             var row = ClientRow(list, "BoardReport", 82);
-            StyleWorkspaceCard(row.GetComponent<Image>());
             AddLocalReportThumbnail(row, report, board);
             var title = ClientText(row, label, 18, 0, 0, 1, 0, EntryInk);
             title.fontStyle = FontStyles.Bold;
@@ -119,18 +103,42 @@ namespace Sandplay.Core
             delete.GetComponent<Image>().color = WorkspaceDanger;
             delete.GetComponentInChildren<TMP_Text>().color = Color.white;
             write.interactable = delete.interactable = editable;
+            LayoutReportRowActions(row, title, meta, null, view, write, delete);
+        }
+
+        private void LayoutReportRowActions(Transform row, TMP_Text title, TMP_Text meta,
+            Action<bool> updateSubtitle, params Button[] actions)
+        {
+            const float inset = 10, gap = 6;
+            float actionScale = IsPhoneHomeLayout() ? .8f : 1f;
+            float height = 30 * actionScale;
+            float verticalHitInset = (44 - height) * .5f;
+            var widths = new float[actions.Length];
+            for (int i = 0; i < actions.Length; i++)
+            {
+                var label = actions[i].GetComponentInChildren<TMP_Text>(true);
+                label.fontSize = label.fontSizeMax = 16 * actionScale * WorkspaceTouchScale(label.transform);
+                widths[i] = Mathf.Max(44, Mathf.Ceil(label.GetPreferredValues(label.text).x + 16 * actionScale));
+                actions[i].image.raycastPadding = new Vector4(0, -verticalHitInset, 0, -verticalHitInset);
+            }
+            float buttonsWidth = widths.Sum();
+            float gaps = gap * (widths.Length - 1);
             WorkspaceLayout.Track(row, size =>
             {
-                bool narrow = size.x < 560;
-                row.GetComponent<LayoutElement>().preferredHeight = narrow ? 126 : 82;
-                WorkspaceLayout.Top(title.transform, 0, 1, 10, 31, 86, narrow ? 12 : size.x * .55f + 12);
-                WorkspaceLayout.Top(meta.transform, 0, 1, 42, 26, 86, narrow ? 12 : size.x * .55f + 12);
-                float left = narrow ? 0 : .45f;
-                float part = (1 - left) / 3;
-                int top = narrow ? 78 : 20;
-                WorkspaceLayout.Top(view.transform, left, left + part, top, 38, 8, 4);
-                WorkspaceLayout.Top(write.transform, left + part, left + part * 2, top, 38, 4, 4);
-                WorkspaceLayout.Top(delete.transform, left + part * 2, 1, top, 38, 4, 8);
+                bool stacked = size.x < 86 + 180 + buttonsWidth + gaps + 2 * inset;
+                float textRight = stacked ? inset : buttonsWidth + gaps + 2 * inset;
+                row.GetComponent<LayoutElement>().preferredHeight = stacked ? 116 : 82;
+                WorkspaceLayout.Top(title.transform, 0, 1, 10, 31, 86, textRight);
+                WorkspaceLayout.Top(meta.transform, 0, 1, 42, 26, 86, textRight);
+                float scale = Mathf.Clamp01((size.x - 2 * inset - gaps) / buttonsWidth);
+                float right = inset;
+                for (int i = actions.Length - 1; i >= 0; i--)
+                {
+                    float width = widths[i] * scale;
+                    WorkspaceLayout.Top(actions[i].transform, 1, 1, (stacked ? 91 : 41) - height * .5f, height, -right - width, right);
+                    right += width + gap;
+                }
+                updateSubtitle?.Invoke(stacked);
             });
         }
 
@@ -201,7 +209,7 @@ namespace Sandplay.Core
             close.onClick.RemoveAllListeners();
             close.onClick.AddListener(Back);
             dialog.GetComponent<KeyboardFocusScope>().Configure(true, Back);
-            WorkspaceLayout.Top(box.GetComponentInChildren<TMP_Text>().transform, 0, 1, 12, 45, 18, 64);
+            if (!PhoneFullPage) WorkspaceLayout.Top(box.GetComponentInChildren<TMP_Text>().transform, 0, 1, 12, 45, 18, 64);
             var area = ClientRect(box, "ReportDocument", 0, 0, 1, 1);
             var status = ClientText(box, "", 14, 0, 0, 1, 1, HomeMuted);
             WorkspaceLayout.Bottom(status.transform, 0, 1, 8, 30, 18, 18);
@@ -484,7 +492,7 @@ namespace Sandplay.Core
                 if(!dirty){next();return;}
                 pending=next;richEditor?.Suspend(true);
                 var overlay=ClientRect(box,"Discard report draft",0,0,1,1);
-                confirmation=overlay.gameObject;confirmation.AddComponent<Image>().color=HomeCard;
+                confirmation=overlay.gameObject;StylePopupSurface(confirmation.AddComponent<Image>());
                 ClientText(overlay,Localization.Get("Discard unsaved changes?"),20,.08f,.48f,.84f,.18f,HomeText);
                 ClientButton(overlay,"Keep editing",.06f,.30f,.42f,.10f,()=>{RemoveReportOverlay(confirmation);confirmation=null;pending=null;richEditor?.Suspend(false);});
                 ClientButton(overlay,"Discard",.52f,.30f,.42f,.10f,()=>{var action=pending;RemoveReportOverlay(confirmation);confirmation=null;pending=null;dirty=false;RichReportDocument.DeleteDraft(board,selected?.ReportId);action?.Invoke();});
@@ -516,7 +524,7 @@ namespace Sandplay.Core
                 selected=report;original=report?.ResultText??"";
                 originalFingerprint=report==null?null:ReportSharingText.Fingerprint(report);
                 dirty=recoveredDraft!=null;
-                if(richEditor!=null){richEditor.gameObject.SetActive(false);Destroy(richEditor.gameObject);}
+                if(richEditor!=null) ClearClientChildren(editorView);
                 bool editable=report==null||SessionManager.CanEditReport(report);
                 var surface=ClientRect(editorView,"Rich document",0,0,1,1);
                 richEditor=surface.gameObject.AddComponent<Sandplay.UI.RichReportEditor>();
@@ -617,7 +625,7 @@ namespace Sandplay.Core
                 if (!Current() || confirmation != null || dirty) return;
                 var preview = ClientRect(box, "ReportPdfReview", 0, 0, 1, 1);
                 confirmation = preview.gameObject;
-                confirmation.AddComponent<Image>().color = HomeCard;
+                StylePopupSurface(confirmation.AddComponent<Image>());
                 richEditor.Suspend(true);
                 void Close()
                 {

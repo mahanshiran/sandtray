@@ -16,7 +16,12 @@ extern "C" {
 @property (nonatomic, strong) CAShapeLayer* corners;
 @property (nonatomic, strong) UILabel* titleLabel;
 @property (nonatomic, strong) UILabel* cameraUnavailable;
-@property (nonatomic, assign) BOOL chinese;
+@property (nonatomic, copy) NSString* scannerTitle;
+@property (nonatomic, copy) NSString* scannerInstruction;
+@property (nonatomic, copy) NSString* manualTitle;
+@property (nonatomic, copy) NSString* closeTitle;
+@property (nonatomic, copy) NSString* permissionMessage;
+@property (nonatomic, copy) NSString* unavailableMessage;
 @property (nonatomic, strong) UILabel* statusLabel;
 @property (nonatomic, copy)   NSString* callbackObject;
 @property (nonatomic, copy)   NSString* callbackMethod;
@@ -130,22 +135,26 @@ extern "C" {
     [close setTitle:@"×" forState:UIControlStateNormal];
     [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont systemFontOfSize:29 weight:UIFontWeightRegular];
-    close.accessibilityLabel = self.chinese ? @"关闭扫描" : @"Close scanner";
+    close.accessibilityLabel = self.closeTitle;
     [close addTarget:self action:@selector(onCancel) forControlEvents:UIControlEventTouchUpInside];
     [top addSubview:close];
 
     self.titleLabel = [UILabel new];
     self.titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.titleLabel.text = self.chinese ? @"扫描二维码" : @"Scan QR code";
+    self.titleLabel.text = self.scannerTitle;
     self.titleLabel.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
+    self.titleLabel.adjustsFontSizeToFitWidth = YES;
+    self.titleLabel.minimumScaleFactor = 0.75;
     self.titleLabel.textColor = UIColor.whiteColor;
     [top addSubview:self.titleLabel];
 
     UIButton* manual = [UIButton buttonWithType:UIButtonTypeSystem];
     manual.translatesAutoresizingMaskIntoConstraints = NO;
-    [manual setTitle:self.chinese ? @"手动输入房间码" : @"Enter room code manually" forState:UIControlStateNormal];
+    [manual setTitle:self.manualTitle forState:UIControlStateNormal];
     [manual setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     manual.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    manual.titleLabel.adjustsFontSizeToFitWidth = YES;
+    manual.titleLabel.minimumScaleFactor = 0.7;
     manual.backgroundColor = [UIColor colorWithRed:0.09 green:0.16 blue:0.18 alpha:0.97];
     manual.layer.borderWidth = 1.0;
     manual.layer.borderColor = [UIColor colorWithRed:0.31 green:0.45 blue:0.46 alpha:1.0].CGColor;
@@ -158,7 +167,7 @@ extern "C" {
     self.statusLabel.textAlignment = NSTextAlignmentCenter;
     self.statusLabel.numberOfLines = 2;
     self.statusLabel.font = [UIFont systemFontOfSize:15];
-    self.statusLabel.text = self.chinese ? @"将房间二维码放入框内" : @"Place the room’s QR code inside the frame";
+    self.statusLabel.text = self.scannerInstruction;
     [self.view addSubview:self.statusLabel];
     [NSLayoutConstraint activateConstraints:@[
         [top.topAnchor constraintEqualToAnchor:self.view.topAnchor],
@@ -170,6 +179,7 @@ extern "C" {
         [close.widthAnchor constraintEqualToConstant:48],
         [close.heightAnchor constraintEqualToConstant:48],
         [self.titleLabel.leftAnchor constraintEqualToAnchor:close.rightAnchor constant:2],
+        [self.titleLabel.rightAnchor constraintLessThanOrEqualToAnchor:safe.rightAnchor constant:-12],
         [self.titleLabel.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
         [manual.leftAnchor constraintEqualToAnchor:safe.leftAnchor constant:24],
         [manual.rightAnchor constraintEqualToAnchor:safe.rightAnchor constant:-24],
@@ -181,9 +191,9 @@ extern "C" {
 - (void)showUnavailable {
     self.dimLayer.hidden = YES;
     self.corners.hidden = YES;
-    self.statusLabel.text = self.chinese ? @"请在系统设置中允许相机访问。" : @"Allow camera access in system Settings.";
+    self.statusLabel.text = self.permissionMessage;
     self.cameraUnavailable = [UILabel new];
-    self.cameraUnavailable.text = self.chinese ? @"无法使用相机" : @"Camera unavailable";
+    self.cameraUnavailable.text = self.unavailableMessage;
     self.cameraUnavailable.textColor = UIColor.whiteColor;
     self.cameraUnavailable.textAlignment = NSTextAlignmentCenter;
     self.cameraUnavailable.font = [UIFont systemFontOfSize:24 weight:UIFontWeightSemibold];
@@ -298,16 +308,30 @@ static UIViewController* _SandplayQR_TopVC() {
 
 extern "C" {
 
-void _SandplayQR_Start(const char* callbackObject, const char* callbackMethod, int chinese) {
+void _SandplayQR_Start(const char* callbackObject, const char* callbackMethod,
+    const char* title, const char* instruction, const char* manual, const char* close,
+    const char* permission, const char* unavailable) {
     NSString* obj = callbackObject ? [NSString stringWithUTF8String:callbackObject] : @"";
     NSString* mtd = callbackMethod ? [NSString stringWithUTF8String:callbackMethod] : @"";
+    // Copy managed UTF-8 strings before returning to Unity.
+    NSString* titleText = title ? [NSString stringWithUTF8String:title] : @"Scan QR code";
+    NSString* instructionText = instruction ? [NSString stringWithUTF8String:instruction] : @"Point camera at a room QR code";
+    NSString* manualText = manual ? [NSString stringWithUTF8String:manual] : @"Enter room code manually";
+    NSString* closeText = close ? [NSString stringWithUTF8String:close] : @"Cancel";
+    NSString* permissionText = permission ? [NSString stringWithUTF8String:permission] : @"Allow camera access in system Settings.";
+    NSString* unavailableText = unavailable ? [NSString stringWithUTF8String:unavailable] : @"Camera unavailable";
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController* top = _SandplayQR_TopVC();
         if (!top || g_currentVC) return;
         SandplayQRScannerVC* vc = [[SandplayQRScannerVC alloc] init];
         vc.callbackObject = obj;
         vc.callbackMethod = mtd;
-        vc.chinese = chinese != 0;
+        vc.scannerTitle = titleText;
+        vc.scannerInstruction = instructionText;
+        vc.manualTitle = manualText;
+        vc.closeTitle = closeText;
+        vc.permissionMessage = permissionText;
+        vc.unavailableMessage = unavailableText;
         vc.modalPresentationStyle = UIModalPresentationFullScreen;
         g_currentVC = vc;
         [top presentViewController:vc animated:YES completion:nil];

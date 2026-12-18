@@ -568,6 +568,13 @@ namespace Sandplay.Core
             OnTokenRenewalResult?.Invoke(success);
         }
 
+        internal void RestorePublishing(bool mic, bool camera)
+        {
+            if (!IsInChannel) return;
+            if (mic && MicMuted && HasMicrophonePermission()) SetMicMuted(false);
+            if (camera && !_audioOnly && !VideoEnabled && HasCameraPermission()) SetVideoEnabled(true);
+        }
+
         public void ToggleMic()
         {
             if (!IsInChannel) return;

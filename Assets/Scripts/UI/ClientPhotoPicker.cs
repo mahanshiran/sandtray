@@ -36,12 +36,14 @@ namespace Sandplay.UI
             }, title, "image/*");
 #elif UNITY_WEBGL
             SandtrayPickClientPhoto(gameObject.name);
+#elif UNITY_STANDALONE_OSX
+            StartCoroutine(MacFilePicker.Pick(title, "png,jpg,jpeg", LoadPath));
 #else
             StartCoroutine(PickDesktop(title));
 #endif
         }
 
-#if !UNITY_EDITOR && !UNITY_ANDROID && !UNITY_IOS && !UNITY_WEBGL
+#if !UNITY_EDITOR && !UNITY_ANDROID && !UNITY_IOS && !UNITY_WEBGL && !UNITY_STANDALONE_OSX
         private IEnumerator PickDesktop(string title)
         {
             if (SimpleFileBrowser.FileBrowser.IsOpen) { _busy = false; yield break; }
@@ -58,8 +60,10 @@ namespace Sandplay.UI
 
         private void LoadPath(string path)
         {
+            _busy = false;
+            if (this == null || !gameObject.activeInHierarchy) return;
             if (accountEpoch != Sandplay.Data.LocalAccountStorage.Epoch) return;
-            if (string.IsNullOrEmpty(path)) { _busy = false; return; }
+            if (string.IsNullOrEmpty(path)) return;
             Texture2D source = null;
             try
             {
